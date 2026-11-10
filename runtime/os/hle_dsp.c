@@ -67,7 +67,7 @@ static void dsp_frame(void) {
 
 int svc_dsp(Ipc* q) {
     static int timer;
-    if (!timer) { timer = 1; sched_add_timer(4888780, dsp_frame); }
+    if (!timer) { timer = 1; sched_add_timer_catchup(4888780, dsp_frame, 16); }
     switch (q->cmd) {
     case 0x0001: {  // RecvData(register)
         u32 w[1] = {g_dsp.running ? 0u : 1u};

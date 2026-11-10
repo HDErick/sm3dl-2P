@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <switch.h>
@@ -719,7 +720,18 @@ int main(int argc, char** argv) {
     g_debug = stat(DIR "/debug", &st) == 0;          // create this file for test runs: pictures every 30 s, renderer dumps
     // every launch gets its own folder for the receipt, pictures and anything else it writes
     mkdir(DIR "/switchlogs", 0777);
-    for (int n = 1; n < 1000; n++) {
+    int first = 1;
+    {   // after the highest run folder there is (the lowest free number reused deleted ones)
+        DirHandle* d = opendir(DIR "/switchlogs");
+        if (d) {
+            struct dirent* e;
+            int v;
+            while ((e = readdir(d)))
+                if (sscanf(e->d_name, "run%d", &v) == 1 && v + 1 > first) first = v + 1;
+            closedir(d);
+        }
+    }
+    for (int n = first; n < 100000; n++) {
         snprintf(g_run_dir, sizeof g_run_dir, DIR "/switchlogs/run%03d", n);
         if (mkdir(g_run_dir, 0777) == 0) {
             if (!g_debug && n > 10) {   // keep the last ten runs' logs, not every run's
@@ -742,7 +754,7 @@ int main(int argc, char** argv) {
     }
     msr_log_open(g_run_dir);
     int cpu_render = stat(DIR "/cpurender", &st) == 0;   // create this file to draw with the CPU reference renderer
-    msr_receipt("MSR-nx " MSR_VERSION " (%s)", cpu_render ? "CPU reference renderer" : "deko3d PICA renderer");
+    msr_receipt("SM3DL-nx (MSR-nx " MSR_VERSION " base) (%s)", cpu_render ? "CPU reference renderer" : "deko3d PICA renderer");
     snprintf(msr_save_dir, sizeof msr_save_dir, DIR "/save");
     sched_realtime = 1;
     { extern size_t sched_thread_stack; sched_thread_stack = 4u << 20; }
@@ -821,6 +833,23 @@ int main(int argc, char** argv) {
                         (now - g_start_ns) / 1e9, (sw - last_swaps) / secs, ccpu / 1000000, cgpu / 1000000,
                         cmem / 1000000);
             msr_perf_report(secs);
+            {   // the sound: level of the last half second of the mix (the ring the audio thread plays)
+                extern s16 msr_audio_ring[];
+                extern volatile u32 msr_audio_write;
+                const u32 ring = 32768 * 2, n = 16364;
+                u32 w = msr_audio_write;
+                double sum = 0;
+                int peak = 0;
+                for (u32 k = 0; k < n && k < w; k++) {
+                    u32 p = (w - 1 - k) % ring;
+                    int l = msr_audio_ring[2 * p], r = msr_audio_ring[2 * p + 1];
+                    sum += (double)l * l + (double)r * r;
+                    if (abs(l) > peak) peak = abs(l);
+                    if (abs(r) > peak) peak = abs(r);
+                }
+                msr_receipt("  sound: %u frames mixed so far, last 0.5 s RMS %.0f, peak %d", w / 160,
+                            w ? sqrt(sum / (2.0 * (w < n ? w : n))) : 0.0, peak);
+            }
             port_menu_clocks_refresh();
             if (g_gpu_render) {
                 void dkr_vs_stats(unsigned* hits, unsigned* misses);

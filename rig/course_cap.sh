@@ -16,6 +16,6 @@ sb "setStick LEFT 0x7FFF 0x0" "sleep 3" "setStick LEFT 0x0 0x0" "sleep 1"
 sb "press LSTICK" "press RSTICK" "sleep 0.3" "release LSTICK" "release RSTICK" "sleep 4"
 sb shot "$OUT/k2.jpg"
 close_title
-run=$(ftp ls /switch/sm3dl/switchlogs | awk '{print $NF}' | grep run | sort | tail -1)
+run=$(ftp ls /switch/sm3dl/switchlogs | awk '{print $NF}' | grep run | sort -V | tail -1)
 ftp getdir /switch/sm3dl/switchlogs/$run "$OUT"
 echo "$run -> $OUT"; ls "$OUT"

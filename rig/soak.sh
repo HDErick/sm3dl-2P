@@ -18,6 +18,6 @@ done
 sb "setStick LEFT 0x0 0x0"
 sb "press L" "press R" "press PLUS" "press MINUS" "sleep 1.5" "release L" "release R" "release PLUS" "release MINUS" "sleep 6"
 close_title
-run=$(ftp ls /switch/sm3dl/switchlogs | awk '{print $NF}' | grep run | sort | tail -1)
+run=$(ftp ls /switch/sm3dl/switchlogs | awk '{print $NF}' | grep run | sort -V | tail -1)
 ftp get /switch/sm3dl/switchlogs/$run/receipt.txt "$OUT/receipt.txt"
 echo "$run -> $OUT"

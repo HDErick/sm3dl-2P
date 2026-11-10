@@ -196,7 +196,7 @@ static int in_vram(u32 a, u32 n) { return a >= VRAM_BASE && n <= VRAM_SIZE && a 
 // and the screen output reads the slot, instead of each transfer waiting for the GPU and copying
 // to guest memory (2.2 s of every 5 in World 1-1). The guest's copy of such a framebuffer is not
 // updated; the game does not read its framebuffers back.
-#define FBSH_SLOTS 8
+#define FBSH_SLOTS 12
 #define FBSH_BYTES 0x60000u   // 400 x 240 x 4 fits
 #define GPU_SIZE (VRAM_SIZE + FBSH_SLOTS * FBSH_BYTES)
 static u32 g_fbsh_addr[FBSH_SLOTS];
@@ -1473,7 +1473,13 @@ static int dk_gx(int op, const u32* d) {
 // (on the main thread, the same queue) sees it.
 typedef struct { u32 left, right, stride, format; unsigned swaps; } DkMsrFb;   // hle_hid_gsp.c MsrFramebuffer
 extern DkMsrFb msr_fb[2];
-static void dk_latch(int screen) { fbsh_confirm(msr_fb[screen].left); flush(0); }
+static void dk_latch(int screen) {
+    fbsh_confirm(msr_fb[screen].left);
+    // the top screen's right-eye image: never shown here, but SM3DL draws and transfers it every
+    // frame even with the 3D slider at 0; on the CPU way each such transfer waited for the GPU
+    if (screen == 0 && msr_fb[0].right && msr_fb[0].right != msr_fb[0].left) fbsh_confirm(msr_fb[0].right);
+    flush(0);
+}
 unsigned dkr_fbsh_transfers(void) { unsigned n = g_fbsh_transfers; g_fbsh_transfers = 0; return n; }
 
 // The screens, converted on the GPU from its VRAM into out (top 400x240 then bottom 320x240, RGBA8,

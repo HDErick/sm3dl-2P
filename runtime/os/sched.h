@@ -18,6 +18,7 @@ u32 sched_release_mutex(Cpu* c, u32 h);
 u32 sched_create_mutex(int locked);
 void sched_summary(void);
 void sched_add_timer(u64 period_ns, void (*fn)(void));
+void sched_add_timer_catchup(u64 period_ns, void (*fn)(void), int max);
 int sched_poll_timers(void);
 void sched_signal_event(Cpu* c, u32 h);
 void sched_wake(u32 h);

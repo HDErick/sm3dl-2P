@@ -13,6 +13,6 @@ n=0; while [ $n -lt 14 ]; do sb "click A" "sleep 3"; n=$((n + 1)); done
 sb "sleep $SECS"
 mkdir -p "$OUT"; sb shot "$OUT/final.jpg"
 close_title
-run=$(ftp ls /switch/sm3dl/switchlogs | awk '{print $NF}' | grep run | sort | tail -1)
+run=$(ftp ls /switch/sm3dl/switchlogs | awk '{print $NF}' | grep run | sort -V | tail -1)
 ftp getdir /switch/sm3dl/switchlogs/$run "$OUT"
 echo "$run -> $OUT"; ls "$OUT"

@@ -192,7 +192,7 @@ static void dump_threads(void) {
 
 // ---- timers: periodic hardware events (vblank, audio frames) on the virtual clock ------------
 #define MAX_TIMERS 8
-static struct { u64 period, next; void (*fn)(void); } g_timers[MAX_TIMERS];
+static struct { u64 period, next; void (*fn)(void); int catchup; } g_timers[MAX_TIMERS];
 static int g_ntimers;
 
 void sched_add_timer(u64 period_ns, void (*fn)(void)) {
@@ -200,21 +200,33 @@ void sched_add_timer(u64 period_ns, void (*fn)(void)) {
     g_timers[g_ntimers].period = period_ns;
     g_timers[g_ntimers].next = g_now_ns + period_ns;
     g_timers[g_ntimers].fn = fn;
+    g_timers[g_ntimers].catchup = 0;
     g_ntimers++;
+}
+
+// A timer whose missed periods are made up when it runs late (up to max at once) instead of
+// dropped: the DSP's audio frames. SM3DL computes for more than one 4.9 ms frame between kernel
+// calls in a course, and dropping left the mix at about 72% of real time.
+void sched_add_timer_catchup(u64 period_ns, void (*fn)(void), int max) {
+    sched_add_timer(period_ns, fn);
+    if (g_ntimers && g_timers[g_ntimers - 1].fn == fn) g_timers[g_ntimers - 1].catchup = max;
 }
 
 // Fires every timer that is due. Returns how many fired.
 int sched_poll_timers(void) {
     int fired = 0;
     rt_update();
-    for (int k = 0; k < g_ntimers; k++)
+    for (int k = 0; k < g_ntimers; k++) {
+        int burst = 0;
         while (g_timers[k].next <= g_now_ns) {
             g_timers[k].next += g_timers[k].period;
-            if (sched_realtime && g_timers[k].next <= g_now_ns)   // running late: drop the missed ones
+            // running late: drop the missed ones, or make up to catchup of them first
+            if (sched_realtime && g_timers[k].next <= g_now_ns && ++burst > g_timers[k].catchup)
                 g_timers[k].next = g_now_ns + g_timers[k].period;
             g_timers[k].fn();
             fired++;
         }
+    }
     return fired;
 }
 

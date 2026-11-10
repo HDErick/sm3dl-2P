@@ -2,6 +2,21 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-11 (morning, 2): sound at real time, 60 in the water section
+
+- Sound on the console: the 5 s report now gives the mix level (RMS and peak of the last 0.5 s):
+  music and effects at RMS 1,300 to 7,400 in World 1. But only about 750 DSP frames were mixed
+  per 5 s in a course (1,022 is real time): timers fire at kernel calls and a late timer dropped its
+  missed periods. The DSP timer now makes up to 16 missed frames (sched_add_timer_catchup):
+  1,002 to 1,043 per 5 s throughout. VBlank still drops.
+- World 1-1's water section ran at 27 pictures per second: the game draws and transfers the top
+  screen's right-eye image every frame (3 transfers a frame: 14CB69F0-style left, 14DB3D70-style
+  right, bottom) even with the 3D slider at 0, and the right-eye framebuffers, never shown, still
+  went the CPU way (one GPU wait of about 8 ms a frame). Right-eye framebuffers get GPU copies too
+  (12 slots): 59.8 there, transfers 4 ms per 5 s. Next possible saving: not drawing the right eye.
+- Run folders are numbered after the highest existing one (the lowest free number reused deleted
+  ones, and the rig fetched stale receipts); the receipt names SM3DL-nx.
+
 ## 2026-11-11 (morning): clean quit, correct pictures, full speed in World 1-1
 
 - Quit (L + R + plus + minus) crashed: exit(0) left the audio thread and the game threads in the
