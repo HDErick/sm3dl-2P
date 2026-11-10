@@ -322,8 +322,13 @@ void sched_switch(void) {
     }
 }
 
+// Switch: the host core every game thread runs on (only one holds the baton at a time), set by
+// main_nx.c before the game starts; -1 leaves the default.
+int msr_game_core = -1;
+void msr_pin_core(int core);
 static void* thread_main(void* arg) {
     GThread* t = (GThread*)arg;
+    if (msr_game_core >= 0) msr_pin_core(msr_game_core);
     pthread_mutex_lock(&g_baton);
     while (g_cur != t) { pthread_cond_wait(&t->cv, &g_baton); if (sched_quit) quit_here(); }
     msr_log("thread %u starts at %08X", t->id, t->cpu.pc);

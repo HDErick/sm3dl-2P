@@ -146,3 +146,4 @@ int main(int argc, char** argv) {
     msr_log_close();
     return 0;
 }
+void msr_pin_core(int core) { (void)core; }

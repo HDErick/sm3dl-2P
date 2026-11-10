@@ -50,8 +50,20 @@ extern MsrFramebuffer msr_fb[2];
 // ---- the game ------------------------------------------------------------------------------------
 
 static Cpu* g_main_cpu;
+// Thread layout (as Dekopon does): core 0 the main thread (input, present), core 1 the game
+// threads, core 2 the shader compiler and the audio thread (above the compiler's priority).
+// A thread is moved only to a core the process may use.
+void msr_pin_core(int core) {
+    u64 mask = 0;
+    if (R_FAILED(svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) || !(mask & (1ull << core))) return;
+    svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core);
+}
+extern int msr_game_core;
+static int g_cores_on = 1;
 static void* game_main(void* arg) {
     (void)arg;
+    if (msr_game_core >= 0) msr_pin_core(msr_game_core);
+    msr_receipt("threads: game on core %d", svcGetCurrentProcessorNumber());
     void sched_enter_main(void);
     sched_enter_main();
     msr_run(g_main_cpu, MSR_CODE_BASE, 0xFFFFFFF0u);
@@ -572,6 +584,11 @@ static int g_audio_started;
 static pthread_t g_audio_th;
 static void* audio_thread(void* arg) {
     (void)arg;
+    if (g_cores_on) {
+        msr_pin_core(2);
+        svcSetThreadPriority(CUR_THREAD_HANDLE, 0x28);   // ahead of the compiler (0x2C) on core 2
+    }
+    msr_receipt("threads: audio on core %d", svcGetCurrentProcessorNumber());
     u32 size = (AUD_SAMPLES * 4 + 0xFFF) & ~0xFFFu;
     for (int k = 0; k < 3; k++) {
         g_adata[k] = (s16*)memalign(0x1000, size);
@@ -830,6 +847,13 @@ int main(int argc, char** argv) {
         g_gpu_render = 1;
     }
     if (R_SUCCEEDED(audoutInitialize()) && R_SUCCEEDED(audoutStartAudioOut())) {
+        {   // threads_default.txt in the game folder keeps the default layout (for comparisons)
+            FILE* f = fopen(DIR "/threads_default.txt", "r");
+            if (f) { fclose(f); g_cores_on = 0; }
+        }
+        if (g_cores_on) msr_game_core = 1;
+        msr_pin_core(0);
+        msr_receipt("threads: main on core %d, layout %s", svcGetCurrentProcessorNumber(), g_cores_on ? "pinned" : "default");
         rec_start();
         g_audio_started = pthread_create(&g_audio_th, 0, audio_thread, 0) == 0;
     } else msr_receipt("audio: audout did not start");

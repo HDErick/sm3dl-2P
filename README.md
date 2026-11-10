@@ -16,7 +16,7 @@ with deko3d. You need your own copy of the game.
 | Boot and menus | First-run dialogs, file select, opening story, World 1 map |
 | Gameplay | World 1-1 plays at full speed (about 60 pictures per second) |
 | Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached |
-| Sound | Native DSP voices and mixer (inherited); mixed signal checked on the PC, to be heard on the console |
+| Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
 | Miis | Off unless the system Mii Data archive is supplied (see below) |
 
 Known issues:

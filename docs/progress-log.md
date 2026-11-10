@@ -2,6 +2,21 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-11 (morning, 3): sound confirmed
+
+- Sound recording: record_sound.txt (seconds) in the game folder records what goes to audout into
+  the run folder as sound.wav (rig/sound_test.sh). 150 s through the opening, the World 1 map and
+  1-1: no clicks, mixed at real time; listened to and confirmed good.
+- Dekopon (GPL-2 Azahar fork, read for ideas only): async shader compiles and audio buffering we
+  already have; to try: pinning the game, present and audio threads to their own cores, a higher
+  audio thread priority, sleep-then-spin frame pacing, CPU boost while loading.
+- Thread layout: by default the game threads and the audio thread both ran on core 1. Now main on
+  core 0, game threads on core 1, audio on core 2 at priority 0x28 (ahead of the shader compiler);
+  threads_default.txt in the game folder restores the old layout. play2.sh both ways: same
+  pictures per second (59.0 vs 57.6 average, the difference is the last sample at the quit) with
+  the same dips at the same moments (56.7, 57.1, 52.5: loads), so no speed gain; kept so the sound
+  never waits behind the game. CPU boost while loading: the CPU already runs at 1785 MHz.
+
 ## 2026-11-11 (morning, 2): sound at real time, 60 in the water section
 
 - Sound on the console: the 5 s report now gives the mix level (RMS and peak of the last 0.5 s):
