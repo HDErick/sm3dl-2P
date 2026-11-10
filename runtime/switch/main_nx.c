@@ -534,6 +534,39 @@ static AudioOutBuffer g_abuf[3];
 static s16* g_adata[3];
 
 static volatile int g_audio_quit;
+// Sound recording: a file record_sound.txt in the game's folder (seconds, default 60, read once and
+// deleted) records what goes to audout, 48 kHz stereo, into the run folder as sound.wav.
+static s16* g_rec;
+static volatile u32 g_rec_n, g_rec_cap;   // in stereo frames
+static int g_rec_written;
+static void rec_start(void) {
+    FILE* f = fopen(DIR "/record_sound.txt", "r");
+    if (!f) return;
+    int secs = 60;
+    if (fscanf(f, "%d", &secs) != 1 || secs < 1 || secs > 300) secs = 60;
+    fclose(f);
+    remove(DIR "/record_sound.txt");
+    g_rec = (s16*)malloc((size_t)secs * 48000 * 4);
+    if (g_rec) g_rec_cap = secs * 48000;
+    msr_receipt("sound recording: %d s to sound.wav%s", secs, g_rec ? "" : " (no memory)");
+}
+static void rec_write(const char* dir) {
+    if (!g_rec || g_rec_written || !g_rec_n) return;
+    g_rec_written = 1;
+    char path[160];
+    snprintf(path, sizeof path, "%s/sound.wav", dir);
+    FILE* f = fopen(path, "wb");
+    if (!f) return;
+    u32 bytes = g_rec_n * 4, v;
+    u16 h;
+    fwrite("RIFF", 1, 4, f); v = 36 + bytes; fwrite(&v, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f);
+    v = 16; fwrite(&v, 4, 1, f); h = 1; fwrite(&h, 2, 1, f); h = 2; fwrite(&h, 2, 1, f);
+    v = 48000; fwrite(&v, 4, 1, f); v = 48000 * 4; fwrite(&v, 4, 1, f);
+    h = 4; fwrite(&h, 2, 1, f); h = 16; fwrite(&h, 2, 1, f);
+    fwrite("data", 1, 4, f); fwrite(&bytes, 4, 1, f); fwrite(g_rec, 4, g_rec_n, f);
+    fclose(f);
+    msr_receipt("sound recording: %.1f s written to sound.wav", g_rec_n / 48000.0);
+}
 static pthread_t g_game_th;
 static int g_audio_started;
 static pthread_t g_audio_th;
@@ -557,6 +590,11 @@ static void* audio_thread(void* arg) {
         if (!done) continue;
         // stretched to the game's speed (no crackle in slowdowns), then resampled to 48 kHz
         stretch_fill((s16*)done->buffer, AUD_SAMPLES, 48000.0, msr_audio_ring, RING, msr_audio_write);
+        if (g_rec && g_rec_n < g_rec_cap) {
+            u32 k = g_rec_cap - g_rec_n < AUD_SAMPLES ? g_rec_cap - g_rec_n : AUD_SAMPLES;
+            memcpy(g_rec + 2 * g_rec_n, done->buffer, k * 4);
+            g_rec_n += k;
+        }
         audoutAppendAudioOutBuffer(done);
     }
     return 0;
@@ -792,6 +830,7 @@ int main(int argc, char** argv) {
         g_gpu_render = 1;
     }
     if (R_SUCCEEDED(audoutInitialize()) && R_SUCCEEDED(audoutStartAudioOut())) {
+        rec_start();
         g_audio_started = pthread_create(&g_audio_th, 0, audio_thread, 0) == 0;
     } else msr_receipt("audio: audout did not start");
 
@@ -833,6 +872,7 @@ int main(int argc, char** argv) {
                         (now - g_start_ns) / 1e9, (sw - last_swaps) / secs, ccpu / 1000000, cgpu / 1000000,
                         cmem / 1000000);
             msr_perf_report(secs);
+            if (g_rec && g_rec_n >= g_rec_cap) rec_write(g_run_dir);
             {   // the sound: level of the last half second of the mix (the ring the audio thread plays)
                 extern s16 msr_audio_ring[];
                 extern volatile u32 msr_audio_write;
@@ -954,6 +994,7 @@ int main(int argc, char** argv) {
         g_audio_quit = 1;
         if (g_audio_started) { pthread_join(g_audio_th, 0); audoutStopAudioOut(); audoutExit(); }
         msr_receipt("quit: game %s, audio stopped", sched_parked ? "held" : "did not hold within 1 s");
+        rec_write(g_run_dir);
         if (sched_parked) {   // every game thread ends, so none is left to wake into the unloaded NRO
             void sched_shutdown(void);
             sched_shutdown();
