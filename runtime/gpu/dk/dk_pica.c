@@ -191,6 +191,28 @@ static unsigned g_vram_ops[K_COUNT];
 
 static int in_vram(u32 a, u32 n) { return a >= VRAM_BASE && n <= VRAM_SIZE && a - VRAM_BASE <= VRAM_SIZE - n; }
 
+// Framebuffers outside VRAM (SM3DL keeps all six in FCRAM): after a buffer has been shown once
+// (dk_latch), display transfers into it run on the GPU into a slot after VRAM in the same buffer
+// and the screen output reads the slot, instead of each transfer waiting for the GPU and copying
+// to guest memory (2.2 s of every 5 in World 1-1). The guest's copy of such a framebuffer is not
+// updated; the game does not read its framebuffers back.
+#define FBSH_SLOTS 8
+#define FBSH_BYTES 0x60000u   // 400 x 240 x 4 fits
+#define GPU_SIZE (VRAM_SIZE + FBSH_SLOTS * FBSH_BYTES)
+static u32 g_fbsh_addr[FBSH_SLOTS];
+static volatile int g_fbsh_n, g_fbsh_live[FBSH_SLOTS];
+static unsigned g_fbsh_transfers;
+static int fbsh_slot(u32 a, u32 n) {
+    for (int k = 0; k < g_fbsh_n; k++) if (g_fbsh_addr[k] == a && n <= FBSH_BYTES) return k;
+    return -1;
+}
+static void fbsh_confirm(u32 a) {
+    if (!a || in_vram(a, 4) || fbsh_slot(a, 0) >= 0 || g_fbsh_n >= FBSH_SLOTS) return;
+    g_fbsh_addr[g_fbsh_n] = a;
+    g_fbsh_n++;
+    msr_receipt("gpu: framebuffer %08X (outside VRAM) gets a GPU copy (slot %d)", a, g_fbsh_n - 1);
+}
+
 static void hires_written(u32 a, u32 n);
 static void shadow_written(u32 a, u32 n);
 static void vram_touch(u32 a, u32 n) {   // the GPU wrote [a, a + n) of VRAM
@@ -296,7 +318,7 @@ static void kernel(int k, const u32 q[16], u32 n, const DkImage* src, const DkIm
     dkCmdBufPushConstants(g_cmd, ubo, 64, 0, 64, q);
     DkBufExtents ub = {ubo, 64};
     dkCmdBufBindUniformBuffers(g_cmd, DkStage_Compute, 0, &ub, 1);
-    DkBufExtents sb[2] = {{g_vram_gpu, VRAM_SIZE}, {k == K_DUMP ? g_rb_gpu : g_vram_gpu, k == K_DUMP ? RB_SIZE : VRAM_SIZE}};
+    DkBufExtents sb[2] = {{g_vram_gpu, GPU_SIZE}, {k == K_DUMP ? g_rb_gpu : g_vram_gpu, k == K_DUMP ? RB_SIZE : GPU_SIZE}};
     dkCmdBufBindStorageBuffers(g_cmd, DkStage_Compute, 0, sb, 2);
     if (src || dst) {   // image descriptor 0 the source (a texture), 1 the destination (an image)
         u32 doff = dyn_alloc(2 * sizeof(DkImageDescriptor) + sizeof(DkSamplerDescriptor), 64);
@@ -1370,26 +1392,29 @@ static int dk_gx(int op, const u32* d) {
         u32 fi = (d[4] >> 8) & 7, fo = (d[4] >> 12) & 7, down = (d[4] >> 24) & 3;
         u32 ow = (d[3] & 0xFFFF) >> (down ? 1 : 0), oh = (d[3] >> 16) >> (down == 2 ? 1 : 0);
         u32 inb = (d[2] & 0xFFFF) * (d[2] >> 16) * k_fb_bytes[fi], outb = ow * oh * k_fb_bytes[fo];
-        if (!inb || !outb || !in_vram(d[0], inb) || !in_vram(d[1], outb) || ((d[0] | d[1]) & 3) || (ow * oh) & 3) return 0;
+        if (!inb || !outb || !in_vram(d[0], inb) || ((d[0] | d[1]) & 3) || (ow * oh) & 3) return 0;
+        int vr = in_vram(d[1], outb), sl = vr ? -1 : fbsh_slot(d[1], outb);
+        if (!vr && sl < 0) return 0;   // guest memory that is not a shown framebuffer: the CPU path
+        u32 dofs = vr ? d[1] - VRAM_BASE : VRAM_SIZE + (u32)sl * FBSH_BYTES;
         MSR_PERF_BEGIN(PERF_TRANSFER);
         u32 iw = d[2] & 0xFFFF, ih = d[2] >> 16;
         Surf* is = (d[4] & 2) ? 0 : img_source(d[0], inb);   // tiled input only
         if (is && is->addr == d[0] && is->w == iw && is->h == ih && is->fmt == fi) {
-            vram_will_write(d[1], outb);
-            u32 q[16] = {d[0] - VRAM_BASE, d[1] - VRAM_BASE, d[2], d[3], d[4]};
+            if (vr) vram_will_write(d[1], outb);
+            u32 q[16] = {d[0] - VRAM_BASE, dofs, d[2], d[3], d[4]};
             if (is->scaled) { q[12] = is->sw; q[13] = is->sh; }
             kernel(K_TRANSFER_IMG, q, ow * oh / 4, &is->img, 0);
-            vram_touch(d[1], outb);
-            hires_capture(d, outb);
+            if (vr) { vram_touch(d[1], outb); hires_capture(d, outb); }
+            else { g_fbsh_live[sl] = 1; g_fbsh_transfers++; }
             MSR_PERF_END(PERF_TRANSFER);
             return 1;
         }
         store_range(d[0], inb);
-        vram_will_write(d[1], outb);
-        u32 q[16] = {d[0] - VRAM_BASE, d[1] - VRAM_BASE, d[2], d[3], d[4]};
+        if (vr) vram_will_write(d[1], outb);
+        u32 q[16] = {d[0] - VRAM_BASE, dofs, d[2], d[3], d[4]};
         kernel(K_TRANSFER, q, ow * oh / 4, 0, 0);
-        vram_touch(d[1], outb);
-        hires_capture(d, outb);
+        if (vr) { vram_touch(d[1], outb); hires_capture(d, outb); }
+        else { g_fbsh_live[sl] = 1; g_fbsh_transfers++; }
         MSR_PERF_END(PERF_TRANSFER);
         return 1;
     }
@@ -1446,7 +1471,10 @@ static int dk_gx(int op, const u32* d) {
 
 // A picture was latched for display: everything queued so far goes to the GPU, so the screen output
 // (on the main thread, the same queue) sees it.
-static void dk_latch(int screen) { (void)screen; flush(0); }
+typedef struct { u32 left, right, stride, format; unsigned swaps; } DkMsrFb;   // hle_hid_gsp.c MsrFramebuffer
+extern DkMsrFb msr_fb[2];
+static void dk_latch(int screen) { fbsh_confirm(msr_fb[screen].left); flush(0); }
+unsigned dkr_fbsh_transfers(void) { unsigned n = g_fbsh_transfers; g_fbsh_transfers = 0; return n; }
 
 // The screens, converted on the GPU from its VRAM into out (top 400x240 then bottom 320x240, RGBA8,
 // rows bottom to top as the swapchain wants). Recorded into the caller's command buffer; returns
@@ -1454,13 +1482,19 @@ static void dk_latch(int screen) { (void)screen; flush(0); }
 int dkr_record_screen(DkCmdBuf cmd, int screen, u32 addr, u32 stride, u32 format, DkGpuAddr out, u32 out_word) {
     u32 W = screen ? 320 : 400, bpp = (format & 7) == 0 ? 4 : (format & 7) == 1 ? 3 : 2;
     u32 bytes = W * (stride ? stride : 240 * bpp);
-    if (!in_vram(addr, bytes)) return 0;
-    u32 q[16] = {addr - VRAM_BASE, stride, format, W, out_word, 1};
+    u32 off;
+    if (in_vram(addr, bytes)) off = addr - VRAM_BASE;
+    else {
+        int sl = fbsh_slot(addr, bytes);
+        if (sl < 0 || !g_fbsh_live[sl]) return 0;
+        off = VRAM_SIZE + (u32)sl * FBSH_BYTES;
+    }
+    u32 q[16] = {off, stride, format, W, out_word, 1};
     DkGpuAddr ubo = dkMemBlockGetGpuAddr(g_ubo) + 0x1100;   // the main thread's own slot
     dkCmdBufPushConstants(cmd, ubo, 64, 0, 64, q);
     DkBufExtents ub = {ubo, 64};
     dkCmdBufBindUniformBuffers(cmd, DkStage_Compute, 0, &ub, 1);
-    DkBufExtents sb[2] = {{g_vram_gpu, VRAM_SIZE}, {out, (400 + 320) * 240 * 4}};
+    DkBufExtents sb[2] = {{g_vram_gpu, GPU_SIZE}, {out, (400 + 320) * 240 * 4}};
     dkCmdBufBindStorageBuffers(cmd, DkStage_Compute, 0, sb, 2);
     DkShader const* sh = &g_k[K_SCREEN];
     dkCmdBufBindShaders(cmd, DkStageFlag_Compute, &sh, 1);
@@ -1918,11 +1952,11 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
 
     // the GPU's copy of VRAM, empty like the guest's at boot. (dkr_init runs before the guest
     // address space is mapped: guest memory must not be touched here.)
-    dkMemBlockMakerDefaults(&mm, dev, VRAM_SIZE);
+    dkMemBlockMakerDefaults(&mm, dev, GPU_SIZE);   // VRAM, then the framebuffer slots
     mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
     g_vram = dkMemBlockCreate(&mm);
     g_vram_gpu = dkMemBlockGetGpuAddr(g_vram);
-    memset(dkMemBlockGetCpuAddr(g_vram), 0, VRAM_SIZE);
+    memset(dkMemBlockGetCpuAddr(g_vram), 0, GPU_SIZE);
     dkMemBlockMakerDefaults(&mm, dev, TS_RING * 16);
     mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
     g_ts_mem = dkMemBlockCreate(&mm);

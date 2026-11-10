@@ -2,6 +2,25 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-11 (morning): clean quit, correct pictures, full speed in World 1-1
+
+- Quit (L + R + plus + minus) crashed: exit(0) left the audio thread and the game threads in the
+  process to wake into the unloaded NRO (crash report: instruction abort after a wait). Now the game
+  holds at its next switch (sched_parked), audio stops and its thread is joined, sched_shutdown()
+  ends every game thread at its wait, then exit(0): back in hbmenu, no crash report.
+- Pictures: now and then the top screen showed the bottom screen's picture plus a strip, or a
+  course with the sky over most of it. Not GPU sync (Safe still showed it with copies from images);
+  the frame plan (gpu/frame_plan.c, tuned on Metroid) skipped top-screen draws and the transfer
+  copied what the shared render target last held. Frame plan off on the Switch: 28 of 28 course
+  pictures correct with Safe, 14 of 14 with Fewer waits (kept as the default).
+- Speed: SM3DL's six framebuffers are in FCRAM, so every display transfer went the CPU way (wait for
+  the GPU, read back): GPU waits 1.5 s and transfers 0.7 s per 5 s, 26 pictures per second in 1-1.
+  dk_pica.c now gives a framebuffer outside VRAM a slot after VRAM in the GPU buffer once it has
+  been shown; transfers into it run on the GPU and the screen output reads the slot. 1-1: 58 to 59
+  pictures per second, GPU waits 150 in 1.4 s, pictures correct.
+- Sound: the probe's mix (MSR_WAV) has music and effects at normal levels (RMS 1400 to 4000);
+  not yet heard on the console.
+
 ## 2026-11-11 (night, 2): on the Switch, into World 1-1
 
 - First Switch build: libuam built for the Switch (tools/switch/uam/build.sh skips a ccache
