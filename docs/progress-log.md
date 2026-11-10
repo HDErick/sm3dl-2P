@@ -18,6 +18,14 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   dk_pica.c now gives a framebuffer outside VRAM a slot after VRAM in the GPU buffer once it has
   been shown; transfers into it run on the GPU and the screen output reads the slot. 1-1: 58 to 59
   pictures per second, GPU waits 150 in 1.4 s, pictures correct.
+- Duplicate resident loads, what is known (stopgap still in place): the 3.3 MB heap 0x140241DC
+  (created by F_00105EBC from 0x101D5C) is never reset (watchpoint on its head). Boot preloads
+  about 60 archives into it with the heap named in the request; scenes later request the same
+  archives through F_001C21AC -> F_00334834 (object creation by type name) -> F_001DA288 (job
+  factory) -> F_001BF658 (job), loaded on the loader thread by F_001BF704 -> F_00289C98 ->
+  F_002DDD10. Ruled out: per-thread current heap (TLS slot lookup F_0028CF44 gives each thread
+  its own object), heap reset. Next: what F_00334834's callers check before asking for an archive.
+
 - Sound: the probe's mix (MSR_WAV) has music and effects at normal levels (RMS 1400 to 4000);
   not yet heard on the console.
 
