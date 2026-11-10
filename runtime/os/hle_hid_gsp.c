@@ -312,6 +312,17 @@ static void gsp_latch_framebuffers(void) {
         u32 hdr = rd32(rec);
         if (!(hdr & 0xFF00)) continue;
         u32 e = rec + 4 + 0x1C * (hdr & 1);
+        {   // every new address a screen is given (a buffer swap between known buffers is not new)
+            static u32 known[2][8], nk[2];
+            u32 a = rd32(e + 4);
+            int k = 0;
+            while (k < (int)nk[screen] && known[screen][k] != a) k++;
+            if (k == (int)nk[screen]) {
+                if (nk[screen] < 8) known[screen][nk[screen]++] = a;
+                msr_log("gsp: screen %d framebuffer %08X (new; entry %u, header %08X, format %X, stride %u)",
+                        screen, a, hdr & 1, hdr, rd32(e + 16), rd32(e + 12));
+            }
+        }
         msr_fb[screen].left = rd32(e + 4);
         msr_fb[screen].right = rd32(e + 8);
         if (screen == 0) {

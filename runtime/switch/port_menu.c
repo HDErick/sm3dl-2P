@@ -111,7 +111,7 @@ void port_menu_init(const char* settings_path) {
     snprintf(g_path, sizeof g_path, "%s", settings_path);
     g_set.layout = LAYOUT_BIG_SMALL;
     g_set.clock = CLOCK_STOCK;
-    g_set.sync = 1;   // Fewer waits: played on since test 13 without problems
+    g_set.sync = 1;   // Fewer waits: played on since MSR-nx test 13 without problems; also clean on SM3DL with the frame plan off
     memcpy(g_set.bind, k_bind_default, sizeof g_set.bind);
     FILE* f = fopen(g_path, "r");
     int found = 0;

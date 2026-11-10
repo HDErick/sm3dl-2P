@@ -53,7 +53,7 @@ static void write_pipe(u32 channel, u32 src, u32 size) {
         g_dsp.pipe_len[PIPE_AUDIO] = 32;
         g_dsp.running = 1;
         dsp_audio_reset();
-        msr_receipt("dsp: audio firmware initialized (stand-in, no mixing yet)");
+        msr_receipt("dsp: audio firmware initialized (native voices and mixer, dsp_audio.c)");
     } else if (state == 1) g_dsp.running = 0;
     else if (state == 2) g_dsp.running = 1;
     else if (state == 3) g_dsp.running = 0;

@@ -7,9 +7,12 @@ NXL=${NXLINK:-nxlink}
 sb() { python3 "$R/sb.py" "$@"; }
 ftp() { python3 "$R/ftp.py" "$@"; }
 # Closes the running title (HOME, X, A), then checks sys-botbase still answers.
+# Does nothing on an idle HOME Menu (no title running: getTitleID answers an empty line), where
+# the A would start the selected title instead.
 close_title() {
+  t=$(timeout 20 python3 "$R/sb.py" title 2>/dev/null) || { echo "console not answering" >&2; exit 2; }
+  [ -z "$(echo "$t" | tr -d '[:space:]0')" ] && return 0
   sb "click HOME" "sleep 1.5" "click X" "sleep 1" "click A" "sleep 4"
-  timeout 20 python3 "$R/sb.py" title > /dev/null 2>&1 || { echo "console not answering" >&2; exit 2; }
 }
 # launch_nro <nro>: closes the running title, hbmenu through a title takeover (R held while
 # launching), its netloader (Y), sends the NRO as /switch/sm3dl/sm3dl.nro. Retries once.

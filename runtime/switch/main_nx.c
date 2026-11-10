@@ -532,6 +532,10 @@ static void present(void) {
 static AudioOutBuffer g_abuf[3];
 static s16* g_adata[3];
 
+static volatile int g_audio_quit;
+static pthread_t g_game_th;
+static int g_audio_started;
+static pthread_t g_audio_th;
 static void* audio_thread(void* arg) {
     (void)arg;
     u32 size = (AUD_SAMPLES * 4 + 0xFFF) & ~0xFFFu;
@@ -545,10 +549,10 @@ static void* audio_thread(void* arg) {
         audoutAppendAudioOutBuffer(&g_abuf[k]);
     }
     stretch_reset();
-    for (;;) {
+    while (!g_audio_quit) {
         AudioOutBuffer* done = 0;
         u32 n = 0;
-        audoutWaitPlayFinish(&done, &n, UINT64_MAX);
+        audoutWaitPlayFinish(&done, &n, 100000000ull);   // 0.1 s: the quit is noticed
         if (!done) continue;
         // stretched to the game's speed (no crackle in slowdowns), then resampled to 48 kHz
         stretch_fill((s16*)done->buffer, AUD_SAMPLES, 48000.0, msr_audio_ring, RING, msr_audio_write);
@@ -745,6 +749,13 @@ int main(int argc, char** argv) {
     msr_time_limit_ns = ~0ull;
     msr_svc_limit = ~0u;
 
+    {   // The frame plan (gpu/frame_plan.c) skips GPU work it judges unseen; tuned on Metroid, in
+        // SM3DL it now and then skipped top-screen draws, and the top picture then showed what the
+        // shared render target last held (the bottom screen). Off until it is checked on SM3DL.
+        void fp_set_enabled(int on);
+        fp_set_enabled(0);
+        msr_receipt("gpu: frame plan off");
+    }
     port_menu_init(DIR "/settings.ini");
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&g_pad);
@@ -769,8 +780,7 @@ int main(int argc, char** argv) {
         g_gpu_render = 1;
     }
     if (R_SUCCEEDED(audoutInitialize()) && R_SUCCEEDED(audoutStartAudioOut())) {
-        pthread_t at;
-        pthread_create(&at, 0, audio_thread, 0);
+        g_audio_started = pthread_create(&g_audio_th, 0, audio_thread, 0) == 0;
     } else msr_receipt("audio: audout did not start");
 
     g_main_cpu = msr_boot(DIR);
@@ -788,6 +798,7 @@ int main(int argc, char** argv) {
     void sched_handoff_main(void);
     sched_handoff_main();
     pthread_create(&gt, &at, game_main, 0);
+    g_game_th = gt;
 
     g_start_ns = msr_now_ns();
     unsigned long long next_report = g_start_ns + 5000000000ull;
@@ -898,6 +909,22 @@ int main(int argc, char** argv) {
             (HidNpadButton_Plus | HidNpadButton_Minus | HidNpadButton_L | HidNpadButton_R))
             break;   // L + R + plus + minus: quit
         svcSleepThread(g_set.fps60 ? 4000000 : 16666667);   // at 60 the screens are looked at often enough to show every picture
+    }
+    // Quit: nothing of ours may run once the NRO is unloaded (an instruction abort at a freed
+    // address otherwise). The game holds at its next thread switch; audio stops and its thread ends.
+    {
+        extern volatile int sched_pause_request, sched_parked;
+        sched_pause_request = 1;
+        for (int k = 0; k < 100 && !sched_parked; k++) svcSleepThread(10000000);
+        g_audio_quit = 1;
+        if (g_audio_started) { pthread_join(g_audio_th, 0); audoutStopAudioOut(); audoutExit(); }
+        msr_receipt("quit: game %s, audio stopped", sched_parked ? "held" : "did not hold within 1 s");
+        if (sched_parked) {   // every game thread ends, so none is left to wake into the unloaded NRO
+            void sched_shutdown(void);
+            sched_shutdown();
+            pthread_join(g_game_th, 0);
+            msr_receipt("quit: game threads ended");
+        }
     }
     port_menu_clocks_restore();
     msr_receipt("quit");

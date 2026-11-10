@@ -228,6 +228,9 @@ static u64 next_timer(void) {
 // The port menu pauses the game: the running thread holds here at its next switch, and the clock
 // leaves out the paused time.
 volatile int sched_pause_request;
+volatile int sched_parked;   // set while the game thread holds at a pause (the quit waits for it)
+volatile int sched_quit;     // sched_shutdown: every game thread ends at its next wait
+static void quit_here(void) { pthread_mutex_unlock(&g_baton); pthread_exit(0); }
 // The frame rate (port menu): the game's frame limit in ms and whether its fixed 1/30 s interface
 // steps take the measured frame time instead (tools/gen/generate.py PATCHES). 33 and 0: the 3DS's 30.
 volatile u32 msr_frame_limit_ms = 33;
@@ -235,10 +238,13 @@ volatile int msr_fps60;
 static void pause_point(void) {
     if (!sched_pause_request || !sched_realtime) return;
     u64 t0 = wall_ns();
+    sched_parked = 1;
     while (sched_pause_request) {
+        if (sched_quit) quit_here();
         struct timespec ts = {0, 5000000};
         nanosleep(&ts, 0);
     }
+    sched_parked = 0;
     g_rt_start += wall_ns() - t0;
 }
 
@@ -299,7 +305,7 @@ void sched_switch(void) {
         g_switches++;
         g_cur = next;
         pthread_cond_signal(&next->cv);
-        while (g_cur != me) pthread_cond_wait(&me->cv, &g_baton);
+        while (g_cur != me) { pthread_cond_wait(&me->cv, &g_baton); if (sched_quit) quit_here(); }
         if (me->state == T_READY) return;
     }
 }
@@ -307,7 +313,7 @@ void sched_switch(void) {
 static void* thread_main(void* arg) {
     GThread* t = (GThread*)arg;
     pthread_mutex_lock(&g_baton);
-    while (g_cur != t) pthread_cond_wait(&t->cv, &g_baton);
+    while (g_cur != t) { pthread_cond_wait(&t->cv, &g_baton); if (sched_quit) quit_here(); }
     msr_log("thread %u starts at %08X", t->id, t->cpu.pc);
     msr_run(&t->cpu, t->cpu.pc, 0xFFFFFFF4u);
     // The entry function returned: the thread ends like ExitThread.
@@ -525,4 +531,16 @@ u32 sched_create_mutex(int locked) {
 void sched_summary(void) {
     msr_receipt("threads (%u switches):", g_switches);
     dump_threads();
+}
+
+// Ends every game thread (the quit): each one leaves at its wait for the baton, the one held at a
+// pause leaves there. The caller then joins the main game thread it created itself.
+void sched_shutdown(void) {
+    sched_quit = 1;
+    pthread_mutex_lock(&g_baton);
+    for (int k = 0; k < MAX_THREADS; k++)
+        if (g_threads[k].state != T_FREE) pthread_cond_signal(&g_threads[k].cv);
+    pthread_mutex_unlock(&g_baton);
+    for (int k = 1; k < MAX_THREADS; k++)
+        if (g_threads[k].state != T_FREE && g_threads[k].host) pthread_join(g_threads[k].host, 0);
 }
