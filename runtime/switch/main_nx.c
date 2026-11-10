@@ -850,6 +850,12 @@ int main(int argc, char** argv) {
                 msr_receipt("  sound: %u frames mixed so far, last 0.5 s RMS %.0f, peak %d", w / 160,
                             w ? sqrt(sum / (2.0 * (w < n ? w : n))) : 0.0, peak);
             }
+            {
+                extern unsigned msr_eye_skipped, msr_eye_broken;
+                static unsigned s0, b0;
+                msr_receipt("  right eye: %u images not drawn, %u times the order changed", msr_eye_skipped - s0, msr_eye_broken - b0);
+                s0 = msr_eye_skipped; b0 = msr_eye_broken;
+            }
             port_menu_clocks_refresh();
             if (g_gpu_render) {
                 void dkr_vs_stats(unsigned* hits, unsigned* misses);

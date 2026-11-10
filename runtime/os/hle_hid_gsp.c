@@ -145,6 +145,40 @@ static u32 gsp_shared(void) {
     return o ? o->addr : 0;
 }
 
+// ---- the right eye ------------------------------------------------------------------------------
+// SM3DL draws the top screen twice every frame (left eye, transfer, right eye, transfer, bottom
+// screen, transfer) even with the 3D slider at 0; only the left image is shown. After a transfer
+// into a left-eye framebuffer, when last time the next transfer went to a right-eye framebuffer,
+// draws (pica_cmd.c reads msr_eye_skip) and fills are skipped until that right-eye transfer,
+// which is skipped too. Anything else first ends the skipping and turns it off until it is seen
+// to hold again. MSR_EYESKIP=0 (probe) or msr_eye_skip_on = 0 turns it off.
+int msr_eye_skip, msr_eye_skip_on = 1;
+unsigned msr_eye_skipped, msr_eye_broken;
+static u32 g_top_left[4], g_top_right[4];
+static int g_nleft, g_nright, g_after_left, g_right_follows;
+static int eye_in(u32 a, const u32* set, int n) { for (int k = 0; k < n; k++) if (set[k] == a) return 1; return 0; }
+static void eye_note_shown(u32 left, u32 right) {
+    if (left && !eye_in(left, g_top_left, g_nleft) && g_nleft < 4) g_top_left[g_nleft++] = left;
+    if (right && right != left && !eye_in(right, g_top_right, g_nright) && g_nright < 4) g_top_right[g_nright++] = right;
+}
+// Before a display transfer to dst: 1 when it is the right-eye transfer being skipped.
+static int eye_transfer(u32 dst) {
+    int skip = 0;
+    if (msr_eye_skip) {
+        msr_eye_skip = 0;
+        if (eye_in(dst, g_top_right, g_nright)) { msr_eye_skipped++; skip = 1; }
+        else { g_right_follows = 0; msr_eye_broken++; }
+    }
+    if (eye_in(dst, g_top_left, g_nleft)) {
+        g_after_left = 1;
+        if (g_right_follows && msr_eye_skip_on) msr_eye_skip = 1;
+    } else {
+        if (eye_in(dst, g_top_right, g_nright) && g_after_left) g_right_follows = 1;
+        g_after_left = 0;
+    }
+    return skip;
+}
+
 static void gsp_interrupt(int id) {
     u32 qa = gsp_shared();
     if (!qa || !g_gsp_event) return;
@@ -220,6 +254,7 @@ void gx_execute(u32 id, u32* d) {
         for (int b = 0; b < 2; b++) {
             u32 start = d[b * 3], value = d[b * 3 + 1], end = d[b * 3 + 2];
             if (!start || end <= start) continue;
+            if (msr_eye_skip) { gsp_interrupt(b ? IRQ_PSC1 : IRQ_PSC0); continue; }   // the right eye's clear
             { u32 ww[2] = {start, end};
               int run = fp_op(FP_FILL, ((u64)start << 32) ^ end, 0, 0, ww, 1, 1);
               eye_written(start, end, run ? tmix(tmix(tmix(0xF111u, value), (d[6] >> (16 * b + 8)) & 3), end - start) : 0);
@@ -239,6 +274,7 @@ void gx_execute(u32 id, u32* d) {
         break;
     case 0x03:  // DisplayTransfer(input, output, input size, output size, flags)
         gx_stat[2]++;
+        if (eye_transfer(d[1])) { gsp_interrupt(IRQ_PPF); break; }
         { msr_log("gx: display transfer %08X -> %08X (%08X %08X flags %08X)", d[0], d[1], d[2], d[3], d[4]); if (msr_gx_trace()) msr_receipt("trace: display transfer %08X -> %08X (%08X %08X flags %08X)", d[0], d[1], d[2], d[3], d[4]); }
         {
             static const u32 bpp[8] = {4, 3, 2, 2, 2, 4, 4, 4};
@@ -326,6 +362,7 @@ static void gsp_latch_framebuffers(void) {
         msr_fb[screen].left = rd32(e + 4);
         msr_fb[screen].right = rd32(e + 8);
         if (screen == 0) {
+            eye_note_shown(msr_fb[0].left, msr_fb[0].right);
             u32 lv = pica_vaddr(msr_fb[0].left), rv = pica_vaddr(msr_fb[0].right);
             eye_note_framebuffers(lv ? lv : msr_fb[0].left, rv ? rv : msr_fb[0].right);
         }

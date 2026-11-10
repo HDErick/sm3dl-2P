@@ -14,6 +14,12 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   right, bottom) even with the 3D slider at 0, and the right-eye framebuffers, never shown, still
   went the CPU way (one GPU wait of about 8 ms a frame). Right-eye framebuffers get GPU copies too
   (12 slots): 59.8 there, transfers 4 ms per 5 s. Next possible saving: not drawing the right eye.
+- Right eye not drawn: after the left-eye transfer, when the previous frame's next transfer
+  went to a right-eye framebuffer, draws and fills are skipped up to that transfer, which is
+  skipped too (hle_hid_gsp.c eye_transfer, pica_cmd.c msr_eye_skip). Probe, 200 s with the same
+  input, skip on and off: 798 of 798 saved frames identical, display transfers 17,947 -> 11,969.
+  Switch, water section: draws 61k -> 33k per 5 s, GPU draw time 2.26 s -> 1.19 s, 0 order changes.
+
 - Run folders are numbered after the highest existing one (the lowest free number reused deleted
   ones, and the rig fetched stale receipts); the receipt names SM3DL-nx.
 

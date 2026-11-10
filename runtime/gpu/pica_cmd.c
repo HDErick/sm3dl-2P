@@ -522,7 +522,8 @@ int pica_plan_draw(u32 nverts) {
     sig = fnv(sig, c);
     sig = fnv(sig, d);
     sig = fnv(sig, nverts);
-    int run = fp_op(FP_DRAW, sig, rd, nrd, wr, nwr, !dest_read);
+    extern int msr_eye_skip;   // os/hle_hid_gsp.c: a right-eye draw nobody sees
+    int run = !msr_eye_skip && fp_op(FP_DRAW, sig, rd, nrd, wr, nwr, !dest_read);
     // the right eye's draws that repeat the left eye's (gpu/eye_reuse.c)
     return eye_draw(run, c, d, w * h * cbpp, w * h * dbpp, (r[0x113] & 0xF) != 0, (r[0x115] & 3) != 0,
                     dest_read, rd + 2 * tex0, nrd - tex0);
