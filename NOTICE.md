@@ -1,6 +1,9 @@
 # Third-party notices
 
-msr.nro is built with these, each under its own license:
+SM3DL-nx is a fork of [MSR-nx](https://github.com/FurryLilManChild/MSR-nx) (FurryLilManChild, MIT):
+the runtime, renderer, code generator and tools come from it. See LICENSE.
+
+sm3dl.nro is built with these, each under its own license:
 
 | Part | Used for | License |
 | --- | --- | --- |

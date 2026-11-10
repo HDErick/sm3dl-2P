@@ -1,100 +1,70 @@
-# MSR-nx
+# SM3DL-nx
 
-A native Nintendo Switch port of **Metroid: Samus Returns** (Nintendo 3DS, 2017), made by static recompilation.
+A native Nintendo Switch port of **Super Mario 3D Land** (Nintendo 3DS, 2011), made by static
+recompilation. Forked from [MSR-nx](https://github.com/FurryLilManChild/MSR-nx) (the Metroid: Samus
+Returns port, MIT), which provides most of the runtime and the deko3d renderer.
 
-It is not an emulator: the game's ARM code (`code.bin`) is translated to C and compiled for the Switch, its 3DS
-system services are rewritten natively, and the 3DS graphics chip (PICA200) is drawn with deko3d. You need your own
-copy of the game.
+It is not an emulator: the game's ARM code (`code.bin`) is translated to C and compiled for the
+Switch, its 3DS system services are rewritten natively, and the 3DS graphics chip (PICA200) is drawn
+with deko3d. You need your own copy of the game.
 
-## Status
-
-**Version 0.5.0 is the first test release.** The game is playable from the start, at the 3DS's 30 frames per second,
-handheld or docked at stock clocks. It has not been played to the end, so expect problems further in, and please
-report them (see below).
+## Status (work in progress)
 
 | Part | State |
 | --- | --- |
-| Code translation | Done: all 22,697 functions |
-| System services | Files, saves, input, sound, timing |
-| Renderer | deko3d: the game's shaders translated ahead of time, missing ones compiled on the Switch and cached |
-| Screens | Four layouts, including a single-screen mode for TV play |
-| Resolution | 1x, 1.5x or 2x for the 3D top screen |
+| Code translation | 17,173 functions found and translated (own function finder) |
+| Boot and menus | First-run dialogs, file select, opening story, World 1 map |
+| Gameplay | World 1-1 plays at full speed (about 60 pictures per second) |
+| Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached |
+| Sound | Native DSP voices and mixer (inherited); mixed signal checked on the PC, to be heard on the console |
+| Miis | Off unless the system Mii Data archive is supplied (see below) |
 
-Session-by-session notes: [docs/progress-log.md](docs/progress-log.md).
+Known issues:
 
-### Known issues
+- The resident heap is enlarged from 3.3 MB to 8 MB because the port loads the boot-time resident
+  archives a second time when a scene asks for them (being investigated).
+- Only World 1 has been tried.
 
-- Only the early areas have been played. Anything past them is untested.
-- The first time an unusual effect appears, its shader is compiled on the Switch (about a second, the effect is
-  missing meanwhile). It is saved to `sdmc:/switch/msr/shadercache/` and is instant after that.
-- At 2x the GPU works hard: expect slowdown handheld at stock clocks. Raise the GPU clock in the port menu or use
-  1.5x.
-- Single-screen mode reads the bottom screen to know what is up (pause menu, file select, ability screens). A screen
-  it does not know stays on the top screen view: tap minus or plus to pause and see the bottom screen.
+## Install
 
-## Download and install
+1. Dump the USA cartridge **decrypted** as a `.3ds` file (GodMode9: "Dump cartridge", "Decrypt").
+2. `python3 tools/extract_3ds.py "Super Mario 3D Land (USA).3ds" sm3dl_files` writes `code.bin`,
+   `exheader.bin`, `layout.json` and `romfs.bin` and checks them against the supported version.
+3. Copy `code.bin`, `exheader.bin` and `romfs.bin` with `sm3dl.nro` to `sdmc:/switch/sm3dl/`.
+4. Optional, for Miis: dump the system title 0004009B00010202 (Mii Data) from your own 3DS and put
+   its RomFS in the same folder as `sys_0004009B00010202.romfs`.
+5. Hold **R** while opening any game to get the homebrew menu with full memory, and start SM3DL-nx.
 
-You need a Switch with custom firmware (Atmosphere) and your own copy of the game: the USA cartridge, dumped
-**decrypted** as a `.3ds` file (GodMode9 makes one with "Dump cartridge" and then "Decrypt").
-
-1. Download `MSR-nx-v0.5.0-switch.zip` from this repository's **Releases** page.
-2. Extract the zip to the root of your SD card. It creates `switch/msr/` with `msr.nro` in it.
-3. On a PC with Python 3, make the game files from your dump with the script in the zip:
-   `python extract_3ds.py "Metroid - Samus Returns (USA) (En,Fr,Es).3ds" msr_files`
-   It writes `code.bin`, `exheader.bin` and `romfs.bin` (about 680 MB) and checks them against the supported
-   version.
-4. Copy those three files into `switch/msr/` on the SD card, next to `msr.nro`.
-5. On the Switch, hold **R** while opening any game to get the homebrew menu with full memory, and start **MSR-nx**.
-
-Your save is kept in `sdmc:/switch/msr/save/`.
+Saves are kept in `sdmc:/switch/sm3dl/save/`, StreetPass and Mii files in `save_ext7/`.
 
 ## Controls
 
-The 3DS buttons are on the same Switch buttons (A, B, X, Y, L, R; plus is Start, minus is Select). The touch screen
-works in handheld mode wherever the bottom screen is shown.
+The 3DS buttons are on the same Switch buttons (A, B, X, Y, L, R; plus is Start, minus is Select);
+the left stick is the Circle Pad. The touch screen works in handheld mode where the bottom screen is
+shown.
 
 | Switch | Does |
 | --- | --- |
-| Hold minus (half a second) | Port menu (the game pauses) |
-| ZR | Next beam (taps the beam list on the bottom screen for you) |
-| D-pad | Aeion abilities, as on the 3DS |
+| Hold minus (half a second) | Port menu (layout, resolution, clocks, button mapping) |
 | Both sticks pressed in | Picture of the screen, saved to the run's log folder |
-| L + R + plus + minus | Quit |
-
-In single-screen mode, minus or plus pauses the game and shows the bottom screen (map and Samus screens); it goes
-back when the pause menu closes. Energy, missiles, the Aeion gauge, the selected beam and the Metroid counter are
-drawn over the top screen.
-
-## The port menu
-
-Up/down picks a row, left/right changes it, A confirms, B or minus closes. Settings are saved to
-`sdmc:/switch/msr/settings.ini`.
-
-| Setting | Choices |
-| --- | --- |
-| Screen layout | Top large with bottom small, side by side, stacked, single screen |
-| 3D screen resolution | 1x (native), 1.5x, 2x |
-| CPU clock | Stock (1020 MHz) or boost (1785 MHz) |
-| GPU clock | System default, 460, 614 or 768 MHz |
-| Frame counter | On or off |
-| GPU sync, Copies | Renderer options for testing; leave them at Fewer waits and From images |
-| Button mapping | Any Switch button for each 3DS button and for Next beam |
-
-## Reporting problems
-
-Open an issue with where in the game it happened, what you saw, and the newest folder from
-`sdmc:/switch/msr/switchlogs/` (`receipt.txt` and any pictures in it). The last ten runs are kept.
+| L + R + plus + minus | Quit (back to the homebrew menu) |
 
 ## Building
 
-The game's code is generated from your own `code.bin`, so there is nothing to build without the game.
+The game's code is generated from your own `code.bin`, so there is nothing to build without the
+game. From the folder that holds `extract/` (and a Python venv with capstone and unicorn):
 
-1. `tools/extract_3ds.py` on your dump, into `extract/` (never committed).
-2. `tools/gen/generate.py` translates `code.bin` to C.
-3. The Switch build runs in devkitPro's devkitA64 Docker image: see [tools/switch/README.md](tools/switch/README.md).
+1. `tools/analyze/find_functions.py extract analysis` finds the functions.
+2. `tools/gen/generate.py extract analysis/functions.csv gen` translates them to C.
+3. `tools/build_probe.sh` builds the PC probe (Linux); `tools/pipeline.sh` runs 1 to 3 and a probe run.
+4. `tools/switch/uam/build.sh build/nx` once (the on-console shader compiler), then
+   `tools/switch/build_nro.sh` builds `build/nx/nxout/sm3dl.nro` in devkitPro's devkitA64 Docker image.
+
+`rig/` drives a console on the LAN (sys-botbase, FTP, nxlink) for tests; its settings go in
+`rig/rig.env`, which is never committed.
 
 ## Credits and license
 
-MSR-nx is MIT licensed (see [LICENSE](LICENSE)); third-party parts are listed in [NOTICE.md](NOTICE.md).
-Metroid and Samus Returns are trademarks of Nintendo. This project is not affiliated with Nintendo and contains no
-game data.
+MIT (see [LICENSE](LICENSE)); third-party parts are listed in [NOTICE.md](NOTICE.md). MSR-nx by
+FurryLilManChild is the base. Super Mario 3D Land is a trademark of Nintendo. This project is not
+affiliated with Nintendo and contains no game data.
