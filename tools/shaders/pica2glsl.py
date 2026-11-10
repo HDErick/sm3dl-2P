@@ -16,8 +16,11 @@ The program body is written once in a syntax both GLSL and C++ accept (construct
 ternaries, if/for/break/return), so the code the probe checks is the code the Switch runs.
 
 Control flow: CALL, IF, LOOP and forward JMPs that stay inside their block are rebuilt as structured
-code (calls are inlined). Anything else (a backward jump, a jump out of a block) is reported and the
-configuration is left to the interpreter.
+code (calls are inlined). A forward JMP out of an IF or JMP block (but not out of a LOOP or a called
+subroutine) sets a flag jfNNN; the rest of each enclosing block up to the target runs only while the
+flag is clear, and the flag is cleared at the target (SM3DL: an early exit at 107 to 12E). Anything
+else (a backward jump, a jump out of a loop or call) is reported and the configuration is left to the
+interpreter.
 
 The dump and everything generated from it come from the game; they stay out of the repository.
 """
@@ -67,6 +70,9 @@ class Translator:
         self.lines = []
         self.used_inputs = set()
         self.depth = 0
+        self.pending = []    # jumps out of a block: (target, flag, loops, calls) not yet reached
+        self.flags = set()
+        self.calls = 0
 
     def out(self, s, ind):
         self.lines.append('    ' * ind + s)
@@ -231,7 +237,11 @@ class Translator:
                     self.out('{', ind)
                 else:
                     self.out('if (%s) {' % (self.flowcond(w) if op == 0x25 else self.boolu(w)), ind)
+                self.calls += 1
                 self.emit(D, D + N, ind + 1, loops)
+                self.calls -= 1
+                if any(p[3] > self.calls for p in self.pending):
+                    raise Untranslatable('jump out of the subroutine called at %03X' % pc)
                 self.out('}', ind)
             elif op in (0x27, 0x28):   # IFU, IFC
                 if not (pc < D <= D + N <= end):
@@ -242,7 +252,7 @@ class Translator:
                     self.out('} else {', ind)
                     self.emit(D, D + N, ind + 1, loops)
                 self.out('}', ind)
-                pc = D + N
+                pc = self.resolve(D + N, end, ind, loops)
                 continue
             elif op == 0x29:   # LOOP: the body runs i.x + 1 times; aL starts at i.y and steps by i.z between runs
                 if not (pc < D < end):
@@ -252,17 +262,28 @@ class Translator:
                 self.out('for (uint it%d = 0u; it%d <= ints[%d].x; it%d++) {' % (loops, loops, i, loops), ind)
                 self.out('if (it%d != 0u) aL += sx8(ints[%d].z);' % (loops, i), ind + 1)
                 self.emit(pc + 1, D + 1, ind + 1, loops + 1)
+                if any(p[2] > loops for p in self.pending):
+                    raise Untranslatable('jump out of the loop at %03X' % pc)
                 self.out('}', ind)
                 pc = D + 1
                 continue
-            elif op in (0x2C, 0x2D):   # JMPC, JMPU: forward jumps inside the block only
-                if not (pc < D <= end):
-                    raise Untranslatable('jump at %03X to %03X leaves its block' % (pc, D))
+            elif op in (0x2C, 0x2D):   # JMPC, JMPU: forward jumps
                 cond = self.flowcond(w) if op == 0x2C else '(%s) != %s' % (self.boolu(w), 'true' if N & 1 else 'false')
+                if D <= pc:
+                    raise Untranslatable('jump at %03X to %03X goes backward' % (pc, D))
+                if D > end:   # out of this block: a flag, the rest of the block runs while it is clear
+                    flag = 'jf%03X' % D
+                    self.flags.add(flag)
+                    self.out('if (%s) %s = true;' % (cond, flag), ind)
+                    self.pending.append((D, flag, loops, self.calls))
+                    self.out('if (!%s) {' % flag, ind)
+                    self.emit(pc + 1, end, ind + 1, loops)
+                    self.out('}', ind)
+                    break
                 self.out('if (!(%s)) {' % cond, ind)
                 self.emit(pc + 1, D, ind + 1, loops)
                 self.out('}', ind)
-                pc = D
+                pc = self.resolve(D, end, ind, loops)
                 continue
             elif op in (0x2E, 0x2F):   # CMP
                 ops = ['==', '!=', '<', '<=', '>', '>=']
@@ -276,10 +297,32 @@ class Translator:
             pc += 1
         self.depth -= 1
 
+    def resolve(self, pc, end, ind, loops):
+        """After a nested block: code from pc on is skipped while a pending jump's flag is set,
+        up to its target (then the flag is cleared) or to the end of this block (the jump stays
+        pending for the enclosing block). Returns where emission goes on."""
+        while self.pending:
+            D, flag, lp, calls = min(self.pending)
+            if D > end:
+                self.out('if (!%s) {' % flag, ind)
+                self.emit(pc, end, ind + 1, loops)
+                self.out('}', ind)
+                return end
+            self.pending.remove((D, flag, lp, calls))
+            if D > pc:
+                self.out('if (!%s) {' % flag, ind)
+                self.emit(pc, D, ind + 1, loops)
+                self.out('}', ind)
+            self.out('%s = false;' % flag, ind)
+            pc = max(pc, D)
+        return pc
+
     def body(self):
         # the program runs from the entry point until END (or the end of the program memory)
         self.emit(self.cfg['entry'], 4096, 1, 0)
-        return self.lines
+        if self.pending:
+            raise Untranslatable('jump past the end of the program')
+        return ['    bool %s = false;' % f for f in sorted(self.flags)] + self.lines
 
     def outputs(self):
         """Output registers to vertex attributes (GPUREG_SH_OUTMAP), resolved now."""

@@ -37,7 +37,51 @@ typedef struct {
     unsigned used;   // input registers read (bit per register)
     int depth;
     const char* err;
+    // forward jumps out of a block (pica2glsl.py: pending, flags, calls)
+    unsigned pend_d[32], pend_loops[32], pend_calls[32];
+    int npend;
+    unsigned flags[64];
+    int nflags, calls;
 } Tr;
+
+static int emit(Tr* t, unsigned start, unsigned end, int ind, int loops);
+static void line(Tr* t, int ind, const char* fmt, ...);
+
+static void add_flag(Tr* t, unsigned d) {
+    for (int k = 0; k < t->nflags; k++) if (t->flags[k] == d) return;
+    if (t->nflags < 64) t->flags[t->nflags++] = d;
+}
+
+// After a nested block (pica2glsl.py resolve): code from *pcp on is skipped while a pending
+// jump's flag is set, up to its target (then the flag is cleared) or to the end of this block.
+static int resolve(Tr* t, unsigned* pcp, unsigned end, int ind, int loops) {
+    unsigned pc = *pcp;
+    while (t->npend) {
+        int m = 0;
+        for (int k = 1; k < t->npend; k++) if (t->pend_d[k] < t->pend_d[m]) m = k;
+        unsigned D = t->pend_d[m];
+        if (D > end) {
+            line(t, ind, "if (!jf%03X) {", D);
+            if (!emit(t, pc, end, ind + 1, loops)) return 0;
+            line(t, ind, "}");
+            *pcp = end;
+            return 1;
+        }
+        t->npend--;
+        t->pend_d[m] = t->pend_d[t->npend];
+        t->pend_loops[m] = t->pend_loops[t->npend];
+        t->pend_calls[m] = t->pend_calls[t->npend];
+        if (D > pc) {
+            line(t, ind, "if (!jf%03X) {", D);
+            if (!emit(t, pc, D, ind + 1, loops)) return 0;
+            line(t, ind, "}");
+        }
+        line(t, ind, "jf%03X = false;", D);
+        if (D > pc) pc = D;
+    }
+    *pcp = pc;
+    return 1;
+}
 
 static const char COMP[] = "xyzw";
 
@@ -209,7 +253,11 @@ static int emit(Tr* t, unsigned start, unsigned end, int ind, int loops) {
                 if (op == 0x25) flowcond(cond, w); else boolu(cond, w);
                 line(t, ind, "if (%s) {", cond);
             }
+            t->calls++;
             if (!emit(t, D, D + N, ind + 1, loops)) return 0;
+            t->calls--;
+            for (int k = 0; k < t->npend; k++)
+                if (t->pend_calls[k] > (unsigned)t->calls) { t->err = "jump out of a called subroutine"; return 0; }
             line(t, ind, "}");
             break;
         case 0x27: case 0x28:   // IFU, IFC
@@ -223,6 +271,7 @@ static int emit(Tr* t, unsigned start, unsigned end, int ind, int loops) {
             }
             line(t, ind, "}");
             pc = D + N;
+            if (!resolve(t, &pc, end, ind, loops)) return 0;
             continue;
         case 0x29: {   // LOOP
             if (!(pc < D && D < end)) { t->err = "LOOP leaves its block"; return 0; }
@@ -231,18 +280,35 @@ static int emit(Tr* t, unsigned start, unsigned end, int ind, int loops) {
             line(t, ind, "for (uint it%d = 0u; it%d <= ints[%u].x; it%d++) {", loops, loops, i, loops);
             line(t, ind + 1, "if (it%d != 0u) aL += sx8(ints[%u].z);", loops, i);
             if (!emit(t, pc + 1, D + 1, ind + 1, loops + 1)) return 0;
+            for (int k = 0; k < t->npend; k++)
+                if (t->pend_loops[k] > (unsigned)loops) { t->err = "jump out of a loop"; return 0; }
             line(t, ind, "}");
             pc = D + 1;
             continue;
         }
         case 0x2C: case 0x2D:   // JMPC, JMPU
-            if (!(pc < D && D <= end)) { t->err = "jump leaves its block"; return 0; }
             if (op == 0x2C) flowcond(cond, w);
             else { char bu[64]; boolu(bu, w); sprintf(cond, "(%s) != %s", bu, (N & 1) ? "true" : "false"); }
+            if (D <= pc) { t->err = "jump goes backward"; return 0; }
+            if (D > end) {   // out of this block: a flag; the rest of the block runs while it is clear
+                if (t->npend >= 32) { t->err = "too many jumps out of blocks"; return 0; }
+                add_flag(t, D);
+                line(t, ind, "if (%s) jf%03X = true;", cond, D);
+                t->pend_d[t->npend] = D;
+                t->pend_loops[t->npend] = (unsigned)loops;
+                t->pend_calls[t->npend] = (unsigned)t->calls;
+                t->npend++;
+                line(t, ind, "if (!jf%03X) {", D);
+                if (!emit(t, pc + 1, end, ind + 1, loops)) return 0;
+                line(t, ind, "}");
+                t->depth--;
+                return 1;
+            }
             line(t, ind, "if (!(%s)) {", cond);
             if (!emit(t, pc + 1, D, ind + 1, loops)) return 0;
             line(t, ind, "}");
             pc = D;
+            if (!resolve(t, &pc, end, ind, loops)) return 0;
             continue;
         case 0x2E: case 0x2F: {   // CMP
             static const char* ops[6] = {"==", "!=", "<", "<=", ">", ">="};
@@ -323,7 +389,9 @@ char* vsgen_glsl(const VsConfig* cfg, const char** why) {
     Tr t;
     memset(&t, 0, sizeof t);
     t.cfg = cfg;
-    if (!emit(&t, cfg->entry, 4096, 1, 0) || t.body.fail) {
+    int ok = emit(&t, cfg->entry, 4096, 1, 0);
+    if (ok && t.npend) { ok = 0; t.err = "jump past the end of the program"; }
+    if (!ok || t.body.fail) {
         if (why) *why = t.err ? t.err : "out of memory";
         free(t.body.s);
         return 0;
@@ -335,6 +403,12 @@ char* vsgen_glsl(const VsConfig* cfg, const char** why) {
     put(&o, "int a0x = 0;\nint a0y = 0;\nint aL = 0;\nbool cx = false;\nbool cy = false;\n");
     for (int k = 0; k < 16; k++) if (t.used & (1u << k)) put(&o, "vec4 v%d;\n", k);
     put(&o, "void run() {\n");
+    {   // flags of jumps out of blocks, in target order (pica2glsl.py sorts their names)
+        for (int i = 0; i < t.nflags; i++)
+            for (int j = i + 1; j < t.nflags; j++)
+                if (t.flags[j] < t.flags[i]) { unsigned x = t.flags[i]; t.flags[i] = t.flags[j]; t.flags[j] = x; }
+        for (int k = 0; k < t.nflags; k++) put(&o, "    bool jf%03X = false;\n", t.flags[k]);
+    }
     if (t.body.s) put(&o, "%s", t.body.s);
     put(&o, "}\nvoid main() {\n");
     for (int k = 0; k < 16; k++) if (t.used & (1u << k)) put(&o, "    v%d = inp(%du);\n", k, k);

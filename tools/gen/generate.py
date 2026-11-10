@@ -173,8 +173,14 @@ class FnHooks:
 # checked against our own translation (unit_001.c: cmp r0, #0x21 at 0x156484).
 # Game-specific instruction replacements: address -> C lines; PATCH_EXPECT names the mnemonic
 # each one replaces (checked). None yet for SM3DL.
-PATCHES = {}
-PATCH_EXPECT = {}
+PATCHES = {
+    # The resident heap (created at 0x101D5C, 3.3 MB on the 3DS): 8 MB. In the port the game loads
+    # its boot-time resident archives (ObjectData/SuperStar.szs and the like) a second time when a
+    # scene asks for them, so 3.3 MB runs out entering the first course (Break from the heap's
+    # failure callback 0x2F0B98). Stopgap until the lookup that should find them is fixed.
+    0x101D48: ['r1 = 0x00800000u;'],
+}
+PATCH_EXPECT = {0x101D48: 'ldr'}
 # Lines run before an instruction (which is still translated after them): address -> (expected
 # mnemonic, C lines).
 PRE_PATCHES = {

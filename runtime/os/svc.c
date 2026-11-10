@@ -261,6 +261,16 @@ void msr_svc(Cpu* c, u32 imm) {
     case 0x39: case 0x3A: r[0] = 0; return;
     case 0x3C:
         msr_receipt("stopped: the game called Break (reason %X)", r[0]);
+        // the memory the registers point at (heap objects and the like), for the log
+        for (int k = 0; k < 13; k++) {
+            u32 a = r[k] & ~3u;
+            int ok = (a >= 0x14000000u && a < 0x18000000u) || (a >= 0x003E1000u && a < 0x00440000u) ||
+                     (a >= 0x08000000u && a < 0x10000000u);
+            if (!ok) continue;
+            for (u32 o = 0; o < 0x80; o += 16)
+                msr_log("mem r%d+%02X %08X: %08X %08X %08X %08X", k, o, a + o, rd32(a + o), rd32(a + o + 4),
+                        rd32(a + o + 8), rd32(a + o + 12));
+        }
         msr_fatal(c, "Break");
     default:
         msr_receipt("svc %02X not handled (stand-in success)", imm);

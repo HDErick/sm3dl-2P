@@ -25,6 +25,8 @@ jobs = []
 iface = None
 for e in cc:
     a = shlex.split(e['command'])
+    if a and a[0].endswith('ccache'):   # a compiler launcher in front of the compiler
+        a = a[1:]
     if e['file'].endswith('source/main.cpp'):
         iface = a   # the same flags compile uam_iface.cpp
         continue

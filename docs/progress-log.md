@@ -2,6 +2,29 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-11 (night, 2): on the Switch, into World 1-1
+
+- First Switch build: libuam built for the Switch (tools/switch/uam/build.sh skips a ccache
+  launcher in meson's compile commands); sm3dl.nro 17 MB. rig/run_test.sh and rig/play_test.sh
+  launch it through hbmenu (nxlink), drive it over sys-botbase and fetch the run's receipt.
+- On the console: logo, first-run dialogs, file select, the storybook opening, the World 1 map
+  and World 1-1 with Mario, rendered by deko3d; about 60 pictures per second at boot, 45 to 55 in
+  1-1 with the GPU mostly idle.
+- Rendering: 4 of the game's 8 vertex shader configurations have an early exit (JMPU at 107 to
+  12E out of an IF block inside a subroutine); they ran on the GPU interpreter and drew wrongly
+  (most of the sky and the title course missing). pica2glsl.py and vsgen.c now turn a forward jump
+  out of an IF/JMP block into a flag that guards the rest of each enclosing block up to the
+  target. Probe check: 745,710 draws, 4,474,260 vertices, 0 differ; vsgen_test: identical.
+- Entering 1-1 ran the 3.3 MB resident heap (created at 0x101D5C) out of memory: the boot-time
+  resident archives (ObjectData/SuperStar.szs, CoinCollect.szs, LayoutData/HeadPause.szs, ...)
+  are loaded a second time into it when a scene asks for them (gdb on the loader F_002DDD10 and
+  the heap allocator F_002F3194). Stopgap: PATCHES 0x101D48 makes the heap 8 MB. The lookup that
+  should find the resident copies is still to be found.
+- Probe: Break dumps the memory the registers point at; gdb recipes for allocation and load logs
+  (tools in the scratch notes, not committed).
+- Known: L + R + plus + minus quits with an error (a thread still running after unload); the Mii
+  database is not created in shared extdata on the Switch.
+
 ## 2026-11-11 (night): first pictures on the PC probe
 
 - Function finder: decode cache and targeted re-walks (6.5 min to 36 s); fixed two endless
