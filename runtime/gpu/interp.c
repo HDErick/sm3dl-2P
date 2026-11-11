@@ -42,14 +42,29 @@ extern Fb msr_fb[2];
 
 volatile int interp_on = -1;   // MSR_INTERP=1 (probe); the port menu's 60 fps (Switch)
 int interp_replaying;          // pica_cmd.c: draws skip the frame plan and right-eye machinery
+int interp_draw_index = -1;    // the draw's index in its window (dk_pica.c keeps its data by it), or -1
+unsigned interp_win_id, interp_replay_win;   // the window being recorded; the one being replayed
+static unsigned g_set_win[3];
 float interp_t = 0.5f;
-static SnapSet g_set[2];       // [g_cur] the window being recorded, [!g_cur] the last complete one
-static int g_cur, g_prev_ok;
+// Three sets: the window being recorded (g_rec), the last complete one (g_last), and while an
+// in-between picture waits to be drawn, its A and B (g_pa, g_pb), which may be g_last's.
+static SnapSet g_set[3];
+static int g_rec, g_last = -1;
 static GxOp g_ops[MAX_OPS];
 static unsigned g_nops;
 static int g_win_ok;
 static Pica* g_start_pica;     // the window's PICA state at its start
 static float (*g_start_lut)[256][2];
+// the picture waiting to be drawn (Switch: in the game's idle time, before B is shown)
+static int g_pending, g_pa = -1, g_pb = -1, g_pend_after_bottom;
+static GxOp g_pend_ops[MAX_OPS];
+static unsigned g_pend_nops;
+static u32 g_pend_fb;
+static Pica* g_pend_pica;
+static float (*g_pend_lut)[256][2];
+static unsigned long long g_cost_ns = 4000000;   // the replay's recent cost (estimate)
+unsigned interp_dropped, interp_cuts;
+int interp_defer;   // 1: draw it in the game's idle time (os/sched.c); SM3DL submits right after a VBlank, so 0
 static unsigned g_replay_k;
 static int* g_match;
 static Vec4 g_saved_f[96];
@@ -68,7 +83,7 @@ static u64 draw_sig(void) {
 }
 
 int interp_enabled(void) {
-    if (interp_on < 0) interp_on = getenv("MSR_INTERP") ? 1 : 0;
+    if (interp_on < 0) { interp_on = getenv("MSR_INTERP") ? 1 : 0; if (getenv("MSR_INTERP_T")) interp_t = (float)atof(getenv("MSR_INTERP_T")); }
     return interp_on;
 }
 
@@ -76,7 +91,8 @@ static void window_start(void) {
     if (!g_start_pica) { g_start_pica = (Pica*)malloc(sizeof(Pica)); g_start_lut = malloc(sizeof pica_lut); }
     memcpy(g_start_pica, &g_pica, sizeof(Pica));
     memcpy(g_start_lut, pica_lut, sizeof pica_lut);
-    g_set[g_cur].n = 0;
+    g_set[g_rec].n = 0;
+    g_set_win[g_rec] = ++interp_win_id;
     g_nops = 0;
     g_win_ok = 1;
 }
@@ -84,14 +100,16 @@ static void window_start(void) {
 // Called by pica_cmd.c before each draw (indexed or not).
 void interp_draw_pre(void) {
     if (interp_on <= 0) return;
+    interp_draw_index = -1;
     if (interp_replaying) {
         unsigned k = g_replay_k++;
         interp_draws++;
-        if (!g_match || k >= g_set[g_cur].n || g_match[k] < 0) return;
+        interp_draw_index = (int)k;
+        if (!g_match || k >= g_set[g_pb].n || g_match[k] < 0) return;
         // without depth testing (the 2D interface: a timer digit is picked by a texture offset that
         // must jump, not slide) the draw stays as in B
         if (!(g_pica.reg[0x107] & 1)) { interp_flat++; return; }
-        const Snap* a = &g_set[!g_cur].s[g_match[k]];
+        const Snap* a = &g_set[g_pa].s[g_match[k]];
         float t = interp_t;
         memcpy(g_saved_f, g_pica.vs.f, sizeof g_saved_f);
         for (int i = 0; i < 96; i++) {
@@ -106,6 +124,17 @@ void interp_draw_pre(void) {
         }
         g_swapped = 1;
         interp_matched++;
+        {   // MSR_INTERP_D=frame (probe): each draw's match and how far apart its uniforms are
+            static int df = -2;
+            if (df == -2) df = getenv("MSR_INTERP_D") ? atoi(getenv("MSR_INTERP_D")) : -1;
+            if (df >= 0 && (int)interp_frames == df) {
+                double sd = 0, sm = 0;
+                for (int i = 0; i < 96; i++) { const float* x = &a->f[i].x; const float* y = &g_saved_f[i].x;
+                    for (int c = 0; c < 4; c++) if (isfinite(x[c]) && isfinite(y[c])) { sd += fabs(x[c] - y[c]); sm += fabs(y[c]); } }
+                msr_log("interpd: draw %u <- %d sig %016llX d %.3f depth %u n %u tex %08X", k, g_match[k], (unsigned long long)g_set[g_pb].s[k].sig,
+                        sd / (sm + 1e-9), g_pica.reg[0x107] & 1, g_pica.reg[0x228], g_pica.reg[0x85] << 3);
+            }
+        }
         {   // MSR_INTERP_LOG=frame (probe): which uniforms each blended draw changes
             static int lf = -2;
             if (lf == -2) lf = getenv("MSR_INTERP_LOG") ? atoi(getenv("MSR_INTERP_LOG")) : -1;
@@ -122,25 +151,50 @@ void interp_draw_pre(void) {
         }
         return;
     }
-    SnapSet* s = &g_set[g_cur];
+    SnapSet* s = &g_set[g_rec];
     if (!s->s) s->s = (Snap*)malloc(sizeof(Snap) * MAX_SNAP);
     if (s->n >= MAX_SNAP) { g_win_ok = 0; return; }
     s->s[s->n].sig = draw_sig();
     memcpy(s->s[s->n].f, g_pica.vs.f, sizeof g_pica.vs.f);
+    interp_draw_index = (int)s->n;
     s->n++;
 }
 void interp_draw_post(void) {
     if (g_swapped) { memcpy(g_pica.vs.f, g_saved_f, sizeof g_saved_f); g_swapped = 0; }
 }
 
+// How far apart two draws' float uniforms are, relative to their size (finite values only).
+static float snap_dist(const Snap* a, const Snap* b) {
+    float sd = 0, sm = 0;
+    const float* x = &a->f[0].x; const float* y = &b->f[0].x;
+    for (int i = 0; i < 96 * 4; i++) {
+        float u = x[i], v = y[i];
+        if (u - u != 0 || v - v != 0) continue;   // NaN or infinite
+        sd += fabsf(u - v); sm += fabsf(v);
+    }
+    return sd / (sm + 1e-9f);
+}
+// Each B draw takes, of A's next draws with its signature (in order, within WINDOW), the one with
+// the closest uniforms; none when even that is far off (a draw new in B among repeated ones would
+// otherwise take a neighbour's place and land halfway between two unrelated places).
+#define MAX_CAND 4
+#define FAR 0.12f
 static void match_sets(void) {
-    SnapSet* a = &g_set[!g_cur]; SnapSet* b = &g_set[g_cur];
+    SnapSet* a = &g_set[g_pa]; SnapSet* b = &g_set[g_pb];
     g_match = (int*)realloc(g_match, sizeof(int) * (b->n ? b->n : 1));
     unsigned j = 0;
     for (unsigned k = 0; k < b->n; k++) {
         g_match[k] = -1;
-        for (unsigned t = j; t < a->n && t < j + WINDOW; t++)
-            if (a->s[t].sig == b->s[k].sig) { g_match[k] = (int)t; j = t + 1; break; }
+        int best = -1, nc = 0;
+        float bd = 0;
+        for (unsigned t = j; t < a->n && t < j + WINDOW && nc < MAX_CAND; t++) {
+            if (a->s[t].sig != b->s[k].sig) continue;
+            nc++;
+            float dd = snap_dist(&a->s[t], &b->s[k]);
+            if (best < 0 || dd < bd) { best = (int)t; bd = dd; }
+            if (dd < 0.01f) break;   // as good as it gets
+        }
+        if (best >= 0 && bd <= FAR) { g_match[k] = best; j = (unsigned)best + 1; }
     }
 }
 
@@ -204,57 +258,117 @@ static void replay_op(const GxOp* o, int last) {
     }
 }
 
-// Each GX command the game submits, before it runs (live only). is_top_left: a display transfer
-// into the top screen's left image; other_out: a display transfer into other guest memory outside
-// VRAM (the bottom screen, the right eye).
-void interp_gx(u32 id, const u32* d, int is_top_left, int other_out) {
+static void drop_pending(void) { if (g_pending) { g_pending = 0; interp_dropped++; } }
+
+// Draws the waiting in-between picture.
+static void run_pending(void) {
+    g_pending = 0;
+    match_sets();
+    {   // a scene change or camera cut: too little in common to blend; no in-between picture
+        unsigned m = 0, n = g_set[g_pb].n;
+        for (unsigned k = 0; k < n; k++) if (g_match[k] >= 0) m++;
+        if (m * 10 < n * 6) { interp_cuts++; return; }
+    }
+    static Pica* live;
+    static float (*live_lut)[256][2];
+    if (!live) { live = (Pica*)malloc(sizeof(Pica)); live_lut = malloc(sizeof pica_lut); }
+    memcpy(live, &g_pica, sizeof(Pica));
+    memcpy(live_lut, pica_lut, sizeof pica_lut);
+    memcpy(&g_pica, g_pend_pica, sizeof(Pica));
+    memcpy(pica_lut, g_pend_lut, sizeof pica_lut);
+    pica_lut_version++;
+    interp_frames++;
+    unsigned long long t0 = msr_now_ns();
+    MSR_PERF_BEGIN(PERF_INTERP);
+    interp_replay_win = g_set_win[g_pb];
+    interp_replaying = 1;
+    g_replay_k = 0;
+    unsigned m0 = interp_matched;
+    {   // MSR_INTERP_OPS=first,last (probe): the window's GX commands of those in-between frames
+        static int a = -2, b;
+        if (a == -2) { a = -1; const char* e = getenv("MSR_INTERP_OPS"); if (e) sscanf(e, "%d,%d", &a, &b); }
+        if (a >= 0 && (int)interp_frames >= a && (int)interp_frames <= b)
+            for (unsigned i = 0; i < g_pend_nops; i++)
+                msr_log("interpops: frame %u op %u: %02X %08X %08X %08X %08X %08X", interp_frames, i, g_pend_ops[i].id,
+                        g_pend_ops[i].d[0], g_pend_ops[i].d[1], g_pend_ops[i].d[2], g_pend_ops[i].d[3], g_pend_ops[i].d[4]);
+    }
+    for (unsigned i = 0; i < g_pend_nops; i++) replay_op(&g_pend_ops[i], i + 1 == g_pend_nops);
+    interp_replaying = 0;
+    MSR_PERF_END(PERF_INTERP);
+    unsigned long long c = msr_now_ns() - t0;
+    g_cost_ns = (g_cost_ns * 3 + c) / 4;
+    if (c > g_cost_ns) g_cost_ns = c;   // up at once, down slowly
+    msr_log("interp: frame %u: %u ops, %u draws (previous %u), replayed %u, matched %u",
+            interp_frames, g_pend_nops, g_set[g_pb].n, g_set[g_pa].n, g_replay_k, interp_matched - m0);
+    memcpy(&g_pica, live, sizeof(Pica));
+    memcpy(pica_lut, live_lut, sizeof pica_lut);
+    pica_lut_version++;
+    pica_program_version++;   // the renderer's copy of the program is the replay's last one
+    interp_draw_index = -1;
+}
+
+// The game's idle time (os/sched.c, every game thread waiting; Switch): draws the waiting picture
+// when it fits before the VBlank that shows B, else drops it (B is then shown twice).
+int interp_idle(void) {
+    if (!g_pending) return 0;
+    u64 msr_next_vblank_ns(void);
+    if (msr_fb[0].left == g_pend_fb) { drop_pending(); return 0; }   // B is shown already
+    u64 now = msr_now_ns(), vb = msr_next_vblank_ns();
+    if (vb && vb > now && vb - now > g_cost_ns + 1000000ull) { run_pending(); return 1; }
+    drop_pending();
+    return 0;
+}
+
+// Each GX command the game submits, before it runs (live only). top_left: a display transfer into
+// the top screen's left image; other_out: one into other guest memory outside VRAM (1 the right
+// eye, 2 anything else: the bottom screen).
+void interp_gx(u32 id, const u32* d, int top_left, int other_out) {
     static int was_on;
-    if (interp_enabled() <= 0) { g_prev_ok = 0; was_on = 0; return; }
+    if (interp_enabled() <= 0) { g_last = -1; drop_pending(); was_on = 0; return; }
     if (!g_start_pica) window_start();
-    if (!was_on) { was_on = 1; g_win_ok = 0; g_prev_ok = 0; }   // turned on mid-window: wait for a whole one
+    if (!was_on) { was_on = 1; g_win_ok = 0; g_last = -1; }   // turned on mid-window: wait for a whole one
+    if (g_pending && g_pend_after_bottom) drop_pending();   // the next frame begins: too late for it
     if (g_nops >= MAX_OPS) g_win_ok = 0;
     else { g_ops[g_nops].id = id; memcpy(g_ops[g_nops].d, d, 28); g_nops++; }
-    (void)is_top_left; (void)other_out;
+    (void)top_left; (void)other_out;
 }
 
 // After a GX command ran (live only).
-void interp_gx_done(u32 id, const u32* d, int is_top_left, int other_out) {
+void interp_gx_done(u32 id, const u32* d, int top_left, int other_out) {
     if (interp_on <= 0) return;
-    if (other_out && !is_top_left) { window_start(); return; }   // a new window begins after it
-    if (!is_top_left) return;
+    if (other_out && !top_left) {   // a new window begins after it
+        if (other_out == 2 && g_pending) g_pend_after_bottom = 1;
+        window_start();
+        return;
+    }
+    if (!top_left) return;
     {   // probe: the real picture next to the in-between one
         extern char msr_frames_dir[512];
         extern int msr_draw_this_frame;
-        if (!interp_out_hook && msr_frames_dir[0] && msr_draw_this_frame && g_prev_ok && g_win_ok) {
+        if (!interp_out_hook && msr_frames_dir[0] && msr_draw_this_frame && g_last >= 0 && g_win_ok) {
             void pica_write_screen_png(const char* path, u32 left_v, u32 stride, u32 format, int screen);
             char path[700];
             snprintf(path, sizeof path, "%s/real_%05u.png", msr_frames_dir, interp_frames + 1);
             pica_write_screen_png(path, d[1], msr_fb[0].stride, msr_fb[0].format, 0);
         }
     }
-    if (g_prev_ok && g_win_ok && g_set[g_cur].n) {
-        match_sets();
-        static Pica* live;
-        static float (*live_lut)[256][2];
-        if (!live) { live = (Pica*)malloc(sizeof(Pica)); live_lut = malloc(sizeof pica_lut); }
-        memcpy(live, &g_pica, sizeof(Pica));
-        memcpy(live_lut, pica_lut, sizeof pica_lut);
-        memcpy(&g_pica, g_start_pica, sizeof(Pica));
-        memcpy(pica_lut, g_start_lut, sizeof pica_lut);
-        pica_lut_version++;
-        interp_frames++;
-        interp_replaying = 1;
-        g_replay_k = 0;
-        unsigned m0 = interp_matched;
-        for (unsigned i = 0; i < g_nops; i++) replay_op(&g_ops[i], i + 1 == g_nops);
-        interp_replaying = 0;
-        msr_log("interp: frame %u: %u ops, %u draws (previous %u), replayed %u, matched %u",
-                interp_frames, g_nops, g_set[g_cur].n, g_set[!g_cur].n, g_replay_k, interp_matched - m0);
-        memcpy(&g_pica, live, sizeof(Pica));
-        memcpy(pica_lut, live_lut, sizeof pica_lut);
-        pica_lut_version++;
+    int done = g_rec;
+    int ok = g_win_ok && g_set[done].n > 0;
+    drop_pending();
+    if (ok && g_last >= 0) {
+        g_pa = g_last; g_pb = done;
+        if (!g_pend_pica) { g_pend_pica = (Pica*)malloc(sizeof(Pica)); g_pend_lut = malloc(sizeof pica_lut); }
+        memcpy(g_pend_pica, g_start_pica, sizeof(Pica));
+        memcpy(g_pend_lut, g_start_lut, sizeof pica_lut);
+        memcpy(g_pend_ops, g_ops, sizeof(GxOp) * g_nops);
+        g_pend_nops = g_nops;
+        g_pend_fb = d[1];
+        g_pend_after_bottom = 0;
+        g_pending = 1;
+        if (!interp_defer) run_pending();   // at once (the idle time comes too late in SM3DL)
     }
-    g_prev_ok = g_win_ok && g_set[g_cur].n > 0;
-    g_cur = !g_cur;
+    g_last = ok ? done : -1;
+    // record the next window in the set that is neither the last one nor the waiting picture's A
+    for (int k = 0; k < 3; k++) if (k != g_last && k != (g_pending ? g_pa : -1) && k != done) { g_rec = k; break; }
     window_start();
 }

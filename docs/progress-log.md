@@ -2,6 +2,46 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-12 (night): 60 pictures a second, Mii notice, layout shortcut
+
+- Mii notice: the game opens NotCreatedMyMii on every start when the Mii library finds no personal
+  Mii (file select state at 0x35CBC0: 0x32600C < 0 stores the dialog made at 0x14BCD4 and goes to the
+  dialog state). Pre-patch at 0x35CC3C: straight to the state the game enters after OK ([0x35CC80]).
+  Found with a temporary watch on the dialog object (functions entered with it in r0/r1). Probe: file
+  creation goes straight to World 1-1.
+- Frame limiter: MSR_WAITHIST (probe) counts waits and sleeps with the game's call stack; the main
+  thread polls with 10 ms sleeps in F_001CEE48 until [this+0x5C] = 2 VBlanks have passed. At 1 the
+  game runs at double speed (the attract demo moved on twice as fast): its world steps per frame
+  (8 constants of 1/30 s in the whole program), so true 60 would mean changing every step.
+- In-between frames (gpu/interp.c): each window (GX commands after the bottom screen's or right
+  eye's transfer up to the top-left transfer) keeps every draw's float uniforms and a signature;
+  right after the top-left transfer the window runs again from its saved PICA state with each
+  matched draw's uniforms halfway between the two frames, uploads skipped, writes outside VRAM
+  skipped, and the final transfer into a GPU slot of its own (dk_pica.c INTERP_FB) that main_nx.c
+  shows for one refresh before the new picture. Rules found on the probe: draws without depth test
+  (the 2D interface: the timer's digit is a texture offset, blended it showed half of two digits)
+  and denormal floats (integers kept as bit patterns: a light's kind went 1 -> 1.4e-45) stay as in
+  B; matching takes, among the next draws with the signature, the closest uniforms and none past 12%
+  apart (3 new draws in the level intro wipe shifted repeated quads onto their neighbours and the
+  wipe vanished); under 60% matched (a scene change): no in-between picture. Probe, World 1-1 with
+  the intro wipe: in-between pictures 0.95 off the nearest real one on average, real ones 5.5 apart;
+  replayed with blending off they equal the real ones exactly.
+- Switch cost: the replay first took 8 ms of the game thread a frame (34 us a draw); the renderer
+  now keeps each live draw's vertex, index, program and descriptor data and shaders by its index in
+  the window, and the replay uses them (7.5 us a draw, 3.8 ms a frame). Drawing it in the game's
+  idle time instead does not work in SM3DL: it submits a frame right after a VBlank and computes the
+  next one meanwhile, so the idle time comes after the picture is shown (most were dropped).
+  The screen output got its own high-priority queue, waiting on the renderer's fence at the last
+  latch (present_shared.txt puts it back on the shared queue): late pictures at 3x in 1-1 fell from
+  30-90 to 3-54 a 5 s.
+- Results (Switch, 1-1 with deaths): at 2x 290-297 different pictures shown a 5 s, 1-7 more than
+  22 ms apart; game speed the same as with 60 off (its own dips at deaths and loads are in both).
+  At 3x the GPU draws about 3.4-4.0 s a 5 s in busy parts; the game keeps 30, pacing slips there.
+- Frame counter: different top-screen pictures shown (60 with in-between frames). Right stick click:
+  next screen layout (on release; not with the left stick, the screenshot; not when mapped).
+- The console's applet manager (0100000000000023, 2001-0105) crashed during a title takeover
+  launch after many test launches in a row, before the NRO was sent; needs a restart by hand.
+
 ## 2026-11-11 (evening): first hands-on test, pacing, 3x, item box diagnosis
 
 - The user's test (handheld, 2x, frame rate option at 30): runs well, smoother with the option at 60,

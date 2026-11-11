@@ -214,7 +214,8 @@ static void gx_command(u32 entry) {
     for (int k = 0; k < 7; k++) d[k] = rd32(entry + 4 + 4 * k);
     msr_capture_gx(id, d);
     int top_left = id == 0x03 && eye_in(d[1], g_top_left, g_nleft);
-    int other_out = id == 0x03 && !top_left && !(d[1] >= 0x1F000000u && d[1] < 0x1F600000u);
+    int other_out = id == 0x03 && !top_left && !(d[1] >= 0x1F000000u && d[1] < 0x1F600000u)
+                    ? (eye_in(d[1], g_top_right, g_nright) ? 1 : 2) : 0;
     { void interp_gx(u32 id, const u32* d, int top_left, int other_out); interp_gx(id, d, top_left, other_out); }
     gx_execute(id, d);
     { void interp_gx_done(u32 id, const u32* d, int top_left, int other_out); interp_gx_done(id, d, top_left, other_out); }
@@ -438,6 +439,14 @@ double msr_vb_sum, msr_vb_sq;
 long long msr_vb_phase_err;   // summed distance from the wanted place after the display's refresh
 volatile unsigned long long msr_display_vsync_ns;   // main_nx.c: the display's last refresh (0: none)
 static void gsp_vblank(void);
+// When the next VBlank comes, on msr_now_ns's clock (gpu/interp.c).
+u64 msr_next_vblank_ns(void) {
+    u64 sched_timer_next(void (*fn)(void));
+    u64 t = sched_timer_next(gsp_vblank);
+    if (!t) return 0;
+    extern u64 sched_now_ns(void);
+    return msr_now_ns() + (t > sched_now_ns() ? t - sched_now_ns() : 0);
+}
 static void gsp_vblank(void) {
     static unsigned n;
     {

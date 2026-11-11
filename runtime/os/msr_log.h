@@ -12,7 +12,7 @@ void msr_log_close(void);
 // Switch build writes a line to the receipt every few seconds; the probe prints totals at the end.
 #include <time.h>
 enum { PERF_TRANSFER, PERF_TEXCOPY, PERF_READBACK, PERF_SURF_UPLOAD, PERF_TEX_UPLOAD, PERF_VERTEX, PERF_GPU_WAIT,
-       PERF_PRESENT, PERF_FS_READ, PERF_COUNT };
+       PERF_PRESENT, PERF_FS_READ, PERF_INTERP, PERF_COUNT };
 extern unsigned long long msr_perf_ns[PERF_COUNT];
 extern unsigned msr_perf_n[PERF_COUNT];
 static inline unsigned long long msr_now_ns(void) {

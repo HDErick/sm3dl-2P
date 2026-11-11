@@ -66,7 +66,7 @@ unsigned msr_perf_n[PERF_COUNT];
 
 void msr_perf_report(double seconds) {
     static const char* names[PERF_COUNT] = {"transfers", "copies", "readbacks", "surface uploads",
-                                            "texture uploads", "vertex fetch", "GPU waits", "present", "file reads"};
+                                            "texture uploads", "vertex fetch", "GPU waits", "present", "file reads", "in-between frames"};
     char line[512];
     int n = 0;
     for (int k = 0; k < PERF_COUNT; k++) {

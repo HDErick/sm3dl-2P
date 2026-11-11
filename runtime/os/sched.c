@@ -239,6 +239,11 @@ int sched_poll_timers(void) {
     return fired;
 }
 
+// When fn fires next (0: not a timer).
+u64 sched_timer_next(void (*fn)(void)) {
+    for (int k = 0; k < g_ntimers; k++) if (g_timers[k].fn == fn) return g_timers[k].next;
+    return 0;
+}
 static u64 next_timer(void) {
     u64 t = 0;
     for (int k = 0; k < g_ntimers; k++) if (!t || g_timers[k].next < t) t = g_timers[k].next;
@@ -290,6 +295,10 @@ void sched_switch(void) {
                 msr_fatal(&me->cpu, "time limit");
             }
             u64 target = soonest && (!tn || soonest < tn) ? soonest : tn;
+            {   // work for the idle time (gpu/interp.c: the in-between picture), then look again
+                int interp_idle(void);
+                if (sched_realtime && interp_idle()) { rt_update(); continue; }
+            }
             if (sched_realtime && target) {   // sleep (holding the baton: nothing else can run) until then
                 rt_update();
                 if (target > g_now_ns) {

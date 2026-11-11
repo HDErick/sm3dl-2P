@@ -78,7 +78,7 @@ static void* game_main(void* arg) {
 #define FB_W 1280
 #define FB_H 720
 static DkDevice g_dev;
-static DkQueue g_queue;
+static DkQueue g_queue, g_pqueue;
 static DkSwapchain g_swap;
 // Our own window (libnx's default window does the same, but keeps its display to itself): the
 // display handle gives the vsync event for the VBlank lock. libnx's default_window.c is replaced
@@ -243,6 +243,14 @@ static void display_init(void) {
     // shaders need none, but a configuration missing from the shader pack falls back to it
     qm.perWarpScratchMemorySize = 0xE000;   // the interpreter vertex shader spills 57344 bytes per warp (check the .dksh when it changes)
     g_queue = dkQueueCreate(&qm);
+    // the screen output's own queue: high priority, waiting on the renderer's fences (dk_pica.c
+    // dkr_wait_latched); present_shared.txt in the port folder puts it back on the renderer's queue
+    FILE* f = fopen(DIR "/present_shared.txt", "r");
+    if (f) { fclose(f); g_pqueue = g_queue; return; }
+    DkQueueMaker pm;
+    dkQueueMakerDefaults(&pm, g_dev);
+    pm.flags = DkQueueFlags_Graphics | DkQueueFlags_Compute | DkQueueFlags_HighPrio;
+    g_pqueue = dkQueueCreate(&pm);
 }
 
 // The game's bottom-screen HUD is up (not a menu, map screen or cutscene): the light blue frame line
@@ -341,7 +349,11 @@ void dkr_frame_end(void);
 static int g_gpu_render;
 static int g_debug;   // sdmc:/switch/msr/debug exists: a test run
 static int g_shot_request, g_shots_left = 6;   // pictures of both screens when the pause view first comes up
-static unsigned g_hires_shown, g_native_shown, g_interp_shown;
+static unsigned g_hires_shown, g_native_shown, g_interp_shown, g_interp_late;
+
+static unsigned g_distinct;   // different top-screen pictures shown (the frame counter)
+static unsigned g_pace_n, g_pace_late;
+static double g_pace_sum, g_pace_sq;
 // A picture of the whole Switch output (scaler, HUD and all) as tNNN_screen.png: with each automatic
 // pair of pictures, and on both sticks pressed in together.
 static int g_out_shot;
@@ -366,23 +378,46 @@ static void present(void) {
     // framebuffer outside VRAM) the CPU does it
     DkGpuAddr up = dkMemBlockGetGpuAddr(g_up_mem);
     int done0 = 0, done1 = 0;
-    // 60 pictures a second (port menu): a new top-screen picture is first shown as the in-between
-    // picture leading into it (gpu/interp.c), for one refresh; the next refresh shows it
-    u32 top_addr = msr_fb[0].left;
-    if (fresh && g_gpu_render && msr_fb[0].swaps != seen_top_swaps) {
-        u32 dkr_interp_take(u32 addr);
-        u32 ia = dkr_interp_take(msr_fb[0].left);
-        if (ia) { top_addr = ia; g_interp_shown++; }
+    // 60 pictures a second (port menu, gpu/interp.c): a new top-screen picture is first shown as the
+    // in-between picture leading into it, for one refresh, then itself. SM3DL draws its next frame
+    // right after a new picture is latched, so the GPU has a whole frame for both.
+    u32 top_addr = msr_fb[0].left, bot_addr = msr_fb[1].left;
+    int back = 0;
+    if (fresh && msr_fb[0].swaps != seen_top_swaps && g_gpu_render && g_set.fps60) {
+        static u32 cur_left;
+        int is_new = msr_fb[0].left != cur_left;
+        cur_left = msr_fb[0].left;
+        u32 dkr_interp_take(u32 addr, int* ready);
+        int ready;
+        if (is_new) {
+            u32 ia = dkr_interp_take(cur_left, &ready);
+            if (ia) { top_addr = ia; g_interp_shown++; if (!ready) g_interp_late++; }
+        }
+    }
+    if (fresh) {   // a different top-screen picture than the last one shown: the frame counter and pacing
+        static u32 last_top;
+        static unsigned long long prev;
+        if (top_addr != last_top) {
+            unsigned long long now = msr_now_ns();
+            g_distinct++;
+            if (prev) {
+                double ms = (now - prev) / 1e6;
+                g_pace_n++; g_pace_sum += ms; g_pace_sq += ms * ms;
+                if (ms > (g_set.fps60 ? 22.0 : 38.0)) g_pace_late++;
+            }
+            prev = now;
+            last_top = top_addr;
+        }
     }
     if (fresh && g_gpu_render) {
         int dkr_record_screen(DkCmdBuf cmd, int screen, u32 addr, u32 stride, u32 format, DkGpuAddr out, u32 out_word);
         done0 = dkr_record_screen(g_cmd, 0, top_addr, msr_fb[0].stride, msr_fb[0].format, up, 0);
-        done1 = dkr_record_screen(g_cmd, 1, msr_fb[1].left, msr_fb[1].stride, msr_fb[1].format, up, 400 * 240);
+        done1 = dkr_record_screen(g_cmd, 1, bot_addr, msr_fb[1].stride, msr_fb[1].format, up, 400 * 240);
     }
     if (fresh && !done0) convert_screen(0, g_upload, 1);
     if (fresh && !done1) convert_screen(1, g_upload + 400 * 240, 1);
     mutexLock(&g_qlock);
-    int slot = dkQueueAcquireImage(g_queue, g_swap);
+    int slot = dkQueueAcquireImage(g_pqueue, g_swap);
     mutexUnlock(&g_qlock);
     DkImageView fbv, sv[2];
     dkImageViewDefaults(&fbv, &g_fb[slot]);
@@ -495,13 +530,13 @@ static void present(void) {
         static unsigned s0;
         static int fps10;
         unsigned long long t = msr_now_ns();
-        extern unsigned msr_top_new;   // new pictures, not refreshes (SM3DL shows each picture twice)
-        if (!t0) { t0 = t; s0 = msr_top_new; }
+        // different pictures shown: the game's own (SM3DL shows each twice) and in-between ones
+        if (!t0) { t0 = t; s0 = g_distinct; }
         if (t - t0 >= 500000000ull) {
-            fps10 = (int)((msr_top_new - s0) * 10000000000ull / (t - t0));
+            fps10 = (int)((g_distinct - s0) * 10000000000ull / (t - t0));
             if (fps10 > 999) fps10 = 999;
             t0 = t;
-            s0 = msr_top_new;
+            s0 = g_distinct;
         }
         DkImageView fv;
         dkImageViewDefaults(&fv, &g_fps_img);
@@ -546,11 +581,12 @@ static void present(void) {
     // Submit and present, then wait for this list alone, outside the queue lock: waiting for the
     // whole queue under the lock made the game thread stop until the GPU was idle (test 6c).
     DkFence done;
+    if (g_pqueue != g_queue && g_gpu_render) { void dkr_wait_latched(DkQueue q, int back); dkr_wait_latched(g_pqueue, back); }
     mutexLock(&g_qlock);
-    dkQueueSubmitCommands(g_queue, dkCmdBufFinishList(g_cmd));
-    dkQueueSignalFence(g_queue, &done, false);
-    dkQueuePresentImage(g_queue, g_swap, slot);
-    dkQueueFlush(g_queue);
+    dkQueueSubmitCommands(g_pqueue, dkCmdBufFinishList(g_cmd));
+    dkQueueSignalFence(g_pqueue, &done, false);
+    dkQueuePresentImage(g_pqueue, g_swap, slot);
+    dkQueueFlush(g_pqueue);
     mutexUnlock(&g_qlock);
     dkFenceWait(&done, -1);
     dkCmdBufClear(g_cmd);
@@ -751,8 +787,6 @@ static void vsync_stop(void) {
     threadClose(&g_vsync_th);
     eventClose(&g_vsync_ev);
 }
-static unsigned g_pace_n, g_pace_late;
-static double g_pace_sum, g_pace_sq;
 static void shown_signal(void) { ueventSignal(&g_shown_ev); }
 
 static void input_poll(void) {
@@ -963,19 +997,6 @@ int main(int argc, char** argv) {
         input_poll();
         present();
         unsigned long long now = msr_now_ns();
-        {   // pacing: time between top-screen pictures as this loop shows them
-            static unsigned seen;
-            static unsigned long long prev;
-            unsigned sw = msr_fb[0].swaps;
-            if (sw != seen) {
-                if (prev && sw == seen + 1) {
-                    double ms = (now - prev) / 1e6;
-                    g_pace_n++; g_pace_sum += ms; g_pace_sq += ms * ms;
-                    if (ms > 22.0) g_pace_late++;
-                }
-                seen = sw; prev = now;
-            }
-        }
         if (now >= next_report) {
             // the speed meter: the real 3DS shows up to 60 pictures a second on the top screen
             double secs = (now - next_report + 5000000000ull) / 1e9;
@@ -991,7 +1012,7 @@ int main(int argc, char** argv) {
             msr_perf_report(secs);
             if (g_pace_n) {
                 double m = g_pace_sum / g_pace_n, sd = sqrt(g_pace_sq / g_pace_n - m * m > 0 ? g_pace_sq / g_pace_n - m * m : 0);
-                msr_receipt("  pacing: %u pictures shown %.2f ms apart (spread %.2f ms), %u over 22 ms", g_pace_n, m, sd, g_pace_late);
+                msr_receipt("  pacing: %u different pictures shown %.2f ms apart (spread %.2f ms), %u late", g_pace_n, m, sd, g_pace_late);
                 g_pace_n = g_pace_late = 0; g_pace_sum = g_pace_sq = 0;
             }
             {
@@ -1075,13 +1096,23 @@ int main(int argc, char** argv) {
                         dkr_hires_why[0], dkr_hires_why[1], dkr_hires_why[2], dkr_hires_why[3]); memset(dkr_hires_why, 0, sizeof dkr_hires_why); }
                 }
                 {   // in-between frames (gpu/interp.c)
-                    extern unsigned interp_frames, interp_draws, interp_matched;
+                    extern unsigned interp_frames, interp_draws, interp_matched, interp_cuts;
+                    static unsigned lc;
                     static unsigned lf, ld, lm;
                     extern volatile int interp_on;
                     if (interp_on > 0)
-                        msr_receipt("  in-between frames: %u made, %u shown; %u draws again, %u of them blended",
-                                    interp_frames - lf, g_interp_shown, interp_draws - ld, interp_matched - lm);
-                    lf = interp_frames; ld = interp_draws; lm = interp_matched; g_interp_shown = 0;
+                        msr_receipt("  in-between frames: %u made, %u shown (%u still being drawn at the latch), %u left out at scene changes; %u draws again, %u of them blended",
+                                    interp_frames - lf, g_interp_shown, g_interp_late, interp_cuts - lc,
+                                    interp_draws - ld, interp_matched - lm);
+                    lf = interp_frames; ld = interp_draws; lm = interp_matched; lc = interp_cuts; g_interp_shown = g_interp_late = 0;
+                    extern unsigned long long dkr_tick[6];
+                    if (dkr_tick[5]) msr_receipt("    replay draws: %llu, per draw %.1f us: setup %.1f, data %.1f, commands %.1f, shaders %.1f",
+                        dkr_tick[5], armTicksToNs(dkr_tick[4]) / 1000.0 / dkr_tick[5], armTicksToNs(dkr_tick[0]) / 1000.0 / dkr_tick[5],
+                        armTicksToNs(dkr_tick[1]) / 1000.0 / dkr_tick[5], armTicksToNs(dkr_tick[2]) / 1000.0 / dkr_tick[5], armTicksToNs(dkr_tick[3]) / 1000.0 / dkr_tick[5]);
+                    memset(dkr_tick, 0, sizeof dkr_tick);
+                    extern unsigned dkr_rec_hits, dkr_rec_miss;
+                    if (dkr_rec_hits + dkr_rec_miss) msr_receipt("    replay draws using the live draw's data: %u of %u", dkr_rec_hits, dkr_rec_hits + dkr_rec_miss);
+                    dkr_rec_hits = dkr_rec_miss = 0;
                 }
                 static unsigned last_skip, last_total, last_realign;
                 extern unsigned fp_realigned;

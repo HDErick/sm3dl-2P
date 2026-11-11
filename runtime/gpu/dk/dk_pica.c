@@ -864,7 +864,9 @@ static void flush(int wait) {
     ts_collect();
 }
 
+static unsigned g_dyn_epoch;   // segments moved to so far (a draw record older than DYN_SEGS - 1 is gone)
 static void dyn_next_segment(void) {
+    g_dyn_epoch++;
     flush(0);   // everything using this segment is submitted; its fence marks when it is free
     g_seg_fence[g_dyn_seg] = g_last_fence;
     g_seg_pending[g_dyn_seg] = 1;
@@ -919,8 +921,29 @@ static DkWrapMode wrap(u32 m) {
 
 static const u32 k_texregs[3][5] = {{0x81, 0x82, 0x83, 0x85, 0x8E}, {0x91, 0x92, 0x93, 0x95, 0x96}, {0x99, 0x9A, 0x9B, 0x9D, 0x9E}};
 
+// In-between frames (gpu/interp.c) draw the window's draws a second time with other float
+// uniforms only: each live draw's vertex, index, program and descriptor data in the dynamic area
+// and its shaders are kept by its index in the window, and the replay of that draw uses them.
+typedef struct { u32 key, n, epoch, voff, vbytes, ioff, doff, lo, count, win; DkGpuAddr prog; const DkShader* sh[2]; int ez, ok; } DrawRec;
+#define NREC 2048
+static DrawRec g_drec[NREC];
+unsigned dkr_rec_hits, dkr_rec_miss;
+static u32 draw_key(const u32* r) { return r[0x200] * 31u ^ r[0x227] * 17u ^ r[0x22A] * 7u ^ r[0x2BA] ^ r[0x228] << 16 ^ r[0x85] * 13u; }
+unsigned long long dkr_tick[6];   // replay profile (temporary): ticks in phases A, B, C, shaders, total; draws
+static int dk_draw_inner(int indexed);
 static int dk_draw(int indexed) {
+    extern int interp_replaying;
+    if (!interp_replaying) return dk_draw_inner(indexed);
+    u64 t0 = armGetSystemTick();
+    int rr = dk_draw_inner(indexed);
+    dkr_tick[4] += armGetSystemTick() - t0;
+    dkr_tick[5]++;
+    return rr;
+}
+#define PROF(k, t) do { extern int interp_replaying; if (interp_replaying) { u64 _n = armGetSystemTick(); dkr_tick[k] += _n - (t); (t) = _n; } } while (0)
+static int dk_draw_inner(int indexed) {
     u32* r = g_pica.reg;
+    u64 pt = armGetSystemTick();
     if ((r[0x229] & 3) == 2) return 1;   // geometry shader draws: not yet (none seen in this game)
     u32 n = r[0x228];
     if (!n) return 1;
@@ -955,6 +978,27 @@ static int dk_draw(int indexed) {
         if (g_flushes == f0) break;   // nothing moved under us
     }
 
+    PROF(0, pt);
+    extern int interp_replaying, interp_draw_index;
+    extern unsigned interp_win_id, interp_replay_win;
+    extern volatile int interp_on;
+    int di = interp_draw_index;
+    DrawRec* rec = (interp_on > 0 && di >= 0 && di < NREC) ? &g_drec[di] : 0;
+    u32 key = draw_key(r);
+    int reuse = interp_replaying && rec && rec->ok && rec->key == key && rec->n == n && rec->win == interp_replay_win && g_dyn_epoch - rec->epoch < DYN_SEGS - 1;
+    if (interp_replaying) { if (reuse) dkr_rec_hits++; else dkr_rec_miss++; }
+    if (!interp_replaying && rec) rec->ok = 0;
+    u32 voff, vbytes, ioff = 0, doff;
+    static PicaAttrSrc vsrc[16];
+    static PicaLoaderCopy vcp[12];
+    if (reuse) {
+        voff = rec->voff; vbytes = rec->vbytes; ioff = rec->ioff; doff = rec->doff;
+        u32 ncp0, vb0;
+        pica_vertex_layout(rec->lo, rec->count, vsrc, vcp, &ncp0, &vb0);
+        dyn_reserve(4096);
+        goto phase_c;
+    }
+    {
     // ---- phase B: the draw's own data, in one piece of the dynamic area
     u32 ib = r[0x227], base = r[0x200] << 3;
     u32 first = r[0x22A], lo = first, hi = first + n - 1;
@@ -974,18 +1018,15 @@ static int dk_draw(int indexed) {
     u32 count = hi - lo + 1;
     if (count > 65536) return 1;
     // the game's vertex bytes go to the GPU as they are; the vertex shader decodes them
-    static PicaAttrSrc vsrc[16];
-    static PicaLoaderCopy vcp[12];
-    u32 ncp, vbytes;
+    u32 ncp;
     pica_vertex_layout(lo, count, vsrc, vcp, &ncp, &vbytes);
     if (!vbytes) vbytes = 16;
     u32 need = vbytes + n * 2 + (4096 + 128) * 4 + 1024 + 4 * 256;
     dyn_reserve(need);
-    u32 voff = dyn_alloc(vbytes, 256);
+    voff = dyn_alloc(vbytes, 256);
     MSR_PERF_BEGIN(PERF_VERTEX);
     for (u32 k = 0; k < ncp; k++) memcpy(g_dyn_cpu + voff + vcp[k].dst, g_mem + vcp[k].src, vcp[k].bytes);
     MSR_PERF_END(PERF_VERTEX);
-    u32 ioff = 0;
     if (indexed) {
         ioff = dyn_alloc(n * 2, 4);
         u16* id16 = (u16*)(g_dyn_cpu + ioff);
@@ -1002,7 +1043,7 @@ static int dk_draw(int indexed) {
         memcpy(g_dyn_cpu + po + 4096 * 4, g_pica.vs.swizzle, 128 * 4);
         g_program_addr = g_dyn_gpu + po;
     }
-    u32 doff = dyn_alloc(4 * sizeof(DkImageDescriptor) + 4 * sizeof(DkSamplerDescriptor), 64);
+    doff = dyn_alloc(4 * sizeof(DkImageDescriptor) + 4 * sizeof(DkSamplerDescriptor), 64);
     DkImageDescriptor* idesc = (DkImageDescriptor*)(g_dyn_cpu + doff);
     DkSamplerDescriptor* sdesc = (DkSamplerDescriptor*)(g_dyn_cpu + doff + 4 * sizeof(DkImageDescriptor));
     for (int u = 0; u < 4; u++) {
@@ -1025,6 +1066,14 @@ static int dk_draw(int indexed) {
         dkSamplerDescriptorInitialize(&sdesc[u], &smp);
     }
 
+    if (rec && !interp_replaying) {
+        rec->key = key; rec->n = n; rec->epoch = g_dyn_epoch; rec->voff = voff; rec->vbytes = vbytes;
+        rec->ioff = ioff; rec->doff = doff; rec->prog = g_program_addr; rec->sh[0] = rec->sh[1] = 0; rec->ok = 1;
+        rec->lo = lo; rec->count = count; rec->win = interp_win_id;
+    }
+    }
+phase_c:
+    PROF(1, pt);
     // ---- phase C: commands
     ts_mark(TS_DRAW);
     if (g_bound_color != cs || g_bound_depth != ds) {
@@ -1054,7 +1103,7 @@ static int dk_draw(int indexed) {
             ds->clear_pending = 0;
         }
     }
-    DkBufExtents sb[2] = {{g_program_addr, (4096 + 128) * 4}, {g_dyn_gpu + voff, (vbytes + 3) & ~3u}};
+    DkBufExtents sb[2] = {{reuse ? rec->prog : g_program_addr, (4096 + 128) * 4}, {g_dyn_gpu + voff, (vbytes + 3) & ~3u}};
     dkCmdBufBindStorageBuffers(g_cmd, DkStage_Vertex, 0, sb, 2);
     struct {
         Vec4 f[96];
@@ -1140,7 +1189,14 @@ static int dk_draw(int indexed) {
     float vw = pica_f24(r[0x41]), vh = pica_f24(r[0x43]);
     s32 vx = (s32)(r[0x68] << 22) >> 22, vy = (s32)((r[0x68] >> 16) << 22) >> 22;
     int ez = 0;
-    DkShader const* sh[2] = {vs_select(), fs_select(&ez)};
+    PROF(2, pt);
+    DkShader const* sh[2];
+    if (reuse && rec->sh[1]) { sh[0] = rec->sh[0]; sh[1] = rec->sh[1]; ez = rec->ez; }
+    else {
+        sh[0] = vs_select(); sh[1] = fs_select(&ez);
+        if (rec && !interp_replaying && rec->ok) { rec->sh[0] = sh[0]; rec->sh[1] = sh[1]; rec->ez = ez; }
+    }
+    PROF(3, pt);
     if (!sh[1]) return 1;   // its fragment shader is still compiling: this draw sits out
     DkViewport vp = {(float)vx, (float)vy, 2 * vw, 2 * vh, 0.0f, 1.0f};
     if (ez) {   // the PICA depth mapping in the viewport: depth = offset + (-z/w) * (-scale)
@@ -1481,18 +1537,38 @@ static int dk_gx(int op, const u32* d) {
 // (on the main thread, the same queue) sees it.
 typedef struct { u32 left, right, stride, format; unsigned swaps; } DkMsrFb;   // hle_hid_gsp.c MsrFramebuffer
 extern DkMsrFb msr_fb[2];
+static DkFence g_latch_fence[2];   // the GPU work up to the last latch [0] and the one before [1]
+static int g_latch_fence_ok[2];
 static void dk_latch(int screen) {
     fbsh_confirm(msr_fb[screen].left);
     // the top screen's right-eye image: never shown here, but SM3DL draws and transfers it every
     // frame even with the 3D slider at 0; on the CPU way each such transfer waited for the GPU
     if (screen == 0 && msr_fb[0].right && msr_fb[0].right != msr_fb[0].left) fbsh_confirm(msr_fb[0].right);
     flush(0);
+    if (screen != 0) return;   // one fence a refresh (the top screen latches with the bottom one)
+    mutexLock(g_qlock);
+    g_latch_fence[1] = g_latch_fence[0]; g_latch_fence_ok[1] = g_latch_fence_ok[0];
+    g_latch_fence[0] = g_last_fence; g_latch_fence_ok[0] = 1;
+    mutexUnlock(g_qlock);
 }
+// main_nx.c's own queue (high priority, so a flip is not stuck behind the next frame's draws)
+// waits on the GPU for what the latched pictures need, and not for work queued after them.
+// In-between pictures are made before the latch of the picture they lead into, so this covers them.
+// back: 0 the last latch, 1 the one before (the display one refresh behind).
+void dkr_wait_latched(DkQueue q, int back) {
+    mutexLock(g_qlock);
+    DkFence f = g_latch_fence[back];
+    int ok = g_latch_fence_ok[back];
+    mutexUnlock(g_qlock);
+    if (ok) dkQueueWaitFence(q, &f);
+}
+
 // The in-between picture (gpu/interp.c): the replay's final display transfer goes to a GPU slot of
 // its own under a guest address nothing uses, and main_nx.c shows it for one refresh before the
 // picture it leads into.
 #define INTERP_FB 0xFFF00000u
 static volatile u32 g_interp_for, g_interp_seq;
+static DkFence g_interp_fence;   // signalled when the GPU has drawn it
 static void dk_interp_out(const u32* d) {
     static int slot_made;
     if (!slot_made) { slot_made = 1; fbsh_confirm(INTERP_FB); }
@@ -1501,17 +1577,23 @@ static void dk_interp_out(const u32* d) {
     e[1] = INTERP_FB;
     if (!dk_gx(3, e)) return;
     flush(0);
+    g_interp_fence = g_last_fence;
     g_interp_for = d[1];
     g_interp_seq++;
 }
-// The in-between picture made for framebuffer addr since the last call: its address, or 0.
-u32 dkr_interp_take(u32 addr) {
-    static u32 seen;
-    if (g_interp_seq == seen) return 0;
-    if (g_interp_for != addr) return 0;
-    seen = g_interp_seq;
+// The in-between picture made for framebuffer addr and not taken yet: its address (0: none), and
+// in *ready whether the GPU has finished it. take: it counts as taken.
+static u32 g_interp_seen;
+static u32 interp_look(u32 addr, int* ready, int take) {
+    *ready = 0;
+    u32 seq = g_interp_seq;
+    if (seq == g_interp_seen || g_interp_for != addr) return 0;
+    *ready = dkFenceWait(&g_interp_fence, 0) == DkResult_Success;
+    if (take) g_interp_seen = seq;
     return INTERP_FB;
 }
+u32 dkr_interp_take(u32 addr, int* ready) { return interp_look(addr, ready, 1); }
+
 unsigned dkr_fbsh_transfers(void) { unsigned n = g_fbsh_transfers; g_fbsh_transfers = 0; return n; }
 
 // The screens, converted on the GPU from its VRAM into out (top 400x240 then bottom 320x240, RGBA8,

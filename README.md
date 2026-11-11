@@ -14,10 +14,11 @@ with deko3d. You need your own copy of the game.
 | --- | --- |
 | Code translation | 17,173 functions found and translated (own function finder) |
 | Boot and menus | First-run dialogs, file select, opening story, World 1 map |
-| Gameplay | Worlds 1-1 and 1-2 play at full speed (the game's own 30 pictures a second, each shown for two refreshes, locked to the display) |
+| Gameplay | Worlds 1-1 and 1-2 play at full speed (the game's own 30 pictures a second, locked to the display) |
+| 60 fps | Port menu, Frame rate 60: an in-between picture drawn for every frame (below) |
 | Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached |
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
-| Miis | Off unless the system Mii Data archive is supplied (see below) |
+| Miis | Off unless the system Mii Data archive is supplied (see below); the "no Mii characters" notice is skipped |
 
 Known issues:
 
@@ -26,6 +27,17 @@ Known issues:
 - Only World 1 has been tried.
 - The item box's 3D item on the bottom screen is drawn broken (its video memory is reused by a later
   scene; being investigated).
+
+## 60 pictures a second
+
+SM3DL moves its world a fixed step per frame at 30 frames a second, so running it faster would run
+the game faster. With Frame rate 60 the game keeps its 30 and the port draws one more picture
+between each two of its frames: the frame's top-screen GPU commands run a second time with every
+object's and the camera's transforms halfway between the two frames. These are real rendered
+pictures of the scene (not blended images); the 2D interface stays as in the newer frame, and at a
+scene change no in-between picture is made. It adds about one refresh (17 ms) before a picture
+appears. GPU use about doubles: 2x resolution holds 60 everywhere tried; at 3x busy scenes are near
+the GPU's limit and pacing slips now and then.
 
 ## Install
 
@@ -47,7 +59,8 @@ shown.
 
 | Switch | Does |
 | --- | --- |
-| Hold minus (half a second) | Port menu (layout, resolution 1x to 3x, clocks, button mapping) |
+| Hold minus (half a second) | Port menu (layout, resolution 1x to 3x, frame rate 30 or 60, clocks, button mapping) |
+| Right stick click | Next screen layout (when no 3DS button is mapped to it) |
 | Both sticks pressed in | Picture of the screen, saved to the run's log folder |
 | L + R + plus + minus | Quit (back to the homebrew menu) |
 
