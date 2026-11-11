@@ -9,6 +9,7 @@
 // raw number and arguments, so a wrong assumption here shows up in the log.
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "msr_cpu.h"
 #include "msr_log.h"
 #include "msr_mem.h"
@@ -86,9 +87,50 @@ static void ipc(Cpu* c, u32 handle) {
     for (int k = 1; k <= 8; k++) wr32(buf + 4 * k, 0);
 }
 
+// MSR_WAITHIST=1 (probe): counts waits and sleeps by kernel call, return address and thread
+// handles, printed with the summary; for finding the game's frame wait.
+static struct { u32 imm, lr, h, st[6]; u32 n; } g_wh[512];
+static int g_wh_on = -1;
+// Return addresses on the game's stack: words in the code range that follow a bl/blx.
+static void guest_stack_walk(u32 sp, u32* out, int n) {
+    int k = 0;
+    u32 rb[64], rs[64];
+    int nr = msr_mem_regions(rb, rs, 64);
+    u32 end = sp;
+    for (int i = 0; i < nr; i++) if (sp >= rb[i] && sp - rb[i] < rs[i]) end = rb[i] + rs[i];
+    for (u32 a = sp; a < sp + 0x400 && a + 4 <= end && k < n; a += 4) {
+        u32 v = rd32(a);
+        if (v < 0x100004u || v >= 0x3F0000u || (v & 3)) continue;
+        u32 ins = rd32(v - 4);
+        if ((ins & 0x0F000000u) == 0x0B000000u || (ins & 0xFE000000u) == 0xFA000000u ||
+            (ins & 0x0FFFFFF0u) == 0x012FFF30u) out[k++] = v;
+    }
+    while (k < n) out[k++] = 0;
+}
+static void wait_hist(Cpu* c, u32 imm) {
+    if (g_wh_on < 0) g_wh_on = getenv("MSR_WAITHIST") != 0;
+    if (!g_wh_on) return;
+    u32 h = imm == 0x24 ? c->r[0] : imm == 0x25 ? rd32(c->r[1]) : imm == 0x22 ? c->r[1] << 28 | c->r[2] : c->r[0];
+    u32 st[6];
+    guest_stack_walk(c->r[13], st, 6);
+    st[4] = st[5] = 0;
+    for (int k = 0; k < 512; k++) {
+        if (g_wh[k].n && (g_wh[k].imm != imm || g_wh[k].lr != c->r[14] || g_wh[k].h != h ||
+                          memcmp(g_wh[k].st, st, sizeof st))) continue;
+        g_wh[k].imm = imm; g_wh[k].lr = c->r[14]; g_wh[k].h = h; memcpy(g_wh[k].st, st, sizeof st); g_wh[k].n++;
+        return;
+    }
+}
+void msr_wait_hist_print(void) {
+    for (int k = 0; k < 512 && g_wh[k].n; k++)
+        if (g_wh[k].n >= 3)
+            msr_receipt("wait: svc %02X lr %08X arg %08X x%u stack %X %X %X %X %X %X", g_wh[k].imm, g_wh[k].lr, g_wh[k].h, g_wh[k].n,
+                        g_wh[k].st[0], g_wh[k].st[1], g_wh[k].st[2], g_wh[k].st[3], g_wh[k].st[4], g_wh[k].st[5]);
+}
 void msr_svc(Cpu* c, u32 imm) {
     u32* r = c->r;
     g_svc_count++;
+    if (imm == 0x24 || imm == 0x25 || imm == 0x0A || imm == 0x22) wait_hist(c, imm);
     g_svc_hist[imm & 0x7F]++;
     if (g_svc_count > msr_svc_limit) {
         msr_receipt("probe: %u kernel calls reached, stopping", msr_svc_limit);
@@ -97,6 +139,7 @@ void msr_svc(Cpu* c, u32 imm) {
     if (sched_now_ns() > msr_time_limit_ns) {
         msr_receipt("probe: %llu s of game time reached, stopping", (unsigned long long)(msr_time_limit_ns / 1000000000ull));
         sched_summary();
+        msr_wait_hist_print();
         { void pica_summary(void); pica_summary(); }
         msr_fatal(c, "time limit");
     }
