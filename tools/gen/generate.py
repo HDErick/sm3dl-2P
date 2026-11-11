@@ -190,6 +190,11 @@ PRE_PATCHES = {
     # without Miis.
     0x10D298: ('push', ['{', '  extern int msr_mii_data_present(void);',
                         '  if (!msr_mii_data_present()) { r0 = 2u; SYNC_OUT; c->pc = r14; return; }', '}']),
+    # File select (state at 0x35CBC0): when the Mii library finds no personal Mii (0x32600C < 0)
+    # the game opens its "NotCreatedMyMii" dialog ([this+0x6C], made at 0x14BCD4) on every start,
+    # and after OK goes to the state at [0x35CC80] (0x35CD68). The port has no Mii database, so it
+    # goes there straight away: the same state as pressing OK, without the dialog.
+    0x35CC3C: ('ldr', ['r0 = r4; r1 = rd32(0x35CC80u); goto L_0035CC54;']),
 }
 
 
