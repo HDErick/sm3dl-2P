@@ -16,6 +16,13 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   pictures per second (59.0 vs 57.6 average, the difference is the last sample at the quit) with
   the same dips at the same moments (56.7, 57.1, 52.5: loads), so no speed gain; kept so the sound
   never waits behind the game. CPU boost while loading: the CPU already runs at 1785 MHz.
+- Load dips: every dip lines up with a scene's loader thread. File reads (now in the 5 s report)
+  block every game thread: 206 reads, 3.4 MB in 233 ms entering 1-1 (about 1 ms per seek and
+  read on the SD card). RomFS chunk cache (hle_fs_cfg.c romfs_read, 256 KB chunks, up to
+  128 MB): probe with MSR_RCCHECK, every cached read equal to a direct one; Switch play2.sh: read
+  time 1,230 -> 774 ms per run, entering 1-1 233 -> 71 ms, dips 52.3 -> 54.5, 56.7 -> 57.3,
+  57.2 -> 57.8; 38 MB cached. The rest of each dip is the game's own work on the loader thread
+  (it keeps the baton until its next kernel call; the 3DS would preempt it).
 
 ## 2026-11-11 (morning, 2): sound at real time, 60 in the water section
 

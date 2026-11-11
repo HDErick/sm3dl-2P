@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -37,6 +38,7 @@ typedef struct {
     FILE* fp;
     u64 base, size;
     int writable;
+    int romfs;   // the game's romfs.bin: reads go through the chunk cache
 } HostFile;
 
 #define MAX_FILES 64
@@ -247,8 +249,55 @@ static int open_romfs(void) {
         msr_receipt("fs: cannot open %s", path);
         return -1;
     }
-    return add_file(fp, 0x1000, 0);
+    int k = add_file(fp, 0x1000, 0);
+    if (k > 0) g_files[k].romfs = 1;
+    return k;
 }
+
+// RomFS chunk cache: the game reads its archives in many small pieces (about 16 KB on average),
+// and on the Switch each seek and read on the SD card costs about a millisecond while every game
+// thread waits. The RomFS is read in 256 KB chunks, kept (up to 128 MB) for later reads; the boot-
+// time archives the game loads a second time come from memory then.
+#define RC_SHIFT 18
+#define RC_SIZE (1u << RC_SHIFT)
+#define RC_MAX_BYTES (128u << 20)
+static u8** g_rc;
+static u32 g_rc_chunks, g_rc_bytes;
+static int g_rc_full;
+static u32 romfs_read(HostFile* f, u64 off, u8* dst, u32 want) {
+    if (!g_rc && !g_rc_full) {
+        g_rc_chunks = (u32)((f->size + RC_SIZE - 1) >> RC_SHIFT);
+        g_rc = (u8**)calloc(g_rc_chunks, sizeof(u8*));
+        if (!g_rc) g_rc_full = 1;
+    }
+    u32 got = 0;
+    while (got < want) {
+        u64 pos = off + got;
+        u32 c = (u32)(pos >> RC_SHIFT), in = (u32)(pos & (RC_SIZE - 1));
+        u32 n = RC_SIZE - in < want - got ? RC_SIZE - in : want - got;
+        u8* chunk = g_rc && c < g_rc_chunks ? g_rc[c] : 0;
+        if (!chunk && g_rc && c < g_rc_chunks && !g_rc_full) {
+            u64 cstart = (u64)c << RC_SHIFT;
+            u32 clen = f->size - cstart < RC_SIZE ? (u32)(f->size - cstart) : RC_SIZE;
+            if (g_rc_bytes + clen <= RC_MAX_BYTES && (chunk = (u8*)malloc(clen))) {
+                seek64(f->fp, f->base + cstart);
+                if (fread(chunk, 1, clen, f->fp) == clen) { g_rc[c] = chunk; g_rc_bytes += clen; }
+                else { free(chunk); chunk = 0; }
+            } else g_rc_full = 1;
+        }
+        if (chunk) memcpy(dst + got, chunk + in, n);
+        else {   // not cached (cache full): straight from the file
+            seek64(f->fp, f->base + pos);
+            u32 r = (u32)fread(dst + got, 1, n, f->fp);
+            got += r;
+            if (r < n) break;
+            continue;
+        }
+        got += n;
+    }
+    return got;
+}
+unsigned msr_romfs_cache_mb(void) { return g_rc_bytes >> 20; }
 
 // Another title's content (archive 0x2345678A, path: title id low, high, media type): served from
 // <extract dir>/sys_<title id>.romfs, the title's RomFS as dumped (IVFC level 3 at 0x1000, like
@@ -313,6 +362,7 @@ static u32 open_file(u32 archive_id, u32 path_type, u32 path_ptr, u32 path_size,
     return 0;
 }
 
+unsigned long long msr_fs_bytes;
 static int fs_file(Ipc* q, KObject* o) {
     HostFile* f = &g_files[o->addr];
     switch (q->cmd) {
@@ -323,8 +373,26 @@ static int fs_file(Ipc* q, KObject* o) {
         if (f->fp && off < f->size) {
             u64 left = f->size - off;
             u32 want = left < size ? (u32)left : size;
-            seek64(f->fp, f->base + off);
-            got = (u32)fread(g_mem + dst, 1, want, f->fp);
+            MSR_PERF_BEGIN(PERF_FS_READ);
+            if (f->romfs) {
+                got = romfs_read(f, off, g_mem + dst, want);
+                static int check = -1;   // MSR_RCCHECK: every cached read compared with a direct one
+                if (check < 0) check = getenv("MSR_RCCHECK") != 0;
+                if (check) {
+                    u8* t = (u8*)malloc(want ? want : 1);
+                    seek64(f->fp, f->base + off);
+                    u32 g2 = (u32)fread(t, 1, want, f->fp);
+                    if (g2 != got || memcmp(t, g_mem + dst, got)) msr_receipt("fs: RomFS cache MISMATCH at %llX size %X", (unsigned long long)off, want);
+                    else { static unsigned ok; if (++ok % 500 == 0) msr_receipt("fs: RomFS cache check %u reads equal", ok); }
+                    free(t);
+                }
+            }
+            else {
+                seek64(f->fp, f->base + off);
+                got = (u32)fread(g_mem + dst, 1, want, f->fp);
+            }
+            MSR_PERF_END(PERF_FS_READ);
+            msr_fs_bytes += got;
             { extern void (*pica_invalidate_hook)(u32, u32); if (pica_invalidate_hook) pica_invalidate_hook(dst, got); }
         }
         msr_log("fs: read %X bytes at %llX -> %08X (%X read)", size, (unsigned long long)off, dst, got);
@@ -375,7 +443,7 @@ static int fs_file(Ipc* q, KObject* o) {
     }
     case 0x0808:  // Close
         if (f->fp) fclose(f->fp);
-        f->fp = 0;   // the game closes the session handle itself
+        f->fp = 0; f->romfs = 0;   // the game closes the session handle itself
         ipc_reply(q, 0, 0);
         return 1;
     case 0x0807: case 0x0809: case 0x080A:  // SetAttributes, Flush, SetPriority

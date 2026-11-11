@@ -896,6 +896,8 @@ int main(int argc, char** argv) {
                         (now - g_start_ns) / 1e9, (sw - last_swaps) / secs, ccpu / 1000000, cgpu / 1000000,
                         cmem / 1000000);
             msr_perf_report(secs);
+            { extern unsigned long long msr_fs_bytes; static unsigned long long b0;
+              if (msr_fs_bytes != b0) { unsigned msr_romfs_cache_mb(void); msr_receipt("  file reads: %.1f MB (RomFS cache %u MB)", (msr_fs_bytes - b0) / 1048576.0, msr_romfs_cache_mb()); } b0 = msr_fs_bytes; }
             if (g_rec && g_rec_n >= g_rec_cap) rec_write(g_run_dir);
             {   // the sound: level of the last half second of the mix (the ring the audio thread plays)
                 extern s16 msr_audio_ring[];
