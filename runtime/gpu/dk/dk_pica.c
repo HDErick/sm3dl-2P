@@ -1488,6 +1488,30 @@ static void dk_latch(int screen) {
     if (screen == 0 && msr_fb[0].right && msr_fb[0].right != msr_fb[0].left) fbsh_confirm(msr_fb[0].right);
     flush(0);
 }
+// The in-between picture (gpu/interp.c): the replay's final display transfer goes to a GPU slot of
+// its own under a guest address nothing uses, and main_nx.c shows it for one refresh before the
+// picture it leads into.
+#define INTERP_FB 0xFFF00000u
+static volatile u32 g_interp_for, g_interp_seq;
+static void dk_interp_out(const u32* d) {
+    static int slot_made;
+    if (!slot_made) { slot_made = 1; fbsh_confirm(INTERP_FB); }
+    u32 e[7];
+    memcpy(e, d, sizeof e);
+    e[1] = INTERP_FB;
+    if (!dk_gx(3, e)) return;
+    flush(0);
+    g_interp_for = d[1];
+    g_interp_seq++;
+}
+// The in-between picture made for framebuffer addr since the last call: its address, or 0.
+u32 dkr_interp_take(u32 addr) {
+    static u32 seen;
+    if (g_interp_seq == seen) return 0;
+    if (g_interp_for != addr) return 0;
+    seen = g_interp_seq;
+    return INTERP_FB;
+}
 unsigned dkr_fbsh_transfers(void) { unsigned n = g_fbsh_transfers; g_fbsh_transfers = 0; return n; }
 
 // The screens, converted on the GPU from its VRAM into out (top 400x240 then bottom 320x240, RGBA8,
@@ -2026,6 +2050,7 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     pica_fill_hook = dk_fill;
     pica_gx_hook = dk_gx;
     pica_latch_hook = dk_latch;
+    { extern void (*interp_out_hook)(const u32* d); interp_out_hook = dk_interp_out; }
     msr_receipt("gpu: deko3d PICA renderer ready (shaders %u + %u bytes)", (unsigned)pica_vsh_dksh_size, (unsigned)pica_fsh_dksh_size);
 }
 

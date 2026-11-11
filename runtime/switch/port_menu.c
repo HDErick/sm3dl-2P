@@ -14,7 +14,8 @@ void dkr_set_scale(int halves);   // gpu/dk/dk_pica.c
 static const int k_scale_halves[4] = {2, 3, 4, 6};   // 1x, 1.5x, 2x, 3x
 extern volatile u32 msr_frame_limit_ms;   // os/sched.c
 extern volatile int msr_fps60;
-static void fps_apply(void) { msr_frame_limit_ms = g_set.fps60 ? 16 : 33; msr_fps60 = g_set.fps60; }
+extern volatile int interp_on;   // gpu/interp.c: in-between frames (60 pictures a second)
+static void fps_apply(void) { msr_fps60 = g_set.fps60; interp_on = g_set.fps60 ? 1 : 0; }
 
 PortSettings g_set;
 int g_menu_open;
@@ -48,7 +49,7 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_SCALE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
+enum { ROW_LAYOUT, ROW_SCALE, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
 
 // ---- clocks -----------------------------------------------------------------------------------------
 // The clocks the system had when the port first changed one, put back when the port exits.
@@ -188,6 +189,7 @@ static void draw(void) {
         else if (r == ROW_SYNC) { static const char* sn[3] = {"Safe", "Fewer waits", "Lean"}; label = "GPU sync"; snprintf(v, sizeof v, "< %s >", sn[g_set.sync]); }
         else if (r == ROW_SCALE) { static const char* sn[4] = {"1x (native)", "1.5x", "2x", "3x"}; label = "3D screen resolution"; snprintf(v, sizeof v, "< %s >", sn[g_set.scale]); }
         else if (r == ROW_COPIES) { label = "Copies"; snprintf(v, sizeof v, "< %s >", g_set.copies ? "Through VRAM" : "From images"); }
+        else if (r == ROW_RATE) { label = "Frame rate"; snprintf(v, sizeof v, "< %s >", g_set.fps60 ? "60 (in-between frames)" : "30 (the game's own)"); }
         else if (r == ROW_FPS) { label = "Frame counter"; snprintf(v, sizeof v, "< %s >", g_set.show_fps ? "On" : "Off"); }
         else if (r < ROW_RESET) {
             int k = r - ROW_BIND0;
@@ -256,6 +258,10 @@ u32 port_menu_input(u64 held) {
             g_dirty = 1;
         }
         if (dx && g_row == ROW_SYNC) { g_set.sync = (g_set.sync + 3 + dx) % 3; dkr_set_sync_mode(g_set.sync); g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_RATE) {
+            g_set.fps60 = !g_set.fps60; fps_apply(); g_dirty = 1;
+            msr_receipt("menu: frame rate %s", g_set.fps60 ? "60 (in-between frames)" : "30");
+        }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_FPS) { g_set.show_fps = !g_set.show_fps; g_dirty = 1; }
         if (dx && g_row == ROW_CLOCK) { g_set.clock = (g_set.clock + CLOCK_COUNT + dx) % CLOCK_COUNT; clock_apply(); g_dirty = 1; }
         if (down & HidNpadButton_A) {
@@ -265,6 +271,24 @@ u32 port_menu_input(u64 held) {
         } else if (down & (HidNpadButton_B | HidNpadButton_Minus)) open_menu(0);
         if (!g_menu_open) minus_used = 1;   // the minus that closed it is not a tap
         return 0;
+    }
+
+    {   // right stick click: the next screen layout (on release, and not when the left stick was
+        // pressed with it, which is the screenshot; not when a 3DS button is mapped to it)
+        static int rs_down, rs_spoiled;
+        int bound = 0;
+        for (int k = 0; k < NBIND; k++) if (g_set.bind[k] == HidNpadButton_StickR) bound = 1;
+        if (held & HidNpadButton_StickR) {
+            if (!rs_down) { rs_down = 1; rs_spoiled = 0; }
+            if (held & HidNpadButton_StickL) rs_spoiled = 1;
+        } else if (rs_down) {
+            rs_down = 0;
+            if (!rs_spoiled && !bound) {
+                g_set.layout = (g_set.layout + 1) % LAYOUT_COUNT;
+                save();
+                msr_receipt("menu: screen layout %s (right stick click)", k_layout_names[g_set.layout]);
+            }
+        }
     }
 
     // hold minus half a second: the menu; a shorter tap reaches the game as Select (when Select is

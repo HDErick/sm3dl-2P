@@ -207,11 +207,17 @@ int msr_gx_trace(void) {
 }   // DMA, fills, display transfers, texture copies
 
 void gx_execute(u32 id, u32* d);
+typedef struct { u32 left, right, stride, format; unsigned swaps; } MsrFramebuffer;
+extern MsrFramebuffer msr_fb[2];
 static void gx_command(u32 entry) {
     u32 id = rd32(entry) & 0xFF, d[7];
     for (int k = 0; k < 7; k++) d[k] = rd32(entry + 4 + 4 * k);
     msr_capture_gx(id, d);
+    int top_left = id == 0x03 && eye_in(d[1], g_top_left, g_nleft);
+    int other_out = id == 0x03 && !top_left && !(d[1] >= 0x1F000000u && d[1] < 0x1F600000u);
+    { void interp_gx(u32 id, const u32* d, int top_left, int other_out); interp_gx(id, d, top_left, other_out); }
     gx_execute(id, d);
+    { void interp_gx_done(u32 id, const u32* d, int top_left, int other_out); interp_gx_done(id, d, top_left, other_out); }
 }
 
 // A VRAM to VRAM copy outside the game's own commands: right eye reuse making the right eye real.
@@ -336,7 +342,6 @@ static void gx_run_queue(void) {
 // byte 1 "dirty"; two 0x1C-byte entries from +4 (active, left address, right address, stride,
 // format, select, attribute). A game queues a swap by writing an entry and setting dirty; the GSP
 // takes it at the next vblank and clears dirty. The renderer will read msr_fb[].
-typedef struct { u32 left, right, stride, format; unsigned swaps; } MsrFramebuffer;
 MsrFramebuffer msr_fb[2];
 unsigned msr_top_swaps(void) { return msr_fb[0].swaps; }
 

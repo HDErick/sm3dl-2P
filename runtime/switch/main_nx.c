@@ -341,7 +341,7 @@ void dkr_frame_end(void);
 static int g_gpu_render;
 static int g_debug;   // sdmc:/switch/msr/debug exists: a test run
 static int g_shot_request, g_shots_left = 6;   // pictures of both screens when the pause view first comes up
-static unsigned g_hires_shown, g_native_shown;
+static unsigned g_hires_shown, g_native_shown, g_interp_shown;
 // A picture of the whole Switch output (scaler, HUD and all) as tNNN_screen.png: with each automatic
 // pair of pictures, and on both sticks pressed in together.
 static int g_out_shot;
@@ -359,15 +359,24 @@ static void present(void) {
     if (!fresh && !redraw) return;
     menu_was_open = g_menu_open;
     last_layout = g_set.layout;
+    unsigned seen_top_swaps = seen[0];
     seen[0] = msr_fb[0].swaps; seen[1] = msr_fb[1].swaps;
     MSR_PERF_BEGIN(PERF_PRESENT);
     // the GPU renderer converts the screens on the GPU from its copy of VRAM; otherwise (or for a
     // framebuffer outside VRAM) the CPU does it
     DkGpuAddr up = dkMemBlockGetGpuAddr(g_up_mem);
     int done0 = 0, done1 = 0;
+    // 60 pictures a second (port menu): a new top-screen picture is first shown as the in-between
+    // picture leading into it (gpu/interp.c), for one refresh; the next refresh shows it
+    u32 top_addr = msr_fb[0].left;
+    if (fresh && g_gpu_render && msr_fb[0].swaps != seen_top_swaps) {
+        u32 dkr_interp_take(u32 addr);
+        u32 ia = dkr_interp_take(msr_fb[0].left);
+        if (ia) { top_addr = ia; g_interp_shown++; }
+    }
     if (fresh && g_gpu_render) {
         int dkr_record_screen(DkCmdBuf cmd, int screen, u32 addr, u32 stride, u32 format, DkGpuAddr out, u32 out_word);
-        done0 = dkr_record_screen(g_cmd, 0, msr_fb[0].left, msr_fb[0].stride, msr_fb[0].format, up, 0);
+        done0 = dkr_record_screen(g_cmd, 0, top_addr, msr_fb[0].stride, msr_fb[0].format, up, 0);
         done1 = dkr_record_screen(g_cmd, 1, msr_fb[1].left, msr_fb[1].stride, msr_fb[1].format, up, 400 * 240);
     }
     if (fresh && !done0) convert_screen(0, g_upload, 1);
@@ -420,7 +429,7 @@ static void present(void) {
     u32 hw = 0, hh = 0;
     if (tr.w && g_gpu_render) {
         int dkr_hires_top(u32 addr, DkImage** img, u32* w, u32* h);
-        if (dkr_hires_top(msr_fb[0].left, &hi, &hw, &hh)) g_hires_shown++; else g_native_shown++;
+        if (dkr_hires_top(top_addr, &hi, &hw, &hh)) g_hires_shown++; else g_native_shown++;
     }
     if (tr.w && hi) {
         DkImageView hv;
@@ -1064,6 +1073,15 @@ int main(int argc, char** argv) {
                     g_hires_shown = g_native_shown = 0;
                     { extern unsigned dkr_hires_why[4]; msr_receipt("    not made large: shape %u, no scaled target %u, target changed by the CPU %u, cleared %u",
                         dkr_hires_why[0], dkr_hires_why[1], dkr_hires_why[2], dkr_hires_why[3]); memset(dkr_hires_why, 0, sizeof dkr_hires_why); }
+                }
+                {   // in-between frames (gpu/interp.c)
+                    extern unsigned interp_frames, interp_draws, interp_matched;
+                    static unsigned lf, ld, lm;
+                    extern volatile int interp_on;
+                    if (interp_on > 0)
+                        msr_receipt("  in-between frames: %u made, %u shown; %u draws again, %u of them blended",
+                                    interp_frames - lf, g_interp_shown, interp_draws - ld, interp_matched - lm);
+                    lf = interp_frames; ld = interp_draws; lm = interp_matched; g_interp_shown = 0;
                 }
                 static unsigned last_skip, last_total, last_realign;
                 extern unsigned fp_realigned;

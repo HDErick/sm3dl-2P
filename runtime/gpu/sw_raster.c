@@ -768,19 +768,7 @@ char msr_frames_dir[512];
 unsigned msr_frame_every = 30;
 
 // An LCD framebuffer is 240 pixels per column, columns left to right, each column bottom to top.
-void pica_frame_shown(int screen, u32 left_v, u32 stride, u32 format) {
-    static unsigned shown[2];
-    unsigned n = shown[screen]++;
-    {   // MSR_FRAMES_AFTER=seconds: no pictures (and no pixel work) before then
-        extern u64 sched_now_ns(void);
-        const char* fa = getenv("MSR_FRAMES_AFTER");
-        if (fa && sched_now_ns() / 1000000000ull < (u64)atoi(fa)) { msr_draw_this_frame = 0; return; }
-    }
-    if (screen == 0 && msr_frame_every > 3) {
-        unsigned left = msr_frame_every - (n + 1) % msr_frame_every;   // frames until the next save
-        msr_draw_this_frame = left <= 3 || (n + 1) % msr_frame_every == 0;
-    }
-    if (!msr_frames_dir[0] || n % msr_frame_every || !left_v) return;
+void pica_write_screen_png(const char* path, u32 left_v, u32 stride, u32 format, int screen) {
     u32 fmt = format & 7, bpp = k_fb_bpp[fmt];
     u32 W = screen == 0 ? 400 : 320, H = 240;
     if (!stride) stride = 240 * bpp;
@@ -791,10 +779,27 @@ void pica_frame_shown(int screen, u32 left_v, u32 stride, u32 format) {
             u8* o = rgb + (y * W + x) * 3;
             o[0] = (u8)(clampf(c.r, 0, 1) * 255); o[1] = (u8)(clampf(c.g, 0, 1) * 255); o[2] = (u8)(clampf(c.b, 0, 1) * 255);
         }
-    char path[700];
-    snprintf(path, sizeof path, "%s/%s_%05u.png", msr_frames_dir, screen ? "bottom" : "top", n);
     msr_write_png(path, rgb, W, H);
     free(rgb);
+}
+void pica_frame_shown(int screen, u32 left_v, u32 stride, u32 format) {
+    static unsigned shown[2];
+    unsigned n = shown[screen]++;
+    {   // MSR_FRAMES_AFTER=seconds: no pictures (and no pixel work) before then
+        extern u64 sched_now_ns(void);
+        const char* fa = getenv("MSR_FRAMES_AFTER");
+        if (fa && sched_now_ns() / 1000000000ull < (u64)atoi(fa)) { msr_draw_this_frame = 0; return; }
+        if (fa && msr_frame_every <= 3) msr_draw_this_frame = 1;   // the time has come: draw again
+    }
+    if (screen == 0 && msr_frame_every > 3) {
+        unsigned left = msr_frame_every - (n + 1) % msr_frame_every;   // frames until the next save
+        msr_draw_this_frame = left <= 3 || (n + 1) % msr_frame_every == 0;
+    }
+    if (!msr_frames_dir[0] || n % msr_frame_every || !left_v) return;
+    char path[700];
+    snprintf(path, sizeof path, "%s/%s_%05u.png", msr_frames_dir, screen ? "bottom" : "top", n);
+    pica_write_screen_png(path, left_v, stride, format, screen);
+    u32 fmt = format & 7;
     u8* q = g_mem + left_v + 720 * 200 + 300;
     msr_log("frame: wrote %s (%08X fmt %u: %02X %02X %02X %02X %02X %02X %02X %02X)", path, left_v, fmt,
             q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);

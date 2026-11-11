@@ -530,9 +530,14 @@ int pica_plan_draw(u32 nverts) {
 }
 
 static void draw_inner(int indexed);
+void interp_draw_pre(void);
+void interp_draw_post(void);
+extern int interp_replaying;   // gpu/interp.c: an in-between frame is being drawn
 static void draw(int indexed) {
+    interp_draw_pre();
     draw_inner(indexed);
-    eye_draw_done();   // a right eye draw sent to the left eye's images: its targets back
+    interp_draw_post();
+    if (!interp_replaying) eye_draw_done();   // a right eye draw sent to the left eye's images: its targets back
 }
 static void draw_inner(int indexed) {
     const u32* r = g_pica.reg;
@@ -540,7 +545,7 @@ static void draw_inner(int indexed) {
     if (n > MAX_DRAW) n = MAX_DRAW;
     g_pica.draws++;
     { extern int eye_draw_kind; eye_draw_kind = indexed ? 1 : 0; }
-    if (!pica_plan_draw(n)) return;   // feeds no shown screen this frame
+    if (!interp_replaying && !pica_plan_draw(n)) return;   // feeds no shown screen this frame
     rt_stats();
     if (pica_vs_dump_path) pica_vs_key();
     if (pica_fs_dump_path) pica_fs_key();
