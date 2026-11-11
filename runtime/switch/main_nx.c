@@ -80,6 +80,35 @@ static void* game_main(void* arg) {
 static DkDevice g_dev;
 static DkQueue g_queue;
 static DkSwapchain g_swap;
+// Our own window (libnx's default window does the same, but keeps its display to itself): the
+// display handle gives the vsync event for the VBlank lock. libnx's default_window.c is replaced
+// whole (__nx_win_init, __nx_win_exit, nwindowGetDefault), so it does not open the display first.
+static ViDisplay g_vdisp;
+static ViLayer g_vlayer;
+static NWindow g_vwin;
+static int g_vdisp_ok;
+// libnx calls these at start and exit for its default window; ours replace them (so libnx's
+// default window, which would hold the display, is not linked) and own_window sets ours up.
+void __nx_win_init(void) {}
+void __nx_win_exit(void) {
+    if (!g_vdisp_ok) return;
+    nwindowClose(&g_vwin);
+    viCloseLayer(&g_vlayer);
+    viCloseDisplay(&g_vdisp);
+    viExit();
+}
+static NWindow* own_window(void) {
+    Result rc = viInitialize(ViServiceType_Default);
+    if (R_SUCCEEDED(rc)) rc = viOpenDefaultDisplay(&g_vdisp);
+    if (R_SUCCEEDED(rc)) { g_vdisp_ok = 1; rc = viCreateLayer(&g_vdisp, &g_vlayer); }
+    if (R_SUCCEEDED(rc)) rc = viSetLayerScalingMode(&g_vlayer, ViScalingMode_FitToLayer);
+    if (R_SUCCEEDED(rc)) rc = nwindowCreateFromLayer(&g_vwin, &g_vlayer);
+    if (R_SUCCEEDED(rc)) rc = nwindowSetDimensions(&g_vwin, FB_W, FB_H);
+    if (R_FAILED(rc)) fatalThrow(rc);
+    return &g_vwin;
+}
+// libnx's console (linked, though not used) asks for the default window: ours.
+NWindow* nwindowGetDefault(void) { return g_vdisp_ok ? &g_vwin : own_window(); }
 static DkMemBlock g_fb_mem, g_cmd_mem, g_tex_mem, g_up_mem, g_panel_mem, g_fps_mem;
 static DkImage g_fb[2], g_scr[2], g_panel_img, g_fps_img;
 // single-screen HUD: its shaders, a uniform block, and the bottom screen's descriptors
@@ -457,12 +486,13 @@ static void present(void) {
         static unsigned s0;
         static int fps10;
         unsigned long long t = msr_now_ns();
-        if (!t0) { t0 = t; s0 = msr_fb[0].swaps; }
+        extern unsigned msr_top_new;   // new pictures, not refreshes (SM3DL shows each picture twice)
+        if (!t0) { t0 = t; s0 = msr_top_new; }
         if (t - t0 >= 500000000ull) {
-            fps10 = (int)((msr_fb[0].swaps - s0) * 10000000000ull / (t - t0));
+            fps10 = (int)((msr_top_new - s0) * 10000000000ull / (t - t0));
             if (fps10 > 999) fps10 = 999;
             t0 = t;
-            s0 = msr_fb[0].swaps;
+            s0 = msr_top_new;
         }
         DkImageView fv;
         dkImageViewDefaults(&fv, &g_fps_img);
@@ -680,6 +710,41 @@ static void clocks(u32* cpu, u32* gpu, u32* mem) {
     }
 }
 static unsigned long long g_start_ns;
+static UEvent g_shown_ev;
+// The display's refreshes, for the VBlank lock (hle_hid_gsp.c): a thread waits on the display's
+// vsync event and notes the time. vsync_lock_off.txt in the game folder turns the lock off.
+static int g_vsync_on;
+static volatile int g_vsync_quit;
+static Thread g_vsync_th;
+static Event g_vsync_ev;
+static void vsync_thread(void* arg) {
+    (void)arg;
+    extern volatile unsigned long long msr_display_vsync_ns;
+    while (!g_vsync_quit)
+        if (R_SUCCEEDED(eventWait(&g_vsync_ev, 100000000ull))) msr_display_vsync_ns = msr_now_ns();
+    msr_display_vsync_ns = 0;
+}
+static void vsync_start(void) {
+    FILE* f = fopen(DIR "/vsync_lock_off.txt", "r");
+    if (f) { fclose(f); msr_receipt("display lock: off (vsync_lock_off.txt)"); return; }
+    if (!g_vdisp_ok) { msr_receipt("display lock: no display"); return; }
+    Result rc = viGetDisplayVsyncEvent(&g_vdisp, &g_vsync_ev);
+    if (R_FAILED(rc)) { msr_receipt("display lock: no vsync event (%X)", rc); return; }
+    if (R_FAILED(threadCreate(&g_vsync_th, vsync_thread, 0, 0, 0x4000, 0x2A, 2))) return;
+    threadStart(&g_vsync_th);
+    g_vsync_on = 1;
+    msr_receipt("display lock: on (VBlanks follow the display's refresh)");
+}
+static void vsync_stop(void) {
+    if (!g_vsync_on) return;
+    g_vsync_quit = 1;
+    threadWaitForExit(&g_vsync_th);
+    threadClose(&g_vsync_th);
+    eventClose(&g_vsync_ev);
+}
+static unsigned g_pace_n, g_pace_late;
+static double g_pace_sum, g_pace_sq;
+static void shown_signal(void) { ueventSignal(&g_shown_ev); }
 
 static void input_poll(void) {
     padUpdate(&g_pad);
@@ -875,6 +940,9 @@ int main(int argc, char** argv) {
     pthread_create(&gt, &at, game_main, 0);
     g_game_th = gt;
 
+    vsync_start();
+    ueventCreate(&g_shown_ev, true);   // auto-clear: one wake per signal
+    { extern void (*msr_shown_hook)(void); msr_shown_hook = shown_signal; }
     g_start_ns = msr_now_ns();
     unsigned long long next_report = g_start_ns + 5000000000ull;
     unsigned last_swaps = 0;
@@ -886,16 +954,48 @@ int main(int argc, char** argv) {
         input_poll();
         present();
         unsigned long long now = msr_now_ns();
+        {   // pacing: time between top-screen pictures as this loop shows them
+            static unsigned seen;
+            static unsigned long long prev;
+            unsigned sw = msr_fb[0].swaps;
+            if (sw != seen) {
+                if (prev && sw == seen + 1) {
+                    double ms = (now - prev) / 1e6;
+                    g_pace_n++; g_pace_sum += ms; g_pace_sq += ms * ms;
+                    if (ms > 22.0) g_pace_late++;
+                }
+                seen = sw; prev = now;
+            }
+        }
         if (now >= next_report) {
             // the speed meter: the real 3DS shows up to 60 pictures a second on the top screen
             double secs = (now - next_report + 5000000000ull) / 1e9;
             unsigned sw = msr_fb[0].swaps;
             u32 ccpu, cgpu, cmem;
             clocks(&ccpu, &cgpu, &cmem);
-            msr_receipt("speed at %.0f s: %.1f top-screen pictures per second; clocks CPU %u MHz, GPU %u MHz, memory %u MHz",
-                        (now - g_start_ns) / 1e9, (sw - last_swaps) / secs, ccpu / 1000000, cgpu / 1000000,
+            extern unsigned msr_top_new;
+            static unsigned last_new;
+            msr_receipt("speed at %.0f s: %.1f new top-screen pictures per second (%.1f refreshes); clocks CPU %u MHz, GPU %u MHz, memory %u MHz",
+                        (now - g_start_ns) / 1e9, (msr_top_new - last_new) / secs, (sw - last_swaps) / secs, ccpu / 1000000, cgpu / 1000000,
                         cmem / 1000000);
+            last_new = msr_top_new;
             msr_perf_report(secs);
+            if (g_pace_n) {
+                double m = g_pace_sum / g_pace_n, sd = sqrt(g_pace_sq / g_pace_n - m * m > 0 ? g_pace_sq / g_pace_n - m * m : 0);
+                msr_receipt("  pacing: %u pictures shown %.2f ms apart (spread %.2f ms), %u over 22 ms", g_pace_n, m, sd, g_pace_late);
+                g_pace_n = g_pace_late = 0; g_pace_sum = g_pace_sq = 0;
+            }
+            {
+                extern unsigned msr_vb_n, msr_vb_late;
+                extern double msr_vb_sum, msr_vb_sq;
+                if (msr_vb_n) {
+                    double m = msr_vb_sum / msr_vb_n, v = msr_vb_sq / msr_vb_n - m * m;
+                    extern long long msr_vb_phase_err;
+                    msr_receipt("  VBlanks to the game: %u, %.2f ms apart (spread %.2f ms), %u over 22 ms; lock to the display %s, off by %.2f ms on average",
+                                msr_vb_n, m, sqrt(v > 0 ? v : 0), msr_vb_late, g_vsync_on ? "on" : "off", msr_vb_phase_err / 1e6 / msr_vb_n);
+                    msr_vb_n = msr_vb_late = 0; msr_vb_sum = msr_vb_sq = 0; msr_vb_phase_err = 0;
+                }
+            }
             { extern unsigned long long msr_fs_bytes; static unsigned long long b0;
               if (msr_fs_bytes != b0) { unsigned msr_romfs_cache_mb(void); msr_receipt("  file reads: %.1f MB (RomFS cache %u MB)", (msr_fs_bytes - b0) / 1048576.0, msr_romfs_cache_mb()); } b0 = msr_fs_bytes; }
             if (g_rec && g_rec_n >= g_rec_cap) rec_write(g_run_dir);
@@ -962,6 +1062,8 @@ int main(int argc, char** argv) {
                     msr_receipt("  3D screen resolution: %u pictures made at the larger size, %u shown from them, %u at native size; %u textures read at the larger size",
                                 dkr_hires_count(), g_hires_shown, g_native_shown, dkr_shadow_count());
                     g_hires_shown = g_native_shown = 0;
+                    { extern unsigned dkr_hires_why[4]; msr_receipt("    not made large: shape %u, no scaled target %u, target changed by the CPU %u, cleared %u",
+                        dkr_hires_why[0], dkr_hires_why[1], dkr_hires_why[2], dkr_hires_why[3]); memset(dkr_hires_why, 0, sizeof dkr_hires_why); }
                 }
                 static unsigned last_skip, last_total, last_realign;
                 extern unsigned fp_realigned;
@@ -1009,7 +1111,10 @@ int main(int argc, char** argv) {
         if ((padGetButtons(&g_pad) & (HidNpadButton_Plus | HidNpadButton_Minus | HidNpadButton_L | HidNpadButton_R)) ==
             (HidNpadButton_Plus | HidNpadButton_Minus | HidNpadButton_L | HidNpadButton_R))
             break;   // L + R + plus + minus: quit
-        svcSleepThread(g_set.fps60 ? 4000000 : 16666667);   // at 60 the screens are looked at often enough to show every picture
+        // wait for the game's next picture (its VBlank latched one), so each is shown as soon as it
+        // is made; 16 ms at most so input and the menu keep going while the game is not drawing.
+        // (MSR-nx slept 4 or 16.7 ms here; at 16.7 the pictures came out unevenly.)
+        waitSingle(waiterForUEvent(&g_shown_ev), 16000000);
     }
     // Quit: nothing of ours may run once the NRO is unloaded (an instruction abort at a freed
     // address otherwise). The game holds at its next thread switch; audio stops and its thread ends.
@@ -1021,6 +1126,7 @@ int main(int argc, char** argv) {
         if (g_audio_started) { pthread_join(g_audio_th, 0); audoutStopAudioOut(); audoutExit(); }
         msr_receipt("quit: game %s, audio stopped", sched_parked ? "held" : "did not hold within 1 s");
         rec_write(g_run_dir);
+        vsync_stop();
         if (sched_parked) {   // every game thread ends, so none is left to wake into the unloaded NRO
             void sched_shutdown(void);
             sched_shutdown();

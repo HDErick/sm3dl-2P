@@ -1,4 +1,4 @@
-// MSR-nx: the port menu. Hold minus (half a second) to open it; a short tap of minus still reaches
+// SM3DL-nx (from MSR-nx): the port menu. Hold minus (half a second) to open it; a short tap of minus still reaches
 // the game as Select. Up/down picks a row, left/right changes it, A confirms, B or minus closes.
 // Button mapping: pick a 3DS button, press A, then the Switch button for it.
 #include <stdio.h>
@@ -11,6 +11,7 @@
 void dkr_set_sync_mode(int m);   // gpu/dk/dk_pica.c
 void dkr_set_img_path(int on);    // gpu/dk/dk_pica.c
 void dkr_set_scale(int halves);   // gpu/dk/dk_pica.c
+static const int k_scale_halves[4] = {2, 3, 4, 6};   // 1x, 1.5x, 2x, 3x
 extern volatile u32 msr_frame_limit_ms;   // os/sched.c
 extern volatile int msr_fps60;
 static void fps_apply(void) { msr_frame_limit_ms = g_set.fps60 ? 16 : 33; msr_fps60 = g_set.fps60; }
@@ -47,7 +48,7 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_SCALE, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
+enum { ROW_LAYOUT, ROW_SCALE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
 
 // ---- clocks -----------------------------------------------------------------------------------------
 // The clocks the system had when the port first changed one, put back when the port exits.
@@ -126,7 +127,7 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "gpu=%d", &v) == 1 && v >= 0 && v < GPU_COUNT) g_set.gpu = v;
             else if (sscanf(line, "sync=%d", &v) == 1 && v >= 0 && v < 3) g_set.sync = v;
             else if (sscanf(line, "copies=%d", &v) == 1) g_set.copies = v != 0;
-            else if (sscanf(line, "scale=%d", &v) == 1 && v >= 0 && v < 3) g_set.scale = v;
+            else if (sscanf(line, "scale=%d", &v) == 1 && v >= 0 && v < 4) g_set.scale = v;
             else if (sscanf(line, "fps60=%d", &v) == 1) g_set.fps60 = v != 0;
             else if (sscanf(line, "bind%d=%llu", &k, &b) == 2 && k >= 0 && k < NBIND) g_set.bind[k] = b;
         }
@@ -135,7 +136,7 @@ void port_menu_init(const char* settings_path) {
     }
     dkr_set_sync_mode(g_set.sync);
     dkr_set_img_path(!g_set.copies);
-    dkr_set_scale(2 + g_set.scale);
+    dkr_set_scale(k_scale_halves[g_set.scale]);
     fps_apply();
     msr_receipt("menu: settings %s: layout %s, CPU clock %s", found ? "loaded" : "default", k_layout_names[g_set.layout],
                 k_clock_names[g_set.clock]);
@@ -172,7 +173,7 @@ static void draw(void) {
     fill(0, 0, PANEL_W, PANEL_H, RGBA(16, 20, 32));
     fill(0, 0, PANEL_W, 4, RGBA(230, 120, 30));
     fill(0, PANEL_H - 4, PANEL_W, 4, RGBA(230, 120, 30));
-    text(24, 16, "MSR-nx port menu", RGBA(255, 200, 120));
+    text(24, 16, "SM3DL-nx port menu", RGBA(255, 200, 120));
     int y = 56;
     for (int r = 0; r < NROWS; r++, y += 26) {
         if (r == ROW_BIND0 || r == ROW_RESET) y += 8;
@@ -185,8 +186,7 @@ static void draw(void) {
         else if (r == ROW_CLOCK) { label = "CPU clock"; snprintf(v, sizeof v, "< %s >", k_clock_names[g_set.clock]); }
         else if (r == ROW_GPU) { label = "GPU clock"; snprintf(v, sizeof v, "< %s >", k_gpu_names[g_set.gpu]); }
         else if (r == ROW_SYNC) { static const char* sn[3] = {"Safe", "Fewer waits", "Lean"}; label = "GPU sync"; snprintf(v, sizeof v, "< %s >", sn[g_set.sync]); }
-        else if (r == ROW_RATE) { label = "Frame rate (test)"; snprintf(v, sizeof v, "< %s >", g_set.fps60 ? "60" : "30 (3DS)"); }
-        else if (r == ROW_SCALE) { static const char* sn[3] = {"1x (native)", "1.5x", "2x"}; label = "3D screen resolution"; snprintf(v, sizeof v, "< %s >", sn[g_set.scale]); }
+        else if (r == ROW_SCALE) { static const char* sn[4] = {"1x (native)", "1.5x", "2x", "3x"}; label = "3D screen resolution"; snprintf(v, sizeof v, "< %s >", sn[g_set.scale]); }
         else if (r == ROW_COPIES) { label = "Copies"; snprintf(v, sizeof v, "< %s >", g_set.copies ? "Through VRAM" : "From images"); }
         else if (r == ROW_FPS) { label = "Frame counter"; snprintf(v, sizeof v, "< %s >", g_set.show_fps ? "On" : "Off"); }
         else if (r < ROW_RESET) {
@@ -249,16 +249,10 @@ u32 port_menu_input(u64 held) {
             msr_receipt("menu: copies %s", g_set.copies ? "through VRAM" : "from images");
             g_dirty = 1;
         }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_RATE) {
-            g_set.fps60 = !g_set.fps60;
-            fps_apply();
-            msr_receipt("menu: frame rate %s", g_set.fps60 ? "60" : "30");
-            g_dirty = 1;
-        }
         if (dx && g_row == ROW_SCALE) {
-            g_set.scale = (g_set.scale + 3 + dx) % 3;
-            dkr_set_scale(2 + g_set.scale);
-            msr_receipt("menu: 3D screen resolution %s", g_set.scale == 0 ? "1x" : g_set.scale == 1 ? "1.5x" : "2x");
+            g_set.scale = (g_set.scale + 4 + dx) % 4;
+            dkr_set_scale(k_scale_halves[g_set.scale]);
+            msr_receipt("menu: 3D screen resolution %s", g_set.scale == 0 ? "1x" : g_set.scale == 1 ? "1.5x" : g_set.scale == 2 ? "2x" : "3x");
             g_dirty = 1;
         }
         if (dx && g_row == ROW_SYNC) { g_set.sync = (g_set.sync + 3 + dx) % 3; dkr_set_sync_mode(g_set.sync); g_dirty = 1; }

@@ -340,9 +340,13 @@ typedef struct { u32 left, right, stride, format; unsigned swaps; } MsrFramebuff
 MsrFramebuffer msr_fb[2];
 unsigned msr_top_swaps(void) { return msr_fb[0].swaps; }
 
+unsigned msr_top_new;   // top-screen latches that show a different framebuffer: the game's own frame rate
+// Called after a VBlank latched a new picture on either screen (main_nx.c: present it now).
+void (*msr_shown_hook)(void);
 static void gsp_latch_framebuffers(void) {
     u32 base = gsp_shared();
     if (!base) return;
+    unsigned before = msr_fb[0].swaps + msr_fb[1].swaps;
     for (int screen = 0; screen < 2; screen++) {
         u32 rec = base + 0x200 + 0x40 * screen;
         u32 hdr = rd32(rec);
@@ -368,6 +372,10 @@ static void gsp_latch_framebuffers(void) {
         }
         msr_fb[screen].stride = rd32(e + 12);
         msr_fb[screen].format = rd32(e + 16);
+        { static int sl = -1; static unsigned nlog; if (sl < 0) sl = getenv("MSR_SWAPLOG") ? atoi(getenv("MSR_SWAPLOG")) : 0;
+          if (sl && sched_now_ns() / 1000000000ull >= (u64)sl && nlog < 60) { nlog++;
+              msr_log("swaplog: %.3f screen %d left %08X right %08X hdr %08X", sched_now_ns() / 1e9, screen, rd32(e + 4), rd32(e + 8), hdr); } }
+        { static u32 last_left; if (screen == 0 && msr_fb[0].left != last_left) { last_left = msr_fb[0].left; msr_top_new++; } }
         if (msr_fb[screen].swaps++ < 4)
             msr_log("gsp: screen %d shows %08X (stride %u, format %X)", screen, msr_fb[screen].left,
                     msr_fb[screen].stride, msr_fb[screen].format);
@@ -401,6 +409,7 @@ static void gsp_latch_framebuffers(void) {
             (void)bytes;
         }
     }
+    if (msr_shown_hook && msr_fb[0].swaps + msr_fb[1].swaps != before) msr_shown_hook();
 }
 
 // The shared page's clock (3dbrew "Configuration Memory", 0x1FF81000): two DATETIME blocks at
@@ -419,8 +428,41 @@ static void shared_page_clock(void) {
     wr32(0x1FF81000u, sel);
 }
 
+unsigned msr_vb_n, msr_vb_late;   // VBlanks as delivered to the game (wall clock), for the pacing report
+double msr_vb_sum, msr_vb_sq;
+long long msr_vb_phase_err;   // summed distance from the wanted place after the display's refresh
+volatile unsigned long long msr_display_vsync_ns;   // main_nx.c: the display's last refresh (0: none)
+static void gsp_vblank(void);
 static void gsp_vblank(void) {
     static unsigned n;
+    {
+        static unsigned long long prev;
+        unsigned long long t = msr_now_ns();
+        if (prev) {
+            double ms = (t - prev) / 1e6;
+            msr_vb_n++; msr_vb_sum += ms; msr_vb_sq += ms * ms;
+            if (ms > 22.0) msr_vb_late++;
+        }
+        prev = t;
+        // The VBlank lock (Switch): when main_nx.c reports the display's refreshes, VBlanks come at
+        // the display's rate and a set time after its refresh, so each picture reaches the next
+        // refresh the same way (at 59.83 Hz against 60 the two drifted, and every few seconds the
+        // pictures came out early and late in turn). A slow loop: an eighth of the error a VBlank.
+        extern volatile unsigned long long msr_display_vsync_ns;
+        unsigned long long vs = msr_display_vsync_ns;
+        if (vs && t >= vs && t - vs < 1000000000ull) {
+            const long long frame = 16666667, want = 3000000;   // 3 ms after the refresh
+            long long err = (long long)((t - vs) % (unsigned long long)frame) - want;
+            if (err > frame / 2) err -= frame;
+            if (err < -frame / 2) err += frame;
+            long long d = -err / 8;
+            if (d > 1000000) d = 1000000;
+            if (d < -1000000) d = -1000000;
+            void sched_timer_tune(void (*fn)(void), u64 period_ns, long long delta_ns);
+            sched_timer_tune(gsp_vblank, (u64)frame, d);
+            msr_vb_phase_err += err < 0 ? -err : err;
+        }
+    }
     if (n++ % 60 == 0) shared_page_clock();
     gsp_latch_framebuffers();
     gsp_interrupt(IRQ_VBLANK_TOP);

@@ -96,10 +96,10 @@ typedef struct {
 // The resolution scaler (port menu): the top screen's 3D render targets (240 x 400, in VRAM) and
 // their depth buffers are drawn at g_scale / 2 times their size. Everything that reads them back to
 // the 3DS's VRAM shrinks them again (vram_ops.inc img_read_s); the top screen itself is shown from
-// the large image (k_hires). 2 is 1x, 3 is 1.5x, 4 is 2x.
+// the large image (k_hires). 2 is 1x, 3 is 1.5x, 4 is 2x, 6 is 3x.
 static int g_scale = 2;
 static volatile int g_scale_req = 2;
-void dkr_set_scale(int halves) { if (halves >= 2 && halves <= 4) g_scale_req = halves; }
+void dkr_set_scale(int halves) { if (halves >= 2 && halves <= 6) g_scale_req = halves; }
 static int scale_fits(u32 w, u32 h) { return g_scale != 2 && w == 240 && h == 400; }
 
 #define MAX_SURF 32
@@ -528,7 +528,7 @@ static void sync_range(u32 a, u32 n) {
 // from the snapshot at the scaler's size (k_texup) instead of from VRAM. Any other write to the
 // copy's bytes drops it.
 #define SHADOW_N 6
-#define SHADOW_SLOT (4u << 20)   // a 2x snapshot (480 x 800) and a 2x texture (512 x 1024) fit
+#define SHADOW_SLOT (12u << 20)   // a 3x snapshot (720 x 1200) and a 3x texture (768 x 1536) fit
 typedef struct {
     u32 dst, span, tw, rows, fmt;
     u32 sw, sh;                  // the snapshot's size
@@ -1248,6 +1248,7 @@ static DkMemBlock g_hires_mem;
 static DkImage g_hires_img[HIRES_N];
 static int g_hires_scale;                       // the size the images were set up for
 static volatile u32 g_hires_addr[HIRES_N];
+static u32 g_hires_bytes[HIRES_N];               // the framebuffer's size (2 bytes a pixel in SM3DL, 3 in MSR)
 static u32 g_hires_next;
 static unsigned g_hires_made;
 static void hires_setup(void) {
@@ -1268,15 +1269,18 @@ static void hires_setup(void) {
 }
 static volatile int g_dump_req;
 static void dump_all(Surf* src, int slot);
+unsigned dkr_hires_why[4];   // pictures not made large: transfer shape, no scaled target, target not current
 static void hires_capture(const u32* d, u32 outb) {
     // a whole 240 x 400 picture, not shrunk, tiled in and linear out (flags bits 1 and 5 clear)
-    if (g_scale == 2 || ((d[4] >> 24) & 3) || (d[4] & 0x22) || d[2] != 0x019000F0 || d[3] != 0x019000F0) return;
+    if (g_scale == 2) return;
+    if (((d[4] >> 24) & 3) || (d[4] & 0x22) || d[2] != 0x019000F0 || d[3] != 0x019000F0) { dkr_hires_why[0]++; return; }
     Surf* src = 0;
     for (int k = 0; k < MAX_SURF; k++) {
         Surf* s = &g_surf[k];
         if (s->used && !s->depth && s->scaled && s->addr == d[0] && s->w == 240 && s->h == 400) { src = s; break; }
     }
-    if (!src || src->cpu_dirty || src->clear_pending) return;
+    if (!src) { dkr_hires_why[1]++; return; }
+    if (src->cpu_dirty || src->clear_pending) { dkr_hires_why[src->cpu_dirty ? 2 : 3]++; return; }
     hires_setup();
     int slot = -1;
     for (int k = 0; k < HIRES_N; k++) if (g_hires_addr[k] == d[1]) slot = k;
@@ -1286,7 +1290,7 @@ static void hires_capture(const u32* d, u32 outb) {
     q[12] = src->sw; q[13] = src->sh;
     kernel(K_HIRES, q, src->sw * src->sh, &src->img, &g_hires_img[slot]);
     if (g_dump_req) dump_all(src, slot);
-    (void)outb;
+    g_hires_bytes[slot] = outb;
     g_hires_addr[slot] = d[1];
     g_hires_made++;
 }
@@ -1297,7 +1301,7 @@ static void hires_capture(const u32* d, u32 outb) {
 static void hires_written(u32 a, u32 n) {
     for (int k = 0; k < HIRES_N; k++) {
         u32 f = g_hires_addr[k];
-        if (f && a < f + 240 * 400 * 3 && f < a + n) g_hires_addr[k] = 0;
+        if (f && a < f + g_hires_bytes[k] && f < a + n) g_hires_addr[k] = 0;
     }
 }
 // Pictures of the renderer's own images, for finding what goes wrong at a larger size: both sticks
@@ -1405,7 +1409,11 @@ static int dk_gx(int op, const u32* d) {
             if (is->scaled) { q[12] = is->sw; q[13] = is->sh; }
             kernel(K_TRANSFER_IMG, q, ow * oh / 4, &is->img, 0);
             if (vr) { vram_touch(d[1], outb); hires_capture(d, outb); }
-            else { g_fbsh_live[sl] = 1; g_fbsh_transfers++; }
+            else {   // a framebuffer outside VRAM (SM3DL's): the large picture is kept for it too
+                g_fbsh_live[sl] = 1; g_fbsh_transfers++;
+                hires_written(d[1], outb);
+                hires_capture(d, outb);
+            }
             MSR_PERF_END(PERF_TRANSFER);
             return 1;
         }
@@ -1414,7 +1422,7 @@ static int dk_gx(int op, const u32* d) {
         u32 q[16] = {d[0] - VRAM_BASE, dofs, d[2], d[3], d[4]};
         kernel(K_TRANSFER, q, ow * oh / 4, 0, 0);
         if (vr) { vram_touch(d[1], outb); hires_capture(d, outb); }
-        else { g_fbsh_live[sl] = 1; g_fbsh_transfers++; }
+        else { g_fbsh_live[sl] = 1; g_fbsh_transfers++; hires_written(d[1], outb); hires_capture(d, outb); }
         MSR_PERF_END(PERF_TRANSFER);
         return 1;
     }
@@ -1985,7 +1993,7 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     dkMemBlockMakerDefaults(&mm, dev, IMG_SIZE);
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_img = dkMemBlockCreate(&mm);
-    dkMemBlockMakerDefaults(&mm, dev, 8u << 20);   // the scaler's top screen pictures: 4 at 800 x 480 at most
+    dkMemBlockMakerDefaults(&mm, dev, 16u << 20);   // the scaler's top screen pictures: 4 at 1200 x 720 at most
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_hires_mem = dkMemBlockCreate(&mm);
     dkMemBlockMakerDefaults(&mm, dev, SHADOW_N * SHADOW_SLOT);   // textures copied out of scaled targets

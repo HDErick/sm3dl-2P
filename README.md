@@ -14,7 +14,7 @@ with deko3d. You need your own copy of the game.
 | --- | --- |
 | Code translation | 17,173 functions found and translated (own function finder) |
 | Boot and menus | First-run dialogs, file select, opening story, World 1 map |
-| Gameplay | World 1-1 plays at full speed (about 60 pictures per second) |
+| Gameplay | Worlds 1-1 and 1-2 play at full speed (the game's own 30 pictures a second, each shown for two refreshes, locked to the display) |
 | Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached |
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
 | Miis | Off unless the system Mii Data archive is supplied (see below) |
@@ -24,6 +24,8 @@ Known issues:
 - The resident heap is enlarged from 3.3 MB to 8 MB because the port loads the boot-time resident
   archives a second time when a scene asks for them (being investigated).
 - Only World 1 has been tried.
+- The item box's 3D item on the bottom screen is drawn broken (its video memory is reused by a later
+  scene; being investigated).
 
 ## Install
 
@@ -45,7 +47,7 @@ shown.
 
 | Switch | Does |
 | --- | --- |
-| Hold minus (half a second) | Port menu (layout, resolution, clocks, button mapping) |
+| Hold minus (half a second) | Port menu (layout, resolution 1x to 3x, clocks, button mapping) |
 | Both sticks pressed in | Picture of the screen, saved to the run's log folder |
 | L + R + plus + minus | Quit (back to the homebrew menu) |
 

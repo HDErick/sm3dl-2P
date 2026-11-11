@@ -574,7 +574,21 @@ static void draw_inner(int indexed) {
         } else index = first + i;
         u32 slot = index % CACHE;
         if (indexed && g_cache_tag[slot] == index) { g_verts[i] = g_cache_v[slot]; continue; }
-        { extern int pica_shader_trace; pica_shader_trace = g_pica.draws == 1 && i == 0; }
+        { extern int pica_shader_trace; pica_shader_trace = g_pica.draws == 1 && i == 0;
+          // MSR_TRACEDRAW=seconds,vertices: the shader of vertex 1 of the first such draw after then
+          static int td = -1; static unsigned td_s, td_n;
+          if (td < 0) { const char* e = getenv("MSR_TRACEDRAW"); td = e && sscanf(e, "%u,%u", &td_s, &td_n) == 2; }
+          if (td == 1 && i == 1 && n == td_n) {
+              extern u64 sched_now_ns(void);
+              if (sched_now_ns() / 1000000000ull >= td_s) {
+                  td = 2; pica_shader_trace = 1;
+                  Vec4 in[16]; memset(in, 0, sizeof in); pica_load_attributes(index, in);
+                  msr_log("tracedraw: index %u, attr base %08X fmt %08X %08X", index, r[0x200] << 3, r[0x201], r[0x202]);
+                  for (int l = 0; l < 12; l++) if (r[0x205 + 3 * l] >> 28) msr_log("tracedraw:   loader %d off %08X ids %08X %08X", l, r[0x203 + 3 * l], r[0x204 + 3 * l], r[0x205 + 3 * l]);
+                  for (int k = 0; k < 12; k++) msr_log("tracedraw:   in%d %g %g %g %g", k, in[k].x, in[k].y, in[k].z, in[k].w);
+                  msr_log("tracedraw:   input map %08X %08X count %u", r[0x2BB], r[0x2BC], (r[0x2B9] & 15) + 1);
+              }
+          } }
         shade(index, &g_verts[i]);
         { extern int pica_shader_trace; if (pica_shader_trace) {
             for (int k = 0; k < 96; k++) msr_log("  c%d = %g %g %g %g", k, g_pica.vs.f[k].x, g_pica.vs.f[k].y, g_pica.vs.f[k].z, g_pica.vs.f[k].w);

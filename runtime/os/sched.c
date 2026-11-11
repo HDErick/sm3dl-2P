@@ -212,6 +212,15 @@ void sched_add_timer_catchup(u64 period_ns, void (*fn)(void), int max) {
     if (g_ntimers && g_timers[g_ntimers - 1].fn == fn) g_timers[g_ntimers - 1].catchup = max;
 }
 
+// Moves a timer: its period, and its next firing by delta_ns (the VBlank lock to the display).
+void sched_timer_tune(void (*fn)(void), u64 period_ns, long long delta_ns) {
+    for (int k = 0; k < g_ntimers; k++)
+        if (g_timers[k].fn == fn) {
+            if (period_ns) g_timers[k].period = period_ns;
+            g_timers[k].next = (u64)((long long)g_timers[k].next + delta_ns);
+        }
+}
+
 // Fires every timer that is due. Returns how many fired.
 int sched_poll_timers(void) {
     int fired = 0;

@@ -2,6 +2,35 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-11 (evening): first hands-on test, pacing, 3x, item box diagnosis
+
+- The user's test (handheld, 2x, frame rate option at 30): runs well, smoother with the option at 60,
+  2x showed no cost, menu still titled MSR-nx, item box mushroom drawn broken in 1-2.
+- SM3DL draws 30 pictures a second and shows each for two VBlanks (probe MSR_SWAPLOG: the top
+  framebuffer changes every other latch, header 0x101 then 0x100). The speed meter counted latches
+  (60); it now gives new pictures and refreshes ("29.9 (60.0 refreshes)"), the on-screen counter
+  new pictures. MSR-nx's frame rate option only changed how often the main loop looked (4 or
+  16.7 ms); it is gone: the loop now wakes when a VBlank latches a picture (msr_shown_hook).
+- Pacing: VBlanks reached the game 16.71 ms apart with no spread, but the pictures as presented had
+  about 45 in 300 more than 22 ms apart: the 3DS's 59.83 Hz against the display's 60 Hz drifted, and
+  every few seconds the pictures fell on the display's refresh. VBlank lock: our own vi window
+  (main_nx.c replaces libnx's default_window.c: __nx_win_init/exit, nwindowGetDefault) gives the
+  display's vsync event; a thread notes each refresh and gsp_vblank moves the VBlank timer toward
+  3 ms after it (an eighth of the error a VBlank; sched_timer_tune). In 1-1: 0 to 2 pictures in 300
+  over 22 ms (was 30 to 48), phase error 0.03 ms. vsync_lock_off.txt turns it off.
+- Resolution: 3x added (scale=3; shadow slots 12 MB, large pictures 16 MB). The scaler drew at the
+  larger size but never showed it: SM3DL's framebuffers are outside VRAM (slots) and hires_capture
+  only ran for VRAM ones; and a large picture was dropped when the next framebuffer was written
+  (hires_written assumed 3 bytes a pixel; SM3DL's are RGB565). Now 297 of 297 shown large at 3x,
+  30 pictures a second, GPU draws 2.25 s per 5 s.
+- Port menu: titled SM3DL-nx.
+- Item box: with an item stocked the bottom screen's 3D item (268 triangles, lit) is drawn with
+  vertex positions near 1e33, on the probe's reference renderer too (MSR_DRAWVS, MSR_TRACEDRAW):
+  its vertex buffer in VRAM (0x1F2661B0, uploaded by DMA from 0x14279F24 in the resident heap) is
+  overwritten by a later DMA (16AE3100 -> 1F25F100, 0xAA80 bytes) when the next scene loads, while
+  the item box still draws from it. Likely the same root as the duplicate resident loads: the item
+  box ends up with a copy whose VRAM the scene frees. Next: that root cause.
+
 ## 2026-11-11 (morning, 3): sound confirmed
 
 - Sound recording: record_sound.txt (seconds) in the game folder records what goes to audout into

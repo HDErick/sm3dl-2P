@@ -496,6 +496,18 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
                 r[0x8F] & 1);
         msr_log("raster:   depth scale %g offset %g map %u depthreg %08X stencil %08X v0 z/w %g w %g", pica_f24(r[0x4D]), pica_f24(r[0x4E]),
                 r[0x6D] & 1, r[0x107], r[0x105], v[0].pos.z / v[0].pos.w, v[0].pos.w);
+        if (getenv("MSR_DRAWVS") && count / 3 >= 200 && (r[0x8F] & 1) && r[0x11D] == 0x18000080u >> 3 && g_st_frag - f0 > 200000) {
+            // a lit model covering far more than the screen: its vertices and the shader's constants
+            for (unsigned k = 0; k < count && k < 12; k++)
+                msr_log("raster:   v%u pos %g %g %g %g", k, v[k].pos.x, v[k].pos.y, v[k].pos.z, v[k].pos.w);
+            for (int k = 0; k < 96; k++) {
+                Vec4 c = g_pica.vs.f[k];
+                if (c.x || c.y || c.z || c.w) msr_log("raster:   c%d %g %g %g %g", k, c.x, c.y, c.z, c.w);
+            }
+            static Vec4 in[16];
+            msr_log("raster:   attr layout %08X %08X %08X", r[0x201], r[0x202], r[0x2BB]);
+            (void)in;
+        }
         if (count / 3 <= 2) {
             msr_log("raster:   tev %08X %08X %08X %08X | %08X %08X %08X %08X | %08X %08X %08X %08X | %08X %08X %08X %08X | %08X %08X %08X %08X | %08X %08X %08X %08X buf %08X %08X",
                 r[0xC0], r[0xC1], r[0xC2], r[0xC3], r[0xC8], r[0xC9], r[0xCA], r[0xCB], r[0xD0], r[0xD1], r[0xD2], r[0xD3],
