@@ -2,6 +2,22 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-13 (night, 4): file select "New Game", preload lists
+
+- Every start, the file select labels file A "New Game" and, when it is picked, says "The file has
+  been created", while the file's progress loads (map position, coins, power-up, stocked item,
+  lives: record +4/+6/+7/+0x3E unchanged; probe runs sv3/sv5). Creating it again changes only
+  record +0x28 (0x5DA26666 in the user's save from before the Mii skip, then "cpv2"); with "cpv2"
+  saved, the next start still shows "New Game", so that field is not what the label reads.
+- The save's blocks from 0x18 (copied from a sub-object at 0x16640288: +0 8-byte time, +8 0x180,
+  +0x188 0x500; then 96 records of 0x60 and 96 u16 at 0x16640944 / 0x16642D54, managed around
+  F_00327C9C by name) are zero in memory at every point seen, also in the user's save after 1-2 was
+  reached. Whether course clears and star medals live there (and so are lost) needs a course
+  cleared on the console; not settled.
+- Preload: F_001DCBDC formats "PreLoadFileList%d" (0x3B85CC) for 3 lists, checks the file exists
+  (F_002907D8 -> F_001061BC), gets a holder for it (F_00243258) and, for list 0, starts the list
+  job (F_002905E8 / F_001BB950). This is the first batch of the double load above.
+
 ## 2026-11-13 (night, 3): flat dispatch table, soak, busy time
 
 - cpu/dispatch.c: indirect calls and jumps look their target up in a flat table (one u32 per
