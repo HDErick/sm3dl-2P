@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
         if (e) { extern const char* pica_fs_dump_path; pica_fs_dump_path = e; }
         e = getenv("MSR_VS_DUMP");   // file to collect the game's vertex shader configurations in
         if (e) { extern const char* pica_vs_dump_path; pica_vs_dump_path = e; }
-        if (getenv("MSR_MOONJUMP")) { extern volatile int msr_cheat_moonjump; msr_cheat_moonjump = 1; }   // cheat test
+        if (getenv("MSR_MOONJUMP")) { extern volatile u32 msr_cheat_moonjump; float f = (float)atof(getenv("MSR_MOONJUMP")); memcpy((void*)&msr_cheat_moonjump, &f, 4); }   // cheat test: the speed
         e = getenv("MSR_FRAME_EVERY");
         if (e) msr_frame_every = (unsigned)atoi(e);
         e = getenv("MSR_EYESKIP");   // 0: draw the right eye (os/hle_hid_gsp.c)

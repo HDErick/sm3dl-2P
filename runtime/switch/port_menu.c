@@ -116,7 +116,13 @@ int port_menu_scale_halves(void) { return k_scale_halves[g_set.scale]; }
 // Action Replay "Lower Slot" code writes this byte). Every pointer is checked to lie in the
 // game's heap before it is followed.
 static const char* const k_item_names[7] = {"Off", "Mushroom", "Fire Flower", "Super Leaf", "Statue Leaf", "Boomerang", "P-Wing"};
-static void cheats_flags(void) { extern volatile int msr_cheat_moonjump; msr_cheat_moonjump = g_set.cheat_jump; }
+// Moon jump speeds (float bits, upward per frame while B is held): Gentle 3.0, Strong 32.0 (the AR code's)
+static const char* const k_jump_names[3] = {"Off", "Gentle", "Strong"};
+static void cheats_flags(void) {
+    static const u32 speed[3] = {0, 0x40400000u, 0x42000000u};
+    extern volatile u32 msr_cheat_moonjump;
+    msr_cheat_moonjump = speed[g_set.cheat_jump];
+}
 static int heap_ptr(u32 a) { return a >= 0x14000000u && a < 0x18000000u - 0x200u; }
 void port_menu_cheats_apply(void) {
     if (!g_set.cheat_lives && !g_set.cheat_coins && !g_set.cheat_item) return;
@@ -176,7 +182,7 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "drs=%d", &v) == 1) g_set.drs = v != 0;
             else if (sscanf(line, "cheat_lives=%d", &v) == 1) g_set.cheat_lives = v != 0;
             else if (sscanf(line, "cheat_coins=%d", &v) == 1) g_set.cheat_coins = v != 0;
-            else if (sscanf(line, "cheat_jump=%d", &v) == 1) g_set.cheat_jump = v != 0;
+            else if (sscanf(line, "cheat_jump=%d", &v) == 1 && v >= 0 && v < 3) g_set.cheat_jump = v;
             else if (sscanf(line, "cheat_item=%d", &v) == 1 && v >= 0 && v < 7) g_set.cheat_item = v;
             else if (sscanf(line, "bind%d=%llu", &k, &b) == 2 && k >= 0 && k < NBIND) g_set.bind[k] = b;
         }
@@ -240,7 +246,7 @@ static void draw(void) {
         else if (r == ROW_DRS) { label = "  Lower it when the GPU is busy"; snprintf(v, sizeof v, "< %s >", g_set.drs ? "On" : "Off"); }
         else if (r == ROW_CH_LIVES) { label = "Cheat: infinite lives"; snprintf(v, sizeof v, "< %s >", g_set.cheat_lives ? "On" : "Off"); }
         else if (r == ROW_CH_COINS) { label = "Cheat: infinite coins"; snprintf(v, sizeof v, "< %s >", g_set.cheat_coins ? "On" : "Off"); }
-        else if (r == ROW_CH_JUMP) { label = "Cheat: moon jump (hold B)"; snprintf(v, sizeof v, "< %s >", g_set.cheat_jump ? "On" : "Off"); }
+        else if (r == ROW_CH_JUMP) { label = "Cheat: moon jump (hold B)"; snprintf(v, sizeof v, "< %s >", k_jump_names[g_set.cheat_jump]); }
         else if (r == ROW_CH_ITEM) { label = "Cheat: item box"; snprintf(v, sizeof v, "< %s >", k_item_names[g_set.cheat_item]); }
         else if (r == ROW_COPIES) { label = "Copies"; snprintf(v, sizeof v, "< %s >", g_set.copies ? "Through VRAM" : "From images"); }
         else if (r == ROW_RATE) { label = "Frame rate"; snprintf(v, sizeof v, "< %s >", g_set.fps60 ? "60 (in-between frames)" : "30 (the game's own)"); }
@@ -323,7 +329,7 @@ u32 port_menu_input(u64 held) {
         }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_COINS) { g_set.cheat_coins = !g_set.cheat_coins; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_JUMP) { g_set.cheat_jump = !g_set.cheat_jump; cheats_flags(); g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_JUMP) { g_set.cheat_jump = (g_set.cheat_jump + 3 + (dx ? dx : 1)) % 3; cheats_flags(); g_dirty = 1; }
         if (dx && g_row == ROW_CH_ITEM) { g_set.cheat_item = (g_set.cheat_item + 7 + dx) % 7; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_FPS) { g_set.show_fps = !g_set.show_fps; g_dirty = 1; }
         if (dx && g_row == ROW_CLOCK) { g_set.clock = (g_set.clock + CLOCK_COUNT + dx) % CLOCK_COUNT; clock_apply(); g_dirty = 1; }

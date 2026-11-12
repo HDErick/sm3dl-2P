@@ -21,7 +21,7 @@ typedef struct {
     int drs;           // automatic resolution: lower the 3D screen's resolution when the GPU is busy (main_nx.c drs_tick)
     int cheat_lives;   // cheats: lives kept at 99 or more
     int cheat_coins;   // coins kept at 99 (each coin then gives a 1-up)
-    int cheat_jump;    // moon jump: hold B to rise (the patch at 0x258EA4)
+    int cheat_jump;    // moon jump: 0 off, 1 gentle, 2 strong; hold B to rise (the patch at 0x258EA4)
     int cheat_item;    // item box: 0 the game's own, 1-6 that item, refilled after use
     int copies;        // GX copies and transfers: 0 from render target images, 1 through VRAM (dk_pica.c img_source)
     u64 bind[NBIND];   // Switch button (HidNpadButton_*) for A, B, X, Y, L, R, Start, Select, Next beam

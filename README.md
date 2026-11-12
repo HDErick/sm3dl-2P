@@ -47,7 +47,8 @@ In the port menu, all off by default and kept in settings.ini:
 
 - **Infinite lives:** lives are kept at 99 or more.
 - **Infinite coins:** coins are kept at 99, so every coin you pick up gives a 1-up.
-- **Moon jump:** hold B to rise, as long as you hold it.
+- **Moon jump:** hold B to rise, as long as you hold it. Gentle climbs steadily and stays in view;
+  Strong (the Action Replay code's speed) shoots Mario out of sight in a second.
 - **Item box:** Mushroom, Fire Flower, Super Leaf, Statue Leaf, Boomerang Flower or P-Wing. Every
   level starts with it in the item box; once you use it, the box is filled again in the next level.
 

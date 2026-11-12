@@ -13,6 +13,9 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   - the same object's +0x24 = the course's live copy (F_0025BB58): +0 coins, +4 power-up, +8 item,
     +0x18 timer (frames). The community AR "Lower Slot" code writes its +8.
   - every pointer is checked to lie in the heap before it is followed.
+- Moon jump speeds: Gentle 3.0, Strong 32.0 (msr_cheat_moonjump holds the float bits). On the
+  probe 8 and 14 still left the view within 2 s of holding B; at 3.0 Mario climbs in view and lands
+  again after B is let go (also seen on the console).
 - Moon jump: PRE_PATCHES at 0x258EA4 (the stm of Mario's velocity): y = 32.0 while B is held and
   msr_cheat_moonjump is set, as the AR "Jump in Mid-Air" code (USA list, jvhellraiser/
   CTRPF-AR-CHEAT-CODES). The AR addresses themselves do not apply: the heap layout differs.

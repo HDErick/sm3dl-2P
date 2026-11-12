@@ -21,7 +21,7 @@ static int g_gsp_registered;
 // ring last started over at, the one before, and the index of the newest entry; the pad section
 // keeps the held buttons at 0x1C and eight 0x10-byte entries from 0x28 (held, pressed, released,
 // circle pad x, y); the touch section at 0xA8 keeps eight 8-byte entries from 0xC8.
-volatile int msr_cheat_moonjump;   // port menu cheat, read by the patch at 0x258EA4 (tools/gen/generate.py)
+volatile u32 msr_cheat_moonjump;   // port menu cheat: upward speed (float bits, 0 off), read by the patch at 0x258EA4 (tools/gen/generate.py)
 u32 msr_buttons;                 // set by the platform layer (Switch input, probe script)
 s16 msr_circle_x, msr_circle_y;
 int msr_touch_down;
