@@ -75,6 +75,13 @@ static void ipc(Cpu* c, u32 handle) {
     }
     if (done) {
         msr_log("ipc %s cmd %04X handled", svc_name, cmd);
+        if (cmd == 0x0803 && !strcmp(svc_name, "fs:file") && getenv("MSR_FSWRITE_STACK")) {   // probe: who writes files
+            void guest_stack_walk_pub(u32 sp, u32* out, int n);
+            u32 st[12];
+            guest_stack_walk_pub(c->r[13], st, 12);
+            msr_receipt("fs write from lr %08X, stack %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X", c->r[14],
+                        st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8], st[9]);
+        }
         return;
     }
     u32 normal = (hdr >> 6) & 0x3F, translate = hdr & 0x3F;
@@ -108,6 +115,7 @@ static void guest_stack_walk(u32 sp, u32* out, int n) {
     }
     while (k < n) out[k++] = 0;
 }
+void guest_stack_walk_pub(u32 sp, u32* out, int n) { guest_stack_walk(sp, out, n); }
 static void wait_hist(Cpu* c, u32 imm) {
     if (g_wh_on < 0) g_wh_on = getenv("MSR_WAITHIST") != 0;
     if (!g_wh_on) return;

@@ -32,7 +32,15 @@ static GuestFn lookup(u32 target) {
     return 0;
 }
 
+#ifndef __SWITCH__
+#include <stdlib.h>
+static u32 g_trace_lr = ~0u;   // probe: MSR_TRACE_CALLFROM=<return address hex> logs the targets called from there
+#endif
 void msr_call_indirect(Cpu* c, u32 target) {
+#ifndef __SWITCH__
+    if (g_trace_lr == ~0u) { const char* e = getenv("MSR_TRACE_CALLFROM"); g_trace_lr = e ? (u32)strtoul(e, 0, 16) : 0; }
+    if (g_trace_lr && c->r[14] == g_trace_lr) msr_log("call from %08X to %08X (r0 %08X r1 %08X)", g_trace_lr, target, c->r[0], c->r[1]);
+#endif
     GuestFn f = lookup(target);
     if (!f) {
         msr_log("fatal: call to %08X, not a known function (from lr %08X)", target, c->r[14]);

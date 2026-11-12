@@ -2,6 +2,29 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-12 (afternoon): StreetPass box, save notes
+
+- The Welcome / StreetPass dialogs at every start: the game opens its StreetPass box (cecd:u Open,
+  MBoxInfo) at boot; with none it runs the first-start dialogs. Activate then failed in three ways:
+  - archive 3 (SelfNCCH) path type 2 = ExeFS file "icon" (the SMDH) was not served: now from
+    <extract>/icon.bin (tools/extract_3ds.py writes it);
+  - no cecd service: os/hle_cecd.c keeps the box as files in save_cec/ (Open, Read, Write, the
+    message calls, Delete, SetData, ReadData, OpenAndRead/Write, state and event handles);
+  - what the console's cecd adds: ReadData answers (1: agreement version 7F7F, 2: accepted, 3: no
+    parental limit, as Citra), the box list header "hh" v1 and its box names, box info "bb" with
+    its own size, an empty outbox index "gg" made with the outbox.
+  Probe and console: "StreetPass has been activated", then a one-time "turn wireless
+  communication on" note; the next start goes straight to the title screen. The console's
+  save_cec/ was kept (the user wanted the dialogs gone).
+- Save check, not settled: a file created and left during the opening is not kept (the save the
+  game writes then has only the header and 4 bytes at 0x2BF0 changed; the serializer F_00327D80
+  copies the game's in-memory records, 0x180 + 0x500 + 0x2400 + 0xC0 bytes from 0x18, then per-file
+  records from 0x2B78). A course clear could not be scripted on the probe (the World map ignored
+  the scripted stick), so whether a finished course is kept needs a test on the console.
+  Probe runs must copy save/ and save_ext7/ (ubll.lst) and save_cec/ together.
+- Probe tools: MSR_FSWRITE_STACK (stack of every file write), MSR_TRACE_CALLFROM=<lr> (targets
+  of indirect calls returning there).
+
 ## 2026-11-12 (day): automatic resolution
 
 - Port menu row "Lower it when the GPU is busy" (settings.ini drs=1, on by default). main_nx.c

@@ -18,6 +18,7 @@ with deko3d. You need your own copy of the game.
 | 60 fps | Port menu, Frame rate 60: an in-between picture drawn for every frame (below) |
 | Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached |
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
+| StreetPass | Activate works once and the game stops asking; nothing is exchanged |
 | Miis | Off unless the system Mii Data archive is supplied (see below); the "no Mii characters" notice is skipped |
 
 Known issues:
@@ -44,13 +45,16 @@ resolution down there and back up when there is room.
 
 1. Dump the USA cartridge **decrypted** as a `.3ds` file (GodMode9: "Dump cartridge", "Decrypt").
 2. `python3 tools/extract_3ds.py "Super Mario 3D Land (USA).3ds" sm3dl_files` writes `code.bin`,
-   `exheader.bin`, `layout.json` and `romfs.bin` and checks them against the supported version.
-3. Copy `code.bin`, `exheader.bin` and `romfs.bin` with `sm3dl.nro` to `sdmc:/switch/sm3dl/`.
+   `exheader.bin`, `icon.bin`, `layout.json` and `romfs.bin` and checks them against the supported version.
+3. Copy `code.bin`, `exheader.bin`, `icon.bin` and `romfs.bin` with `sm3dl.nro` to `sdmc:/switch/sm3dl/`
+   (`icon.bin` is what StreetPass needs; without it the game says "Unable to use StreetPass").
 4. Optional, for Miis: dump the system title 0004009B00010202 (Mii Data) from your own 3DS and put
    its RomFS in the same folder as `sys_0004009B00010202.romfs`.
 5. Hold **R** while opening any game to get the homebrew menu with full memory, and start SM3DL-nx.
 
-Saves are kept in `sdmc:/switch/sm3dl/save/`, StreetPass and Mii files in `save_ext7/`.
+Saves are kept in `sdmc:/switch/sm3dl/save/`, Mii files in `save_ext7/`, the StreetPass box in
+`save_cec/` (made when you choose Activate; nothing is ever exchanged with other consoles, it only
+keeps the game from asking again at every start).
 
 ## Controls
 
