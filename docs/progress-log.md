@@ -13,8 +13,17 @@ Ideas from TriAevum-Switch's port notes (GPL-3, read only; no code taken).
   texelFetch and by the copy engine, both compression-aware. K_LOAD (VRAM -> target), the one
   imageStore into a target, now writes a scratch image (g_ld_mem, 8 MB) that dkCmdBufCopyImage
   copies in. Off with sdmc:/switch/sm3dl/no_compress (or MSR_NO_COMPRESS). Log line
-  "gpu: render target compression on|off". Not run on the console yet (it is on a fatal screen):
-  uploaded as /switch/sm3dl/sm3dl_test.nro beside the last tested sm3dl.nro.
+  "gpu: render target compression on|off".
+- Console, World 1-1, same scripted route each run (runs 057-059), per 5 s in the course:
+  | | GPU draws | VRAM work | late pictures |
+  |---|---|---|---|
+  | 3x, compression off | 1347-1359 ms | 334-345 ms | 1-6 |
+  | 3x, compression on | 1208-1223 ms | 305-313 ms | 2-7 |
+  | 2.5x, compression on | 965-980 ms | 266-272 ms | 2-7 |
+  Heaviest window: 2387 / 2284 / 1816 ms of draws. Pictures looked right in all three.
+- The 2.5x self-test first failed: it read images back through the 2 MB read-back buffer, and a
+  2.5x test image is 2.4 MB (exactly 2 MB matched). RB_SIZE is now 8 MB; all four 2.5x checks pass.
+  The game itself never reads scaled images through it.
 
 ## 2026-11-12 (night): 60 pictures a second, Mii notice, layout shortcut
 

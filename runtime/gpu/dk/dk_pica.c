@@ -42,7 +42,7 @@ static Mutex* g_qlock;
 static DkMemBlock g_code, g_dyn, g_img, g_cmdmem, g_ubo;
 // Readbacks land in CPU-cached memory: reading the uncached dynamic area cost about 2 ms per
 // 240x400 picture on test 4. The CPU's cache lines for it are invalidated before each read.
-#define RB_SIZE (2u << 20)
+#define RB_SIZE (8u << 20)   // read-backs and dumps: a 3x texture (768 x 1536) fits
 static DkMemBlock g_rb;
 static u8* g_rb_cpu;
 static DkGpuAddr g_rb_gpu;
