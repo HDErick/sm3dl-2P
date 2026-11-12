@@ -41,6 +41,20 @@ appears. GPU use about doubles: 2x resolution holds 60 everywhere tried; at 3x b
 the GPU's limit; the port menu's "Lower it when the GPU is busy" (on by default) steps the
 resolution down there and back up when there is room.
 
+## Cheats
+
+In the port menu, all off by default and kept in settings.ini:
+
+- **Infinite lives:** lives are kept at 99 or more.
+- **Infinite coins:** coins are kept at 99, so every coin you pick up gives a 1-up.
+- **Moon jump:** hold B to rise, as long as you hold it.
+- **Item box:** Mushroom, Fire Flower, Super Leaf, Statue Leaf, Boomerang Flower or P-Wing. Every
+  level starts with it in the item box; once you use it, the box is filled again in the next level.
+
+Item numbers and the moon jump follow the community Action Replay codes for the USA game
+(jvhellraiser/CTRPF-AR-CHEAT-CODES); the addresses are this port's own (the code is the same, the
+memory layout is not).
+
 ## Install
 
 1. Dump the USA cartridge **decrypted** as a `.3ds` file (GodMode9: "Dump cartridge", "Decrypt").
@@ -64,7 +78,7 @@ shown.
 
 | Switch | Does |
 | --- | --- |
-| Hold minus (half a second) | Port menu (layout, resolution 1x, 1.5x, 2x, 2.5x or 3x, frame rate 30 or 60, clocks, button mapping) |
+| Hold minus (half a second) | Port menu (layout, resolution 1x, 1.5x, 2x, 2.5x or 3x, frame rate 30 or 60, clocks, cheats, button mapping) |
 | Right stick click | Next screen layout (when no 3DS button is mapped to it) |
 | Both sticks pressed in | Picture of the screen, saved to the run's log folder |
 | L + R + plus + minus | Quit (back to the homebrew menu) |

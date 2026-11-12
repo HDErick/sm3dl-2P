@@ -21,6 +21,7 @@ static int g_gsp_registered;
 // ring last started over at, the one before, and the index of the newest entry; the pad section
 // keeps the held buttons at 0x1C and eight 0x10-byte entries from 0x28 (held, pressed, released,
 // circle pad x, y); the touch section at 0xA8 keeps eight 8-byte entries from 0xC8.
+volatile int msr_cheat_moonjump;   // port menu cheat, read by the patch at 0x258EA4 (tools/gen/generate.py)
 u32 msr_buttons;                 // set by the platform layer (Switch input, probe script)
 s16 msr_circle_x, msr_circle_y;
 int msr_touch_down;
@@ -86,6 +87,43 @@ static void probe_script(void) {
     }
     msr_circle_x = cx;
     msr_circle_y = cy;
+    {   // MSR_MEMDUMP="t1,t2,...": the game's data/bss and linear heap to <run>/mem_<t>.bin (cheat hunting)
+        static double done_t = -1;
+        const char* md = getenv("MSR_MEMDUMP");
+        if (md) {
+            char mb[256];
+            snprintf(mb, sizeof mb, "%s", md);
+            for (char* tk = strtok(mb, ","); tk; tk = strtok(0, ",")) {
+                double t = atof(tk);
+                if (now >= t && done_t < t) {
+                    extern char msr_save_dir[512];
+                    extern u8* g_mem;
+                    char p[600];
+                    snprintf(p, sizeof p, "%s/../mem_%g.bin", msr_save_dir, t);
+                    FILE* f = fopen(p, "wb");
+                    if (f) { fwrite(g_mem + 0x003E1000u, 1, 0x0005F000u, f); fwrite(g_mem + 0x14000000u, 1, 0x04000000u, f); fclose(f); }   // data+bss at 0, the heap at 0x5F000
+                    msr_log("memdump %s", p);
+                    done_t = t;
+                }
+            }
+        }
+    }
+    {   // MSR_POKE="t:addr:value:size,...": write guest memory once at time t (probe cheat tests)
+        const char* pk = getenv("MSR_POKE");
+        static double last = -1;
+        if (pk) {
+            char pb[512];
+            snprintf(pb, sizeof pb, "%s", pk);
+            for (char* tk = strtok(pb, ","); tk; tk = strtok(0, ",")) {
+                double t; unsigned a, v, n;
+                if (sscanf(tk, "%lf:%x:%x:%u", &t, &a, &v, &n) == 4 && now >= t && last < t) {
+                    if (n == 1) wr8(a, (u8)v); else if (n == 2) wr16(a, (u16)v); else wr32(a, v);
+                    msr_log("poke %08X = %X (%u bytes) at %.2f s", a, v, n, now);
+                }
+            }
+            last = now;
+        }
+    }
     if (b != (msr_buttons & 0xFFF)) msr_log("input: buttons %03X at %.2f s", b, now);
     msr_buttons = b;
 }

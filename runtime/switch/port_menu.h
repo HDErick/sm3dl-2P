@@ -19,6 +19,10 @@ typedef struct {
     int scale;         // resolution scaler for the 3D top screen: 0 1x, 1 1.5x, 2 2x (dk_pica.c g_scale)
     int fps60;         // frame rate: 0 the 3DS's 30, 1 60 (os/sched.c msr_frame_limit_ms)
     int drs;           // automatic resolution: lower the 3D screen's resolution when the GPU is busy (main_nx.c drs_tick)
+    int cheat_lives;   // cheats: lives kept at 99 or more
+    int cheat_coins;   // coins kept at 99 (each coin then gives a 1-up)
+    int cheat_jump;    // moon jump: hold B to rise (the patch at 0x258EA4)
+    int cheat_item;    // item box: 0 the game's own, 1-6 that item, refilled after use
     int copies;        // GX copies and transfers: 0 from render target images, 1 through VRAM (dk_pica.c img_source)
     u64 bind[NBIND];   // Switch button (HidNpadButton_*) for A, B, X, Y, L, R, Start, Select, Next beam
 } PortSettings;
@@ -34,7 +38,7 @@ void port_menu_init(const char* settings_path);
 u32 port_menu_input(u64 held);
 // The menu panel, PANEL_W x PANEL_H RGBA, when it changed since the last call (else 0).
 #define PANEL_W 800
-#define PANEL_H 616
+#define PANEL_H 690
 const u32* port_menu_panel(void);
 // Where the screens go on the 1280x720 output for the current layout (w or h 0: not shown).
 typedef struct { int x, y, w, h; } Rect;
@@ -46,4 +50,5 @@ const u32* port_menu_fps(int fps10);
 int port_menu_beam_request(void);       // Next beam was pressed since the last call (main_nx.c taps the touch screen)
 void port_menu_clocks_refresh(void);   // every few seconds: the chosen clocks again if the system changed them
 void port_menu_clocks_restore(void);
-int port_menu_scale_halves(void);      // the chosen 3D screen resolution, in halves (2 = 1x ... 6 = 3x)   // at exit: the system's clocks
+int port_menu_scale_halves(void);
+void port_menu_cheats_apply(void);     // every refresh: the cheats that write the game's player record      // the chosen 3D screen resolution, in halves (2 = 1x ... 6 = 3x)   // at exit: the system's clocks

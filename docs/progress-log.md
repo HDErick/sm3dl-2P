@@ -2,6 +2,29 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-12 (evening): cheats
+
+- Port menu rows (settings.ini cheat_lives, cheat_coins, cheat_jump, cheat_item), applied once per
+  refresh by port_menu.c port_menu_cheats_apply:
+  - the player record: [0x3E23C4] +0x14 +0x1C +0x90 +0x1B0, then +0x20 = game data (records at
+    +4, current index at +8, 0x60 bytes each; F_002913C4 + F_0025BB48). Record +0x04 coins (u8;
+    0x138BA0 wraps 99 -> 0 with a 1-up), +0x06 power-up, +0x07 stocked item (0x251988 writes it),
+    +0x3E lives (s16, cap 1110; 0x138C38 / 0x138C7C);
+  - the same object's +0x24 = the course's live copy (F_0025BB58): +0 coins, +4 power-up, +8 item,
+    +0x18 timer (frames). The community AR "Lower Slot" code writes its +8.
+  - every pointer is checked to lie in the heap before it is followed.
+- Moon jump: PRE_PATCHES at 0x258EA4 (the stm of Mario's velocity): y = 32.0 while B is held and
+  msr_cheat_moonjump is set, as the AR "Jump in Mid-Air" code (USA list, jvhellraiser/
+  CTRPF-AR-CHEAT-CODES). The AR addresses themselves do not apply: the heap layout differs.
+- Console (test profile, save restored after): coins 99 and lives 99 on the HUD, Mario rises while B
+  is held, the item box starts 1-2 with a Fire Flower and drops it when touched; the box refills at
+  the next level, not at once (its display is set up when a level starts, 0x183DC0 -> 0x257D88).
+  Also seen: the map showed W1-2, so finishing 1-1 is kept in the save. The Mushroom in the box
+  is the model the item box glitch breaks; the Fire Flower was drawn right.
+- Probe tools: MSR_MEMDUMP="t,..." (data/bss from 0x3E1000 up to the first unmapped page, then the
+  64 MB heap: the heap starts at file size - 64 MB), MSR_POKE="t:addr:value:size,...",
+  MSR_MOONJUMP=1.
+
 ## 2026-11-12 (afternoon): StreetPass box, save notes
 
 - The Welcome / StreetPass dialogs at every start: the game opens its StreetPass box (cecd:u Open,

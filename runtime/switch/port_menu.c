@@ -7,6 +7,7 @@
 #include <switch.h>
 #include "port_menu.h"
 #include "msr_log.h"
+#include "msr_cpu.h"
 
 void dkr_set_sync_mode(int m);   // gpu/dk/dk_pica.c
 void dkr_set_img_path(int on);    // gpu/dk/dk_pica.c
@@ -52,7 +53,7 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_SCALE, ROW_DRS, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
+enum { ROW_LAYOUT, ROW_SCALE, ROW_DRS, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
 
 // ---- clocks -----------------------------------------------------------------------------------------
 // The clocks the system had when the port first changed one, put back when the port exits.
@@ -104,12 +105,48 @@ void port_menu_clocks_restore(void) {
 
 int port_menu_scale_halves(void) { return k_scale_halves[g_set.scale]; }
 
+// ---- cheats -----------------------------------------------------------------------------------
+// The current player's record (0x60 bytes, also what the save holds), as the game finds it
+// (F_002913C4 then F_0025BB48): [0x3E23C4] +0x14 +0x1C +0x90 +0x1B0 +0x20 = the game data, whose
+// +4 is the records and +8 the current index. In it: +0x04 coins (u8, the coin code at 0x138BA0
+// wraps 99 -> 0 with a 1-up), +0x06 power-up, +0x07 the item box (u8; 1 Mushroom, 2 Fire Flower,
+// 3 Super Leaf, 4 Statue Leaf, 5 Boomerang Flower, 6 P-Wing, the numbering of the community
+// Action Replay codes; written by 0x251988), +0x3E lives (s16, at most 1110: 0x138C38/0x138C7C).
+// The same object's +0x24 is the course's live copy, which the item box polls (+8; the community
+// Action Replay "Lower Slot" code writes this byte). Every pointer is checked to lie in the
+// game's heap before it is followed.
+static const char* const k_item_names[7] = {"Off", "Mushroom", "Fire Flower", "Super Leaf", "Statue Leaf", "Boomerang", "P-Wing"};
+static void cheats_flags(void) { extern volatile int msr_cheat_moonjump; msr_cheat_moonjump = g_set.cheat_jump; }
+static int heap_ptr(u32 a) { return a >= 0x14000000u && a < 0x18000000u - 0x200u; }
+void port_menu_cheats_apply(void) {
+    if (!g_set.cheat_lives && !g_set.cheat_coins && !g_set.cheat_item) return;
+    u32 p = rd32(0x3E23C4u);
+    static const u16 path[4] = {0x14, 0x1C, 0x90, 0x1B0};
+    for (int k = 0; k < 4; k++) {
+        if (!heap_ptr(p)) return;
+        p = rd32(p + path[k]);
+    }
+    if (!heap_ptr(p)) return;
+    u32 live = rd32(p + 0x24);   // the course's live copy (F_0025BB58): +0 coins, +4 power-up, +8 item box, +0x18 timer
+    p = rd32(p + 0x20);
+    if (!heap_ptr(p)) return;
+    u32 base = rd32(p + 4), idx = rd32(p + 8);
+    if (!heap_ptr(base) || idx > 7) return;
+    u32 rec = base + idx * 0x60u;
+    if (g_set.cheat_lives && (s16)rd16(rec + 0x3E) < 99) wr16(rec + 0x3E, 99);
+    if (g_set.cheat_coins && rd8(rec + 4) != 99) wr8(rec + 4, 99);
+    if (g_set.cheat_item) {   // the record (what a new scene starts from) and the live value the item box polls
+        if (rd8(rec + 7) != (u8)g_set.cheat_item) wr8(rec + 7, (u8)g_set.cheat_item);
+        if (heap_ptr(live) && rd8(live + 8) != (u8)g_set.cheat_item) wr8(live + 8, (u8)g_set.cheat_item);
+    }
+}
+
 // ---- settings file ----------------------------------------------------------------------------------
 static void save(void) {
     // written in place: the SD card cannot rename over an existing file (learned on MPH-nx)
     FILE* f = fopen(g_path, "w");
     if (!f) return;
-    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs);
+    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
     for (int k = 0; k < NBIND; k++) fprintf(f, "bind%d=%llu\n", k, (unsigned long long)g_set.bind[k]);
     fclose(f);
 }
@@ -137,6 +174,10 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "scale=%d", &v) == 1 && v >= 0 && v < 5) g_set.scale = v;
             else if (sscanf(line, "fps60=%d", &v) == 1) g_set.fps60 = v != 0;
             else if (sscanf(line, "drs=%d", &v) == 1) g_set.drs = v != 0;
+            else if (sscanf(line, "cheat_lives=%d", &v) == 1) g_set.cheat_lives = v != 0;
+            else if (sscanf(line, "cheat_coins=%d", &v) == 1) g_set.cheat_coins = v != 0;
+            else if (sscanf(line, "cheat_jump=%d", &v) == 1) g_set.cheat_jump = v != 0;
+            else if (sscanf(line, "cheat_item=%d", &v) == 1 && v >= 0 && v < 7) g_set.cheat_item = v;
             else if (sscanf(line, "bind%d=%llu", &k, &b) == 2 && k >= 0 && k < NBIND) g_set.bind[k] = b;
         }
         fclose(f);
@@ -146,6 +187,7 @@ void port_menu_init(const char* settings_path) {
     dkr_set_img_path(!g_set.copies);
     dkr_set_scale(k_scale_halves[g_set.scale]);
     fps_apply();
+    cheats_flags();
     msr_receipt("menu: settings %s: layout %s, CPU clock %s", found ? "loaded" : "default", k_layout_names[g_set.layout],
                 k_clock_names[g_set.clock]);
     if (g_set.clock != CLOCK_STOCK) clock_apply();
@@ -183,10 +225,10 @@ static void draw(void) {
     fill(0, PANEL_H - 4, PANEL_W, 4, RGBA(230, 120, 30));
     text(24, 16, "SM3DL-nx port menu", RGBA(255, 200, 120));
     int y = 56;
-    for (int r = 0; r < NROWS; r++, y += 26) {
-        if (r == ROW_BIND0 || r == ROW_RESET) y += 8;
+    for (int r = 0; r < NROWS; r++, y += 24) {
+        if (r == ROW_CH_LIVES || r == ROW_BIND0 || r == ROW_RESET) y += 8;
         int sel = r == g_row;
-        if (sel) fill(12, y - 4, PANEL_W - 24, 24, RGBA(50, 70, 110));
+        if (sel) fill(12, y - 3, PANEL_W - 24, 22, RGBA(50, 70, 110));
         u32 c = sel ? RGBA(255, 255, 255) : RGBA(190, 200, 215);
         char v[64] = "";
         const char* label = "";
@@ -196,6 +238,10 @@ static void draw(void) {
         else if (r == ROW_SYNC) { static const char* sn[3] = {"Safe", "Fewer waits", "Lean"}; label = "GPU sync"; snprintf(v, sizeof v, "< %s >", sn[g_set.sync]); }
         else if (r == ROW_SCALE) { label = "3D screen resolution"; snprintf(v, sizeof v, "< %s%s >", k_scale_name[g_set.scale], g_set.scale == 0 ? " (native)" : ""); }
         else if (r == ROW_DRS) { label = "  Lower it when the GPU is busy"; snprintf(v, sizeof v, "< %s >", g_set.drs ? "On" : "Off"); }
+        else if (r == ROW_CH_LIVES) { label = "Cheat: infinite lives"; snprintf(v, sizeof v, "< %s >", g_set.cheat_lives ? "On" : "Off"); }
+        else if (r == ROW_CH_COINS) { label = "Cheat: infinite coins"; snprintf(v, sizeof v, "< %s >", g_set.cheat_coins ? "On" : "Off"); }
+        else if (r == ROW_CH_JUMP) { label = "Cheat: moon jump (hold B)"; snprintf(v, sizeof v, "< %s >", g_set.cheat_jump ? "On" : "Off"); }
+        else if (r == ROW_CH_ITEM) { label = "Cheat: item box"; snprintf(v, sizeof v, "< %s >", k_item_names[g_set.cheat_item]); }
         else if (r == ROW_COPIES) { label = "Copies"; snprintf(v, sizeof v, "< %s >", g_set.copies ? "Through VRAM" : "From images"); }
         else if (r == ROW_RATE) { label = "Frame rate"; snprintf(v, sizeof v, "< %s >", g_set.fps60 ? "60 (in-between frames)" : "30 (the game's own)"); }
         else if (r == ROW_FPS) { label = "Frame counter"; snprintf(v, sizeof v, "< %s >", g_set.show_fps ? "On" : "Off"); }
@@ -275,6 +321,10 @@ u32 port_menu_input(u64 held) {
             g_set.drs = !g_set.drs; g_dirty = 1;
             msr_receipt("menu: automatic resolution %s", g_set.drs ? "on" : "off");
         }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_COINS) { g_set.cheat_coins = !g_set.cheat_coins; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_JUMP) { g_set.cheat_jump = !g_set.cheat_jump; cheats_flags(); g_dirty = 1; }
+        if (dx && g_row == ROW_CH_ITEM) { g_set.cheat_item = (g_set.cheat_item + 7 + dx) % 7; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_FPS) { g_set.show_fps = !g_set.show_fps; g_dirty = 1; }
         if (dx && g_row == ROW_CLOCK) { g_set.clock = (g_set.clock + CLOCK_COUNT + dx) % CLOCK_COUNT; clock_apply(); g_dirty = 1; }
         if (down & HidNpadButton_A) {

@@ -195,6 +195,10 @@ PRE_PATCHES = {
     # and after OK goes to the state at [0x35CC80] (0x35CD68). The port has no Mii database, so it
     # goes there straight away: the same state as pressing OK, without the dialog.
     0x35CC3C: ('ldr', ['r0 = r4; r1 = rd32(0x35CC80u); goto L_0035CC54;']),
+    # Cheat "Moon jump" (port menu): the store of Mario's velocity (r1, r2, r3 = x, y, z) gets an
+    # upward y of 32.0 while B is held, the same as the community Action Replay code for this game.
+    0x258EA4: ('stm', ['{ extern volatile int msr_cheat_moonjump; extern u32 msr_buttons;',
+                       '  if (msr_cheat_moonjump && (msr_buttons & 2u)) r2 = 0x42000000u; }']),
 }
 
 

@@ -428,6 +428,7 @@ static void drs_tick(void) {
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     if (g_gpu_render) drs_tick();
+    port_menu_cheats_apply();   // the cheats, once per refresh
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
     // or just closed) and a layout change redraw the output from the last pictures
     static unsigned seen[2] = {~0u, ~0u};
