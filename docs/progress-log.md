@@ -2,6 +2,26 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-13 (night): HD texture packs
+
+- The user's pack (HenrikoMagnifico, SM3DL 4K 1.2.0b 1080p; 298 PNGs for 0004000000054000, pack.json
+  use_new_hash, flip_png_files) names textures by two CityHash64 schemes: Citra's original, of the
+  texture's bytes as in memory (w*h*bits/8), and the newer one, of the texels decoded to RGBA8 in
+  memory row order. Found by pairing pack images with probe-dumped textures (MSR_TEXDUMP) by
+  appearance and trying hash variants (xxh3/xxh64/CityHash64 over raw, untiled, decoded data).
+  The port uses the original hash (no decoding needed); packs carry both names.
+- tools/texpack.py: flips to the port's row order (image row 0 = the texture's last memory row),
+  caps the size (--max, default 1024), mipmaps, BC1 (opaque) or BC3, numpy encoder (PCA endpoints,
+  34-37 dB), dedupes identical images; 297 names, 282 images, 72 MB.
+- gpu/texpack.c: CityHash64 in C (checked: the probe's lookups give the same hits as Python), the
+  index, lookup by hash + original size. dk_pica.c: a texture's replacement is looked up when its
+  bytes change (both the VRAM and the CPU texture paths), loaded on first use into a 256 MB block
+  with every mip level (copy engine from an 8 MB staging block), sampled trilinear with 4x
+  anisotropy. Port menu "HD textures" (settings.ini hd=1), on when the .pak is there.
+- Probe (title, file select, map, 1-1): 70 of 254 distinct textures replaced. Console (run068): 34
+  loaded at the title, 99 textures replaced by the end of 1-1, GPU time in 1-1 at 3x as before
+  (1244-1290 ms of draws per 5 s); the pictures are right (no flipped or garbled textures).
+
 ## 2026-11-12 (evening): cheats
 
 - Port menu rows (settings.ini cheat_lives, cheat_coins, cheat_jump, cheat_item), applied once per

@@ -1137,6 +1137,13 @@ int main(int argc, char** argv) {
                 unsigned gd, gv, go;
                 dkr_gpu_times(&gd, &gv, &go);
                 msr_receipt("  GPU time: draws %u ms, VRAM work %u ms, elsewhere or idle %u ms", gd, gv, go);
+                {
+                    extern unsigned dkr_rep_loads, dkr_rep_used, texpack_hits, texpack_misses;
+                    extern int texpack_loaded(void);
+                    if (texpack_loaded()) msr_receipt("  HD textures: %u loaded, %u uses; %u textures replaced, %u kept (lookups since start)",
+                                                      dkr_rep_loads, dkr_rep_used, texpack_hits, texpack_misses);
+                    dkr_rep_loads = dkr_rep_used = 0;
+                }
                 if (g_set.drs) {
                     char t[160]; int n = 0;
                     for (int h = 6; h >= 2; h--)

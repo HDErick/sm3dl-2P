@@ -23,6 +23,7 @@
 #include "msr_log.h"
 #include "pica.h"
 #include "vsgen.h"
+#include "texpack.h"
 #include "dk_shaders.h"   // generated at build time from the .glsl files (uam)
 
 #define DYN_SIZE (32u << 20)
@@ -669,6 +670,9 @@ typedef struct {
     u32 addr, w, h, fmt, used;
     u64 hash;
     unsigned checked_frame;
+    const TexPackEntry* rep_e;   // its HD replacement (gpu/texpack.c), looked up when its bytes change
+    int rep_idx;
+    unsigned rep_gen;
     DkImage img;
 } Tex;
 
@@ -782,7 +786,9 @@ static void tex_create(Tex* t, u32 w, u32 h) {
     dkImageInitialize(&t->img, &lay, g_img, off);
 }
 
+static Tex* g_tex_last;   // the cache entry tex_get just returned (0 for a shadow texture)
 static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
+    g_tex_last = 0;
     u32 v = pica_vaddr(paddr);
     if (!v || !w || !h || fmt > 13) return 0;
     u32 size = w * h * k_tex_bits[fmt] / 8;
@@ -801,7 +807,7 @@ static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
     }
     if (vr) {   // decoded on the GPU from its VRAM whenever those pages changed
         u32 ver = vram_version(v, size);
-        if (hit && hit->hash == ver && hit->checked_frame != ~0u) return &hit->img;
+        if (hit && hit->hash == ver && hit->checked_frame != ~0u) { g_tex_last = hit; return &hit->img; }
         if (!hit) {
             if (!free_t) {
                 flush(1);
@@ -818,11 +824,14 @@ static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
         hit->checked_frame = g_frame;
         u32 q[16] = {v - VRAM_BASE, w, h, fmt};
         kernel(K_TEXDECODE, q, w * h, 0, &hit->img);
+        hit->rep_e = texpack_loaded() ? texpack_find(g_mem + v, w, h, fmt) : 0;
+        hit->rep_gen = ~0u;
+        g_tex_last = hit;
         return &hit->img;
     }
-    if (hit && hit->checked_frame == g_frame) return &hit->img;
+    if (hit && hit->checked_frame == g_frame) { g_tex_last = hit; return &hit->img; }
     u64 hs = hash_mem(g_mem + v, size);
-    if (hit && hit->hash == hs) { hit->checked_frame = g_frame; return &hit->img; }
+    if (hit && hit->hash == hs) { hit->checked_frame = g_frame; g_tex_last = hit; return &hit->img; }
     if (!hit) {
         if (!free_t) {   // table full: start the texture cache over
             flush(1);
@@ -847,7 +856,83 @@ static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
     DkImageRect r = {0, 0, 0, w, h, 1};
     dkCmdBufCopyBufferToImage(g_cmd, &cb, &iv, &r, 0);
     GPU_WORK();
+    hit->rep_e = texpack_loaded() ? texpack_find(g_mem + v, w, h, fmt) : 0;
+    hit->rep_gen = ~0u;
+    g_tex_last = hit;
     return &hit->img;
+}
+
+// ---- HD texture packs (gpu/texpack.c; tools/texpack.py makes the .pak) ----------------------------
+// A replacement is read from the pack on first use into its own memory (block-compressed, with
+// its mip levels); when that is full every replacement starts over. dkr_hd_on is the port menu's.
+#define REP_SIZE (256u << 20)
+#define REP_STAGE (8u << 20)
+#define MAX_REP 1024
+typedef struct { const TexPackEntry* e; DkImage img; } Rep;
+static Rep g_rep[MAX_REP];
+static u32 g_nrep, g_rep_pos;
+static unsigned g_rep_gen = 1;
+static DkMemBlock g_rep_mem, g_rep_stage;
+volatile int dkr_hd_on = 1;
+unsigned dkr_rep_loads, dkr_rep_used;
+static int rep_load(const TexPackEntry* e) {
+    if (!g_rep_mem || e->size > REP_STAGE) return -1;
+    DkImageLayoutMaker lm;
+    DkImageLayout lay;
+    dkImageLayoutMakerDefaults(&lm, g_dev);
+    lm.flags = 0;
+    lm.format = e->bc == 1 ? DkImageFormat_RGBA_BC1 : DkImageFormat_RGBA_BC3;
+    lm.dimensions[0] = e->w;
+    lm.dimensions[1] = e->h;
+    lm.mipLevels = e->levels;
+    dkImageLayoutInitialize(&lay, &lm);
+    u32 off = g_nrep < MAX_REP ? img_alloc_in(&g_rep_pos, REP_SIZE, &lay) : ~0u;
+    if (off == ~0u) {   // full: every replacement starts over (textures look them up again)
+        flush(1);
+        g_nrep = 0; g_rep_pos = 0; g_rep_gen++;
+        msr_receipt("gpu: HD textures: memory full, starting over");
+        off = img_alloc_in(&g_rep_pos, REP_SIZE, &lay);
+        if (off == ~0u) return -1;
+    }
+    u8* stage = (u8*)dkMemBlockGetCpuAddr(g_rep_stage);
+    if (!texpack_read(e, stage)) return -1;
+    Rep* rp = &g_rep[g_nrep];
+    rp->e = e;
+    dkImageInitialize(&rp->img, &lay, g_rep_mem, off);
+    u32 so = 0, bb = e->bc == 1 ? 8 : 16;
+    for (u32 l = 0; l < e->levels; l++) {
+        u32 lw = e->w >> l ? e->w >> l : 1, lh = e->h >> l ? e->h >> l : 1;
+        DkImageView iv;
+        dkImageViewDefaults(&iv, &rp->img);
+        iv.mipLevelOffset = (u8)l;
+        DkCopyBuf cb = {dkMemBlockGetGpuAddr(g_rep_stage) + so, 0, 0};
+        DkImageRect r = {0, 0, 0, lw, lh, 1};
+        dkCmdBufCopyBufferToImage(g_cmd, &cb, &iv, &r, 0);
+        so += ((lw + 3) / 4) * ((lh + 3) / 4) * bb;
+    }
+    GPU_WORK();
+    flush(1);   // the staging memory is used again by the next one
+    dkr_rep_loads++;
+    return (int)g_nrep++;
+}
+// The image a draw samples for a texture just looked up (g_tex_last): its replacement when there
+// is one and HD textures are on. *mip: whether it has mip levels to filter.
+static DkImage* tex_final(DkImage* base, int* mip) {
+    *mip = 0;
+    Tex* t = g_tex_last;
+    g_tex_last = 0;
+    if (!t || !t->rep_e || !dkr_hd_on || &t->img != base) return base;
+    if (t->rep_gen != g_rep_gen) {
+        int k = -1;
+        for (u32 i = 0; i < g_nrep; i++) if (g_rep[i].e == t->rep_e) { k = (int)i; break; }
+        if (k < 0) k = rep_load(t->rep_e);
+        if (k < 0) { t->rep_e = 0; return base; }
+        t->rep_idx = k;
+        t->rep_gen = g_rep_gen;
+    }
+    dkr_rep_used++;
+    *mip = 1;
+    return &g_rep[t->rep_idx].img;
 }
 
 static void lut_update(void) {
@@ -1008,6 +1093,7 @@ static int dk_draw_inner(int indexed) {
     // ---- phase A: everything that may flush (surface and texture uploads, readbacks)
     Surf* cs = 0, *ds = 0;
     DkImage* tex[3] = {0, 0, 0};
+    int tex_mip[3] = {0, 0, 0};   // an HD replacement with mip levels
     for (int attempt = 0; attempt < 2; attempt++) {
         unsigned f0 = g_flushes;
         cs = surf_get(cva, W, H, (r[0x117] >> 16) & 7, 0);
@@ -1021,6 +1107,7 @@ static int dk_draw_inner(int indexed) {
             if ((r[0x80] >> u) & 1) {
                 u32 dim = r[k_texregs[u][1]];
                 tex[u] = tex_get(r[k_texregs[u][3]] << 3, r[k_texregs[u][4]] & 0xF, (dim >> 16) & 0x7FF, dim & 0x7FF);
+                tex[u] = tex_final(tex[u], &tex_mip[u]);
             }
         }
         lut_update();
@@ -1103,6 +1190,11 @@ static int dk_draw_inner(int indexed) {
             u32 par = r[k_texregs[u][2]];
             smp.magFilter = (par >> 1) & 1 ? DkFilter_Linear : DkFilter_Nearest;
             smp.minFilter = (par >> 2) & 1 ? DkFilter_Linear : DkFilter_Nearest;
+            if (tex_mip[u]) {   // HD replacement: trilinear and some anisotropy for its larger levels
+                smp.minFilter = DkFilter_Linear;
+                smp.mipFilter = DkMipFilter_Linear;
+                smp.maxAnisotropy = 4.0f;
+            }
             smp.wrapMode[0] = wrap(par >> 12);
             smp.wrapMode[1] = wrap(par >> 8);
             u32 bc = r[k_texregs[u][0]];
@@ -2161,6 +2253,18 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
         dkMemBlockMakerDefaults(&mm, dev, LD_SIZE);   // K_LOAD's scratch image
         mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
         g_ld_mem = dkMemBlockCreate(&mm);
+    }
+    {   // HD texture pack: sdmc:/switch/sm3dl/sm3dl_textures.pak (tools/texpack.py), when there is one
+        if (texpack_open("sdmc:/switch/sm3dl/sm3dl_textures.pak")) {
+            dkMemBlockMakerDefaults(&mm, dev, REP_SIZE);
+            mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+            g_rep_mem = dkMemBlockCreate(&mm);
+            dkMemBlockMakerDefaults(&mm, dev, REP_STAGE);
+            mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+            g_rep_stage = dkMemBlockCreate(&mm);
+            msr_receipt("gpu: HD textures %s (%u MB for them)", g_rep_mem && g_rep_stage ? "ready" : "could not get memory", REP_SIZE >> 20);
+            if (!g_rep_stage) g_rep_mem = 0;
+        }
     }
     dkMemBlockMakerDefaults(&mm, dev, SHADOW_N * SHADOW_SLOT);   // textures copied out of scaled targets
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;

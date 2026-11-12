@@ -10,6 +10,7 @@
 #include <string.h>
 #include "msr_log.h"
 #include "pica.h"
+#include "texpack.h"
 #include "frame_plan.h"
 #include "eye_reuse.h"
 #include <stdio.h>
@@ -539,8 +540,48 @@ static void draw(int indexed) {
     interp_draw_post();
     if (!interp_replaying) eye_draw_done();   // a right eye draw sent to the left eye's images: its targets back
 }
+// Probe: MSR_TEXDUMP=<file> appends every distinct texture the draws use (u32 w, h, format, size,
+// then its bytes as in memory) for matching against a custom texture pack's hashes.
+static void tex_dump(const u32* r) {
+    static FILE* f;
+    static int on = -1;
+    static u64 seen[8192];
+    static unsigned nseen;
+    if (on < 0) {
+        const char* e = getenv("MSR_TEXDUMP"); on = e != 0; if (e) f = fopen(e, "wb");
+        const char* tp = getenv("MSR_TEXPACK");   // probe: count the textures an HD pack replaces
+        if (tp && texpack_open(tp)) on = 1;
+    }
+    if (!on) return;
+    static const u32 regs[3][3] = {{0x82, 0x85, 0x8E}, {0x92, 0x95, 0x96}, {0x9A, 0x9D, 0x9E}};
+    static const u8 bits[14] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8};
+    for (int u = 0; u < 3; u++) {
+        if (!((r[0x80] >> u) & 1)) continue;
+        u32 w = (r[regs[u][0]] >> 16) & 0x7FF, h = r[regs[u][0]] & 0x7FF, fmt = r[regs[u][2]] & 0xF;
+        u32 v = pica_vaddr(r[regs[u][1]] << 3);
+        if (!v || !w || !h || fmt > 13) continue;
+        u32 size = w * h * bits[fmt] / 8;
+        u64 hs = 1469598103934665603ull ^ ((u64)w << 40 | (u64)h << 20 | fmt);
+        for (u32 k = 0; k < size; k++) { hs ^= g_mem[v + k]; hs *= 1099511628211ull; }
+        int dup = 0;
+        for (unsigned k = 0; k < nseen; k++) if (seen[k] == hs) { dup = 1; break; }
+        if (dup || nseen >= 8192) continue;
+        seen[nseen++] = hs;
+        if (texpack_loaded()) {
+            const TexPackEntry* te = texpack_find(g_mem + v, w, h, fmt);
+            msr_log("texpack: %08X %ux%u fmt %u %s", v, w, h, fmt, te ? "replaced" : "kept");
+        }
+        if (!f) continue;
+        u32 more = w * h * 4;   // the bytes after it too: Citra's pack hash reads w*h*(decoded bytes per pixel)
+        u32 hd[4] = {w, h, fmt, more};
+        fwrite(hd, 4, 4, f);
+        fwrite(g_mem + v, 1, more, f);
+        fflush(f);
+    }
+}
 static void draw_inner(int indexed) {
     const u32* r = g_pica.reg;
+    tex_dump(r);
     u32 n = r[0x228], first = r[0x22A];
     if (n > MAX_DRAW) n = MAX_DRAW;
     g_pica.draws++;

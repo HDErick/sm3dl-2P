@@ -53,7 +53,7 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_SCALE, ROW_DRS, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
+enum { ROW_LAYOUT, ROW_SCALE, ROW_DRS, ROW_HD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
 
 // ---- clocks -----------------------------------------------------------------------------------------
 // The clocks the system had when the port first changed one, put back when the port exits.
@@ -152,7 +152,7 @@ static void save(void) {
     // written in place: the SD card cannot rename over an existing file (learned on MPH-nx)
     FILE* f = fopen(g_path, "w");
     if (!f) return;
-    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
+    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\nhd=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.hd, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
     for (int k = 0; k < NBIND; k++) fprintf(f, "bind%d=%llu\n", k, (unsigned long long)g_set.bind[k]);
     fclose(f);
 }
@@ -162,6 +162,7 @@ void port_menu_init(const char* settings_path) {
     g_set.layout = LAYOUT_BIG_SMALL;
     g_set.clock = CLOCK_STOCK;
     g_set.drs = 1;    // automatic resolution on unless the file says otherwise
+    g_set.hd = 1;     // HD textures on when there is a pack
     g_set.sync = 1;   // Fewer waits: played on since MSR-nx test 13 without problems; also clean on SM3DL with the frame plan off
     memcpy(g_set.bind, k_bind_default, sizeof g_set.bind);
     FILE* f = fopen(g_path, "r");
@@ -180,6 +181,7 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "scale=%d", &v) == 1 && v >= 0 && v < 5) g_set.scale = v;
             else if (sscanf(line, "fps60=%d", &v) == 1) g_set.fps60 = v != 0;
             else if (sscanf(line, "drs=%d", &v) == 1) g_set.drs = v != 0;
+            else if (sscanf(line, "hd=%d", &v) == 1) g_set.hd = v != 0;
             else if (sscanf(line, "cheat_lives=%d", &v) == 1) g_set.cheat_lives = v != 0;
             else if (sscanf(line, "cheat_coins=%d", &v) == 1) g_set.cheat_coins = v != 0;
             else if (sscanf(line, "cheat_jump=%d", &v) == 1 && v >= 0 && v < 3) g_set.cheat_jump = v;
@@ -194,6 +196,7 @@ void port_menu_init(const char* settings_path) {
     dkr_set_scale(k_scale_halves[g_set.scale]);
     fps_apply();
     cheats_flags();
+    { extern volatile int dkr_hd_on; dkr_hd_on = g_set.hd; }
     msr_receipt("menu: settings %s: layout %s, CPU clock %s", found ? "loaded" : "default", k_layout_names[g_set.layout],
                 k_clock_names[g_set.clock]);
     if (g_set.clock != CLOCK_STOCK) clock_apply();
@@ -244,6 +247,7 @@ static void draw(void) {
         else if (r == ROW_SYNC) { static const char* sn[3] = {"Safe", "Fewer waits", "Lean"}; label = "GPU sync"; snprintf(v, sizeof v, "< %s >", sn[g_set.sync]); }
         else if (r == ROW_SCALE) { label = "3D screen resolution"; snprintf(v, sizeof v, "< %s%s >", k_scale_name[g_set.scale], g_set.scale == 0 ? " (native)" : ""); }
         else if (r == ROW_DRS) { label = "  Lower it when the GPU is busy"; snprintf(v, sizeof v, "< %s >", g_set.drs ? "On" : "Off"); }
+        else if (r == ROW_HD) { extern int texpack_loaded(void); label = "HD textures"; snprintf(v, sizeof v, "< %s >", !texpack_loaded() ? "no pack" : g_set.hd ? "On" : "Off"); }
         else if (r == ROW_CH_LIVES) { label = "Cheat: infinite lives"; snprintf(v, sizeof v, "< %s >", g_set.cheat_lives ? "On" : "Off"); }
         else if (r == ROW_CH_COINS) { label = "Cheat: infinite coins"; snprintf(v, sizeof v, "< %s >", g_set.cheat_coins ? "On" : "Off"); }
         else if (r == ROW_CH_JUMP) { label = "Cheat: moon jump (hold B)"; snprintf(v, sizeof v, "< %s >", k_jump_names[g_set.cheat_jump]); }
@@ -326,6 +330,11 @@ u32 port_menu_input(u64 held) {
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_DRS) {
             g_set.drs = !g_set.drs; g_dirty = 1;
             msr_receipt("menu: automatic resolution %s", g_set.drs ? "on" : "off");
+        }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_HD) {
+            extern volatile int dkr_hd_on;
+            g_set.hd = !g_set.hd; dkr_hd_on = g_set.hd; g_dirty = 1;
+            msr_receipt("menu: HD textures %s", g_set.hd ? "on" : "off");
         }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_COINS) { g_set.cheat_coins = !g_set.cheat_coins; g_dirty = 1; }

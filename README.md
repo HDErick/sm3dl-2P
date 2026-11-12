@@ -41,6 +41,21 @@ appears. GPU use about doubles: 2x resolution holds 60 everywhere tried; at 3x b
 the GPU's limit; the port menu's "Lower it when the GPU is busy" (on by default) steps the
 resolution down there and back up when there is room.
 
+## HD textures
+
+Custom texture packs made for Citra/Azahar (files `tex1_{w}x{h}_{hash}_{format}_mip0.png` under
+`load/textures/0004000000054000/`) work once converted on a PC (Python 3 with Pillow and numpy):
+
+```
+python3 tools/texpack.py "<pack>/load/textures/0004000000054000" sm3dl_textures.pak --max 1024
+```
+
+Copy `sm3dl_textures.pak` to `sdmc:/switch/sm3dl/`. The port menu's "HD textures" row turns it on
+and off. The converter flips the images to the port's row order, keeps at most `--max` pixels a
+side, adds mipmaps and compresses them (BC1/BC3); a 1080p pack (about 300 images) becomes about
+72 MB. Textures are matched by Citra's original hash (CityHash64 of the texture's bytes); a pack
+made only with the newer hash would not match.
+
 ## Cheats
 
 In the port menu, all off by default and kept in settings.ini:

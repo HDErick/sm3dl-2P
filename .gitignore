@@ -16,6 +16,7 @@ exefs/
 build*/
 out/
 *.nro
+*.pak
 *.nacp
 *.elf
 *.o

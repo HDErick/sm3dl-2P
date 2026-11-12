@@ -19,6 +19,7 @@ typedef struct {
     int scale;         // resolution scaler for the 3D top screen: 0 1x, 1 1.5x, 2 2x (dk_pica.c g_scale)
     int fps60;         // frame rate: 0 the 3DS's 30, 1 60 (os/sched.c msr_frame_limit_ms)
     int drs;           // automatic resolution: lower the 3D screen's resolution when the GPU is busy (main_nx.c drs_tick)
+    int hd;            // HD texture pack (sdmc:/switch/sm3dl/sm3dl_textures.pak) on
     int cheat_lives;   // cheats: lives kept at 99 or more
     int cheat_coins;   // coins kept at 99 (each coin then gives a 1-up)
     int cheat_jump;    // moon jump: 0 off, 1 gentle, 2 strong; hold B to rise (the patch at 0x258EA4)
@@ -38,7 +39,7 @@ void port_menu_init(const char* settings_path);
 u32 port_menu_input(u64 held);
 // The menu panel, PANEL_W x PANEL_H RGBA, when it changed since the last call (else 0).
 #define PANEL_W 800
-#define PANEL_H 690
+#define PANEL_H 714
 const u32* port_menu_panel(void);
 // Where the screens go on the 1280x720 output for the current layout (w or h 0: not shown).
 typedef struct { int x, y, w, h; } Rect;
