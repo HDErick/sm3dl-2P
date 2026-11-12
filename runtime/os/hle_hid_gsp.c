@@ -21,6 +21,70 @@ static int g_gsp_registered;
 // ring last started over at, the one before, and the index of the newest entry; the pad section
 // keeps the held buttons at 0x1C and eight 0x10-byte entries from 0x28 (held, pressed, released,
 // circle pad x, y); the touch section at 0xA8 keeps eight 8-byte entries from 0xC8.
+// Probe: MSR_RESLOG=1 logs the game's resource loads, searches, misses and holder clears (the
+// pre-patches in tools/gen/generate.py). On the Switch it returns at once.
+void msr_dbg_res(int kind, u32 a, u32 b) {
+#ifdef __SWITCH__
+    (void)kind; (void)a; (void)b;
+#else
+    static int on = -1;
+    static char key[96];
+    if (on < 0) on = getenv("MSR_RESLOG") != 0;
+    if (!on) return;
+    char s[96] = {0};
+    static u32 lr6;
+    if (kind == 6) { lr6 = a; return; }
+    if (kind == 10 || kind == 11) {
+        msr_log("res: list obj %08X method %s r1 %08X flag54 %u (from %08X)", a, kind == 10 ? "vt5" : "vt2", b, rd8(a + 0x54), lr6);
+        return;
+    }
+    if (kind == 9) {   // a load job made (F_001BF658): who asked, from the guest stack
+        void guest_stack_walk_pub(u32 sp, u32* out, int n);
+        u32 st[10];
+        guest_stack_walk_pub(a, st, 10);
+        msr_log("res: job from lr %08X stack %08X %08X %08X %08X %08X %08X %08X %08X", b, st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
+        return;
+    }
+    if (kind == 7 || kind == 8) {   // the file loader's search (F_00289C98): fp = request (+4 its name), r6 = loader
+        char nm[96] = {0};
+        u32 p = rd32(a + 4);
+        for (int k = 0; k < 95 && p; k++) { nm[k] = (char)rd8(p + k); if (!nm[k]) break; }
+        if (kind == 7) { msr_log("res: file reuse %s", nm); return; }
+        u32 sent = b + 0x34, e = rd32(b + 0x38);
+        int n = 0; char first[200] = {0}; int fl = 0;
+        while (e != sent && e && n < 4000) {
+            u32 ent = rd32(e + 8);
+            if (n < 3 && ent) {
+                u32 q = rd32(ent + 0x24); char t[48] = {0};
+                for (int k = 0; k < 47 && q; k++) { t[k] = (char)rd8(q + k); if (!t[k]) break; }
+                fl += snprintf(first + fl, sizeof first - fl, " [%s]", t);
+            }
+            e = rd32(e + 4); n++;
+        }
+        msr_log("res: file miss %s (loader %08X, %d in its list:%s)", nm, b, n, first);
+        return;
+    }
+    if (kind == 1 || kind == 2 || kind == 5) {
+        u32 p = rd32(a + 4);
+        for (int k = 0; k < 95 && p; k++) { s[k] = (char)rd8(p + k); if (!s[k]) break; }
+    }
+    if (kind == 1) msr_log("res: load %s (job %08X)", s, b);
+    static u32 mgr;
+    if (kind == 2) { snprintf(key, sizeof key, "%s", s); mgr = b; }
+    else if (kind == 3) {
+        char hl[400]; int n = 0;
+        u32 arr = rd32(mgr), cap = rd32(mgr + 4), start = rd32(mgr + 8), cnt = rd32(mgr + 12);
+        for (u32 k = 0; k < cnt && k < 16 && n < 360; k++) {
+            u32 i = start + k; if (i >= cap) i -= cap;
+            u32 h = rd32(arr + 4 * i), root = rd32(h + 0x90);
+            n += snprintf(hl + n, sizeof hl - n, " %08X:%08X/%u", h, root, rd32(h + 0x9C));
+        }
+        msr_log("res: not found %s; holders%s", key, hl);
+    }
+    else if (kind == 5) msr_log("res: register %s into holder %08X (from %08X)", s, b, lr6);
+    else msr_log("res: holder push %08X (%08X)", a, b);
+#endif
+}
 volatile u32 msr_cheat_moonjump;   // port menu cheat: upward speed (float bits, 0 off), read by the patch at 0x258EA4 (tools/gen/generate.py)
 u32 msr_buttons;                 // set by the platform layer (Switch input, probe script)
 s16 msr_circle_x, msr_circle_y;

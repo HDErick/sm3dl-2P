@@ -2,6 +2,29 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-13 (night, 2): resident files loaded twice, narrowed down (not fixed)
+
+Probe tracing (MSR_RESLOG=1; pre-patches in tools/gen/generate.py call msr_dbg_res in
+os/hle_hid_gsp.c): archive loads (F_002DDD10), resource searches (F_00290690) and misses,
+registrations (F_00290B10, with the caller), load jobs (F_001BF658, guest stack).
+- Resource holders: a manager (0x1559B22C here) keeps a ring of holders ([+0] array, [+4] size,
+  [+8] start, [+12] count); each holder's +0x90 is a binary tree (node: +4 left/smaller, +8 right,
+  +0x10 entry {vtbl 3D9C3C, char* name, resource, heap, name chars}); F_00290690 walks every
+  holder (signed byte compare; checked, correct). F_00243274 = find, else pick a holder
+  (F_0024BC5C reads a BYML list, F_0029111C) and register (F_00290B10), then load.
+- After the file is picked, ONE list job (F_001DA2DC via F_00334834 at 0x334884) loads ~73
+  resident archives (AssistItem ... WindowMessage, KinokoSuper among them) into the resident heap
+  0x140241DC but registers none of them (no F_00290B10 call for any). The World map then finds
+  nothing (the resident holder 0x14024254 is empty at that moment), registers each into it
+  (from 0x27E348 / 0x241800) and loads it again: the 52-entry tree seen later is the second copy.
+  This is the 3.3 MB heap overflow (stopgap PATCHES 0x101D48: 8 MB) and, most likely, the item box
+  glitch: the second copy is loaded during the map scene, so its VRAM is presumably the scene's and
+  is reused by the next scene's DMA (16AE3100 -> 1F25F100 over the mushroom's 1F2661B0).
+- Not found yet: what is meant to take the list job's loaded files (the list object, 0x68 bytes,
+  vtable 3D76D8, made in F_001DA2DC; F_002B9B3C sets its +0x54 flag at creation) and register them.
+  gdb runs change the game's timing (under gdb a run once cleared the holder), so the tracing is
+  built into the probe instead.
+
 ## 2026-11-13 (night): HD texture packs
 
 - The user's pack (HenrikoMagnifico, SM3DL 4K 1.2.0b 1080p; 298 PNGs for 0004000000054000, pack.json

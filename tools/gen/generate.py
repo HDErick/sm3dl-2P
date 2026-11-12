@@ -198,6 +198,18 @@ PRE_PATCHES = {
     # Cheat "Moon jump" (port menu): the store of Mario's velocity (r1, r2, r3 = x, y, z) gets an
     # upward y while B is held: msr_cheat_moonjump holds that speed as float bits (0: off). The
     # community Action Replay code for this game uses 32.0.
+    # Probe tracing of the resource system (MSR_RESLOG=1, runtime/os/hle_hid_gsp.c msr_dbg_res): archive
+    # loads (F_002DDD10), resource searches (F_00290690) and their misses, holder init/clear (F_00290858).
+    0x2DDD10: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(1, r1, r0); }']),
+    0x290690: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(2, r1, r0); }']),
+    0x2907C8: ('add', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(3, 0, 0); }']),
+    0x290B10: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(6, r14, 0); msr_dbg_res(5, r1, r2); }']),
+    0x289DD4: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(7, r11, r6); }']),
+    0x289DEC: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(8, r11, r6); }']),
+    0x1BF658: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(9, r13, r14); }']),
+    0x2B9C80: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(6, r14, 0); msr_dbg_res(10, r0, r1); }']),
+    0x2B9C4C: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(6, r14, 0); msr_dbg_res(11, r0, r1); }']),
+    0x290858: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(4, r0, r1); }']),
     0x258EA4: ('stm', ['{ extern volatile u32 msr_cheat_moonjump; extern u32 msr_buttons;',
                        '  if (msr_cheat_moonjump && (msr_buttons & 2u)) r2 = msr_cheat_moonjump; }']),
 }
