@@ -209,6 +209,9 @@ int msr_gx_trace(void) {
 void gx_execute(u32 id, u32* d);
 typedef struct { u32 left, right, stride, format; unsigned swaps; } MsrFramebuffer;
 extern MsrFramebuffer msr_fb[2];
+// Called after the display transfer of a top-screen picture (left eye) and its in-between frame:
+// between two frames. The Switch renderer applies an automatic resolution change there.
+void (*msr_frame_boundary_hook)(void);
 static void gx_command(u32 entry) {
     u32 id = rd32(entry) & 0xFF, d[7];
     for (int k = 0; k < 7; k++) d[k] = rd32(entry + 4 + 4 * k);
@@ -219,6 +222,7 @@ static void gx_command(u32 entry) {
     { void interp_gx(u32 id, const u32* d, int top_left, int other_out); interp_gx(id, d, top_left, other_out); }
     gx_execute(id, d);
     { void interp_gx_done(u32 id, const u32* d, int top_left, int other_out); interp_gx_done(id, d, top_left, other_out); }
+    if (top_left && msr_frame_boundary_hook) msr_frame_boundary_hook();
 }
 
 // A VRAM to VRAM copy outside the game's own commands: right eye reuse making the right eye real.

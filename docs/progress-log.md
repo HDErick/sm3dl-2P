@@ -2,6 +2,21 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-12 (day): automatic resolution
+
+- Port menu row "Lower it when the GPU is busy" (settings.ini drs=1, on by default). main_nx.c
+  drs_tick, every 0.5 s: GPU busy share = the game's draws and VRAM work (dk_pica.c dkr_busy_ns,
+  from the GPU timestamps; in-between frames included) over wall time. Down half a step (3x, 2.5x,
+  2x, 1.5x) over 80%, or over 65% with 2+ pictures late; up when busy x the next size's pixel
+  ratio stays under 65%, not sooner than 3 s after a change; a step up undone within 5 s doubles
+  that wait (up to 60 s). Never above the menu's size. The change is taken between frames
+  (hle_hid_gsp.c msr_frame_boundary_hook after the top-left transfer and its in-between frame).
+- sdmc:/switch/sm3dl/drs_test "down late up" sets other thresholds, for testing.
+- Console (runs 060-061, thresholds 0.28/0.25/0.22 to force it in 1-1): 3x -> 2.5x -> 2x -> 1.5x and
+  back up at a death's reload, then down again with the longer wait; pictures right at every
+  size. A change costs 5-20 ms on the game thread (render targets read back and made again).
+  With the real thresholds 1-1 stays at 3x (busy about 30%).
+
 ## 2026-11-12 (morning): 2.5x resolution, render target compression
 
 Ideas from TriAevum-Switch's port notes (GPL-3, read only; no code taken).

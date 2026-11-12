@@ -52,7 +52,7 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_SCALE, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
+enum { ROW_LAYOUT, ROW_SCALE, ROW_DRS, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
 
 // ---- clocks -----------------------------------------------------------------------------------------
 // The clocks the system had when the port first changed one, put back when the port exits.
@@ -102,12 +102,14 @@ void port_menu_clocks_restore(void) {
     if (g_gpu_orig) clkrstSetClockRate(&g_gpu, g_gpu_orig);
 }
 
+int port_menu_scale_halves(void) { return k_scale_halves[g_set.scale]; }
+
 // ---- settings file ----------------------------------------------------------------------------------
 static void save(void) {
     // written in place: the SD card cannot rename over an existing file (learned on MPH-nx)
     FILE* f = fopen(g_path, "w");
     if (!f) return;
-    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60);
+    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs);
     for (int k = 0; k < NBIND; k++) fprintf(f, "bind%d=%llu\n", k, (unsigned long long)g_set.bind[k]);
     fclose(f);
 }
@@ -116,6 +118,7 @@ void port_menu_init(const char* settings_path) {
     snprintf(g_path, sizeof g_path, "%s", settings_path);
     g_set.layout = LAYOUT_BIG_SMALL;
     g_set.clock = CLOCK_STOCK;
+    g_set.drs = 1;    // automatic resolution on unless the file says otherwise
     g_set.sync = 1;   // Fewer waits: played on since MSR-nx test 13 without problems; also clean on SM3DL with the frame plan off
     memcpy(g_set.bind, k_bind_default, sizeof g_set.bind);
     FILE* f = fopen(g_path, "r");
@@ -133,6 +136,7 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "copies=%d", &v) == 1) g_set.copies = v != 0;
             else if (sscanf(line, "scale=%d", &v) == 1 && v >= 0 && v < 5) g_set.scale = v;
             else if (sscanf(line, "fps60=%d", &v) == 1) g_set.fps60 = v != 0;
+            else if (sscanf(line, "drs=%d", &v) == 1) g_set.drs = v != 0;
             else if (sscanf(line, "bind%d=%llu", &k, &b) == 2 && k >= 0 && k < NBIND) g_set.bind[k] = b;
         }
         fclose(f);
@@ -191,6 +195,7 @@ static void draw(void) {
         else if (r == ROW_GPU) { label = "GPU clock"; snprintf(v, sizeof v, "< %s >", k_gpu_names[g_set.gpu]); }
         else if (r == ROW_SYNC) { static const char* sn[3] = {"Safe", "Fewer waits", "Lean"}; label = "GPU sync"; snprintf(v, sizeof v, "< %s >", sn[g_set.sync]); }
         else if (r == ROW_SCALE) { label = "3D screen resolution"; snprintf(v, sizeof v, "< %s%s >", k_scale_name[g_set.scale], g_set.scale == 0 ? " (native)" : ""); }
+        else if (r == ROW_DRS) { label = "  Lower it when the GPU is busy"; snprintf(v, sizeof v, "< %s >", g_set.drs ? "On" : "Off"); }
         else if (r == ROW_COPIES) { label = "Copies"; snprintf(v, sizeof v, "< %s >", g_set.copies ? "Through VRAM" : "From images"); }
         else if (r == ROW_RATE) { label = "Frame rate"; snprintf(v, sizeof v, "< %s >", g_set.fps60 ? "60 (in-between frames)" : "30 (the game's own)"); }
         else if (r == ROW_FPS) { label = "Frame counter"; snprintf(v, sizeof v, "< %s >", g_set.show_fps ? "On" : "Off"); }
@@ -265,6 +270,10 @@ u32 port_menu_input(u64 held) {
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_RATE) {
             g_set.fps60 = !g_set.fps60; fps_apply(); g_dirty = 1;
             msr_receipt("menu: frame rate %s", g_set.fps60 ? "60 (in-between frames)" : "30");
+        }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_DRS) {
+            g_set.drs = !g_set.drs; g_dirty = 1;
+            msr_receipt("menu: automatic resolution %s", g_set.drs ? "on" : "off");
         }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_FPS) { g_set.show_fps = !g_set.show_fps; g_dirty = 1; }
         if (dx && g_row == ROW_CLOCK) { g_set.clock = (g_set.clock + CLOCK_COUNT + dx) % CLOCK_COUNT; clock_apply(); g_dirty = 1; }

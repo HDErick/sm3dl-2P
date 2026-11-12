@@ -37,7 +37,8 @@ object's and the camera's transforms halfway between the two frames. These are r
 pictures of the scene (not blended images); the 2D interface stays as in the newer frame, and at a
 scene change no in-between picture is made. It adds about one refresh (17 ms) before a picture
 appears. GPU use about doubles: 2x resolution holds 60 everywhere tried; at 3x busy scenes are near
-the GPU's limit and pacing slips now and then; 2.5x is in between.
+the GPU's limit; the port menu's "Lower it when the GPU is busy" (on by default) steps the
+resolution down there and back up when there is room.
 
 ## Install
 

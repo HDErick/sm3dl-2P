@@ -110,6 +110,16 @@ static DkMemBlock g_ld_mem;
 static int g_scale = 2;
 static volatile int g_scale_req = 2;
 void dkr_set_scale(int halves) { if (halves >= 2 && halves <= 6) g_scale_req = halves; }
+// Automatic resolution (main_nx.c drs_tick) asks for a size; it is taken between two frames, on
+// the game's GX thread, so no frame is drawn at two sizes. 0: no request.
+static volatile int g_drs_target;
+void dkr_drs_request(int halves) { g_drs_target = halves; }
+int dkr_scale_now(void) { return g_scale; }
+static void dk_frame_boundary(void) {
+    int t = g_drs_target;
+    if (t >= 2 && t <= 6 && t != g_scale_req) g_scale_req = t;
+    g_drs_target = 0;
+}
 static int scale_fits(u32 w, u32 h) { return g_scale != 2 && w == 240 && h == 400; }
 
 #define MAX_SURF 32
@@ -283,6 +293,7 @@ static u8 g_ts_kind[TS_RING];
 static u32 g_ts_w, g_ts_r;
 static int g_ts_seg;
 static u64 g_ts_ns[TS_KINDS], g_ts_last;
+volatile u64 dkr_busy_ns;   // GPU time in the game's draws and VRAM work since start (automatic resolution)
 static void ts_mark(int kind) {
     if (!g_ts_mem || kind == g_ts_seg) return;
     if (g_ts_w - g_ts_r >= TS_RING) return;   // the reader is behind: skip marks rather than overwrite
@@ -303,7 +314,10 @@ static void ts_collect(void) {
         if (!t) break;   // not written yet
         t = dkTimestampToNs(t);   // GPU ticks (as deko3d's own timestamps); the three parts adding up to the
                                   // report period (5000 ms) in the log is the check of this
-        if (g_ts_last && t > g_ts_last && t - g_ts_last < 1000000000ull) g_ts_ns[g_ts_kind[i]] += t - g_ts_last;
+        if (g_ts_last && t > g_ts_last && t - g_ts_last < 1000000000ull) {
+            g_ts_ns[g_ts_kind[i]] += t - g_ts_last;
+            if (g_ts_kind[i] == TS_DRAW || g_ts_kind[i] == TS_VRAM) dkr_busy_ns += t - g_ts_last;
+        }
         g_ts_last = t;
         g_ts_r++;
     }
@@ -984,9 +998,11 @@ static int dk_draw_inner(int indexed) {
     u32 cva = pica_vaddr(r[0x11D] << 3), dva = r[0x11C] ? pica_vaddr(r[0x11C] << 3) : 0;
     if (!cva || !W || !H) return 1;
     if (g_scale_req != g_scale) {   // the scaler changed: every render target starts over at the new size
+        u64 c0 = armGetSystemTick();
         surf_reset_all();
         g_scale = g_scale_req;
-        msr_receipt("gpu: 3D screen drawn at %d.%dx", g_scale / 2, g_scale & 1 ? 5 : 0);
+        msr_receipt("gpu: 3D screen drawn at %d.%dx (the change took %.1f ms)", g_scale / 2, g_scale & 1 ? 5 : 0,
+                    armTicksToNs(armGetSystemTick() - c0) / 1e6);
     }
 
     // ---- phase A: everything that may flush (surface and texture uploads, readbacks)
@@ -2177,6 +2193,7 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     pica_gx_hook = dk_gx;
     pica_latch_hook = dk_latch;
     { extern void (*interp_out_hook)(const u32* d); interp_out_hook = dk_interp_out; }
+    { extern void (*msr_frame_boundary_hook)(void); msr_frame_boundary_hook = dk_frame_boundary; }
     msr_receipt("gpu: deko3d PICA renderer ready (shaders %u + %u bytes)", (unsigned)pica_vsh_dksh_size, (unsigned)pica_fsh_dksh_size);
 }
 

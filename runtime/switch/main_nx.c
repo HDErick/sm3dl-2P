@@ -360,8 +360,74 @@ static int g_out_shot;
 static char g_out_shot_tag[48];
 static char g_run_dir[128];
 static DkMemBlock g_out_mem;   // top-screen pictures shown from the scaler's picture, and not
+// ---- automatic resolution (port menu: "Lower it when the GPU is busy") --------------------------
+// Every half second: the share of time the GPU spent on the game's draws and VRAM work (dk_pica.c
+// dkr_busy_ns; in-between frames included). Over 80%, or over 65% with pictures shown late, it
+// goes down half a step (3x, 2.5x, 2x, 1.5x); it goes back up when the next size up, priced by its
+// pixels, would stay under 65%, and not sooner than 3 s after a change. A step up undone within
+// 5 s doubles that wait (up to 60 s). Never above the menu's resolution. The change itself is
+// taken between two frames (dk_pica.c dk_frame_boundary).
+static unsigned g_late_total;   // pictures shown late since start
+static u64 g_drs_ns[7];
+static unsigned g_drs_changes;
+static void drs_tick(void) {
+    void dkr_drs_request(int halves);
+    int dkr_scale_now(void);
+    extern volatile u64 dkr_busy_ns;
+    static u64 t0, b0, last_change, up_wait = 3000000000ull, last_up;
+    static unsigned late0;
+    static int cur, maxh_was, on_was = -1, over;
+    static float k_down = 0.80f, k_late = 0.65f, k_up = 0.65f;
+    static int read_test;
+    if (!read_test) {   // sdmc:/switch/sm3dl/drs_test "down late up" thresholds, for testing the switching
+        read_test = 1;
+        FILE* f = fopen(DIR "/drs_test", "r");
+        if (f) {
+            if (fscanf(f, "%f %f %f", &k_down, &k_late, &k_up) == 3)
+                msr_receipt("auto resolution: test thresholds down %.2f, late %.2f, up %.2f", k_down, k_late, k_up);
+            fclose(f);
+        }
+    }
+    int maxh = port_menu_scale_halves();
+    u64 now = msr_now_ns();
+    static u64 tick_prev;   // time at each size, for the report
+    if (tick_prev && now > tick_prev) { int h = dkr_scale_now(); if (h >= 0 && h < 7) g_drs_ns[h] += now - tick_prev; }
+    tick_prev = now;
+    if (maxh != maxh_was || g_set.drs != on_was) {   // the menu changed: start over from the chosen size
+        if (on_was == 1 && cur != maxh) dkr_drs_request(maxh);
+        maxh_was = maxh; on_was = g_set.drs; cur = maxh; over = 0;
+        t0 = 0;
+    }
+    if (!g_set.drs || maxh <= 3 || g_menu_open) { t0 = 0; return; }
+    if (!t0) { t0 = now; b0 = dkr_busy_ns; late0 = g_late_total; return; }
+    if (now - t0 < 500000000ull) return;
+    double busy = (double)(dkr_busy_ns - b0) / (double)(now - t0);
+    unsigned late = g_late_total - late0;
+    t0 = now; b0 = dkr_busy_ns; late0 = g_late_total;
+    int want = cur;
+    if (busy > k_down || (busy > k_late && late >= 2)) {
+        if (++over >= 1 && cur > 3) want = cur - 1;
+    } else {
+        over = 0;
+        double ratio = (double)(cur + 1) * (cur + 1) / ((double)cur * cur);
+        if (cur < maxh && now - last_change > up_wait && busy * ratio < k_up) want = cur + 1;
+    }
+    if (want == cur) return;
+    if (want < cur && last_up && now - last_up < 5000000000ull) {   // a step up that did not hold
+        up_wait = up_wait * 2 > 60000000000ull ? 60000000000ull : up_wait * 2;
+    } else if (want < cur) up_wait = up_wait > 3000000000ull ? up_wait - 1000000000ull : 3000000000ull;
+    if (want > cur) last_up = now; else last_up = 0;
+    msr_receipt("auto resolution: %d.%dx -> %d.%dx (GPU busy %.0f%%, %u late)", cur / 2, cur & 1 ? 5 : 0, want / 2, want & 1 ? 5 : 0,
+                busy * 100, late);
+    cur = want;
+    last_change = now;
+    g_drs_changes++;
+    dkr_drs_request(cur);
+}
+
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
+    if (g_gpu_render) drs_tick();
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
     // or just closed) and a layout change redraw the output from the last pictures
     static unsigned seen[2] = {~0u, ~0u};
@@ -403,7 +469,7 @@ static void present(void) {
             if (prev) {
                 double ms = (now - prev) / 1e6;
                 g_pace_n++; g_pace_sum += ms; g_pace_sq += ms * ms;
-                if (ms > (g_set.fps60 ? 22.0 : 38.0)) g_pace_late++;
+                if (ms > (g_set.fps60 ? 22.0 : 38.0)) { g_pace_late++; g_late_total++; }
             }
             prev = now;
             last_top = top_addr;
@@ -1070,6 +1136,13 @@ int main(int argc, char** argv) {
                 unsigned gd, gv, go;
                 dkr_gpu_times(&gd, &gv, &go);
                 msr_receipt("  GPU time: draws %u ms, VRAM work %u ms, elsewhere or idle %u ms", gd, gv, go);
+                if (g_set.drs) {
+                    char t[160]; int n = 0;
+                    for (int h = 6; h >= 2; h--)
+                        if (g_drs_ns[h] > 50000000ull) n += snprintf(t + n, sizeof t - n, "%s%d.%dx %.1f s", n ? ", " : "", h / 2, h & 1 ? 5 : 0, g_drs_ns[h] / 1e9);
+                    msr_receipt("  auto resolution: %s; %u changes", n ? t : "-", g_drs_changes);
+                    memset(g_drs_ns, 0, sizeof g_drs_ns); g_drs_changes = 0;
+                }
                 extern unsigned eye_runs[2], eye_total[2];
                 static unsigned er0, er1, et0, et1;
                 msr_receipt("  eyes: left %u draws run of %u, right %u run of %u (the frame plan skips the rest)", eye_runs[0] - er0, eye_total[0] - et0,
