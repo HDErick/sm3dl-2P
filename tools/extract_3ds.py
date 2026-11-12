@@ -93,12 +93,15 @@ def main():
         # code.bin: .code from the ExeFS, decompressed
         f.seek(base + exefs_off * MEDIA)
         exefs_hdr = f.read(0x200)
-        code = None
+        code = icon = None
         for k in range(10):
             name, off, size = struct.unpack_from('<8sII', exefs_hdr, k * 16)
             if name.rstrip(b'\0') == b'.code':
                 f.seek(base + exefs_off * MEDIA + 0x200 + off)
                 code = f.read(size)
+            if name.rstrip(b'\0') == b'icon':   # the SMDH (title and icon): the StreetPass box is made from it
+                f.seek(base + exefs_off * MEDIA + 0x200 + off)
+                icon = f.read(size)
         if code is None:
             fail('no .code in the ExeFS')
         if compressed:
@@ -106,6 +109,8 @@ def main():
             code = blz_decompress(code)
 
         files = {'code.bin': code, 'exheader.bin': exh}
+        if icon:
+            files['icon.bin'] = icon
         lay = {}
         for key, o in (('text', 0x10), ('rodata', 0x20), ('data', 0x30)):
             addr, pages, size = struct.unpack_from('<III', exh, o)
@@ -140,7 +145,7 @@ def main():
         print('%-13s %s' % (name, 'checks out' if good else 'DIFFERENT from the supported USA cartridge (%s)' % sums[name]))
     if not ok:
         fail('this is not the supported version of the game (USA cartridge); the port may not run')
-    print('done: copy code.bin, exheader.bin and romfs.bin to sdmc:/switch/sm3dl/')
+    print('done: copy code.bin, exheader.bin, icon.bin and romfs.bin to sdmc:/switch/sm3dl/')
 
 
 if __name__ == '__main__':

@@ -66,6 +66,7 @@ static void ipc(Cpu* c, u32 handle) {
     else if (!strncmp(svc_name, "fs:", 3)) done = svc_fs(&q);
     else if (!strncmp(svc_name, "cfg:", 4)) done = svc_cfg(&q);
     else if (!strcmp(svc_name, "dsp::DSP")) done = svc_dsp(&q);
+    else if (!strncmp(svc_name, "cecd:", 5)) done = svc_cecd(&q);
     else if (!strcmp(svc_name, "err:f") && cmd == 0x0001) {
         // ThrowFatalError: the game gave up. Words 1..: error type, result, pc, ...
         msr_receipt("stopped: the game reported a fatal error through err:f (type %X, result %08X, pc %08X, lr? %08X)",

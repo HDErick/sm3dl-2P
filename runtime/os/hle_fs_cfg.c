@@ -334,6 +334,22 @@ static u32 open_file(u32 archive_id, u32 path_type, u32 path_ptr, u32 path_size,
         msr_receipt("fs: opened the RomFS (%llu bytes) -> %X", (unsigned long long)g_files[f].size, h);
         return h;
     }
+    if (archive_id == ARCHIVE_SELF_NCCH && path_type == 2 && path_size >= 12 && rd32(path_ptr) == 2) {
+        // a file of the game's ExeFS (path: 2, then its 8-byte name). The game reads "icon" (the
+        // SMDH, title and icon) to set up its StreetPass box; extract_3ds.py writes it as icon.bin.
+        char name[9] = {0}, p[600];
+        for (int k = 0; k < 8; k++) name[k] = (char)rd8(path_ptr + 4 + k);
+        snprintf(p, sizeof p, "%s/%s.bin", msr_extract_dir, name);
+        FILE* fp = !strcmp(name, "icon") ? fopen(p, "rb") : 0;
+        if (!fp) {
+            msr_receipt("fs: ExeFS file \"%s\" of the game: %s", name, !strcmp(name, "icon") ? "icon.bin missing (run tools/extract_3ds.py again)" : "not served");
+            *err = ERR_NOT_FOUND;
+            return 0;
+        }
+        u32 h = file_session(add_file(fp, 0, 0));
+        msr_receipt("fs: opened the game's ExeFS file \"%s\" -> %X", name, h);
+        return h;
+    }
     if (archive_id == ARCHIVE_NCCH_OTHER) {
         char p[600];
         sysdata_path(g_other_hi, g_other_lo, p, sizeof p);
@@ -357,7 +373,8 @@ static u32 open_file(u32 archive_id, u32 path_type, u32 path_ptr, u32 path_size,
         return *err ? 0 : file_session(f);
     }
     read_path(path_type, path_ptr, path_size, rel, sizeof rel);
-    msr_receipt("fs: open archive %X path type %u \"%s\" (not supported yet)", archive_id, path_type, rel);
+    msr_receipt("fs: open archive %X path type %u \"%s\" (%u bytes: %08X %08X %08X) (not supported yet)", archive_id, path_type, rel,
+                path_size, path_size >= 4 ? rd32(path_ptr) : 0, path_size >= 8 ? rd32(path_ptr + 4) : 0, path_size >= 12 ? rd32(path_ptr + 8) : 0);
     *err = ERR_NOT_FOUND;
     return 0;
 }

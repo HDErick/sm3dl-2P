@@ -50,4 +50,5 @@ int svc_gsp(Ipc* q);
 int svc_fs(Ipc* q);
 int svc_cfg(Ipc* q);
 int svc_dsp(Ipc* q);
+int svc_cecd(Ipc* q);
 void hle_init(void);
