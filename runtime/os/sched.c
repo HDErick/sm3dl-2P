@@ -274,6 +274,7 @@ static void pause_point(void) {
     g_rt_start += wall_ns() - t0;
 }
 
+volatile u64 msr_sched_idle_ns;   // time every game thread was waiting (slept here), for the report
 void sched_switch(void) {
     GThread* me = g_cur;
     for (;;) {
@@ -304,7 +305,9 @@ void sched_switch(void) {
                 if (target > g_now_ns) {
                     u64 d = target - g_now_ns;
                     struct timespec ts = {(time_t)(d / 1000000000ull), (long)(d % 1000000000ull)};
+                    u64 w0 = wall_ns();
                     nanosleep(&ts, 0);
+                    msr_sched_idle_ns += wall_ns() - w0;
                 }
                 rt_update();
                 if (g_now_ns < target) g_now_ns = target;

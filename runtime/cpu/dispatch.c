@@ -10,9 +10,39 @@ extern void (*const msr_fn_ptr[])(Cpu* __restrict);
 
 typedef void (*GuestFn)(Cpu* __restrict);
 
-// Binary search over the sorted entry list (bit 0 of each entry marks Thumb).
+// A flat table over the game's code, one slot per halfword (Thumb functions start on any even
+// address): the entry's index + 1, 0 for none. Built before main; a lookup is a subtract, a shift
+// and a load instead of a binary search over ~17,000 entries (TriAevum-Switch measured the same
+// change at 19x per lookup on its port).
+static u32* g_flat;
+static u32 g_flat_lo, g_flat_n;
+__attribute__((constructor)) static void flat_build(void) {
+    if (!msr_fn_count) return;
+    u32 lo = msr_fn_addr[0] & ~1u, hi = (msr_fn_addr[msr_fn_count - 1] & ~1u) + 2;
+    u32 n = (hi - lo) >> 1;
+    u32* t = calloc(n, sizeof(u32));
+    if (!t) return;
+    for (unsigned k = 0; k < msr_fn_count; k++) t[((msr_fn_addr[k] & ~1u) - lo) >> 1] = k + 1;
+    g_flat_lo = lo; g_flat_n = n; g_flat = t;
+}
+static GuestFn mode_checked(unsigned mid, u32 target) {
+    if ((msr_fn_addr[mid] & 1u) != (target & 1u) && (target & 1u)) {
+        msr_log("fatal: target %08X is %s code, but the function list has it as %s",
+                target, (target & 1u) ? "Thumb" : "ARM", (msr_fn_addr[mid] & 1u) ? "Thumb" : "ARM");
+        return 0;
+    }
+    return msr_fn_ptr[mid];
+}
+
+// The table, or a binary search over the sorted entry list (bit 0 of each entry marks Thumb).
 static GuestFn lookup(u32 target) {
     u32 a = target & ~1u;
+    if (__builtin_expect(g_flat != 0, 1)) {
+        u32 o = (a - g_flat_lo) >> 1;
+        if (o >= g_flat_n) return 0;
+        u32 i = g_flat[o];
+        return i ? mode_checked(i - 1, target) : 0;
+    }
     unsigned lo = 0, hi = msr_fn_count;
     while (lo < hi) {
         unsigned mid = (lo + hi) / 2;

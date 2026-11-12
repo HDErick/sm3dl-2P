@@ -1137,6 +1137,16 @@ int main(int argc, char** argv) {
                 unsigned gd, gv, go;
                 dkr_gpu_times(&gd, &gv, &go);
                 msr_receipt("  GPU time: draws %u ms, VRAM work %u ms, elsewhere or idle %u ms", gd, gv, go);
+                {   // the game's threads: busy = the period less the time all of them waited
+                    extern volatile u64 msr_sched_idle_ns;
+                    static u64 idle0, t0;
+                    u64 now = msr_now_ns(), idle = msr_sched_idle_ns;
+                    if (t0 && now > t0) {
+                        double per = (now - t0) / 1e6, busy = per - (idle - idle0) / 1e6;
+                        msr_receipt("  game threads busy %.0f ms of %.0f ms (%.0f%%)", busy, per, 100.0 * busy / per);
+                    }
+                    idle0 = idle; t0 = now;
+                }
                 {
                     extern unsigned dkr_rep_loads, dkr_rep_used, texpack_hits, texpack_misses;
                     extern u64 dkr_rep_ns;

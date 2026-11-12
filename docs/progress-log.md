@@ -2,6 +2,18 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-13 (night, 3): flat dispatch table, soak, busy time
+
+- cpu/dispatch.c: indirect calls and jumps look their target up in a flat table (one u32 per
+  halfword of code, entry index + 1; 5.5 MB, built in a constructor) instead of a binary search
+  over 17,173 entries (TriAevum-Switch's change). Probe: 60 s route, no fatal. Console, same route
+  (runs 073 flat / 074 search), game threads busy per 5 s: 1980/2062, 1997/2124, 1742/1842,
+  1456/1556, 2578/2749, 2300/2557 ms (3-10% less).
+- New report line "game threads busy": the period less the time the scheduler slept with every
+  game thread waiting (os/sched.c msr_sched_idle_ns).
+- Soak (run072): 10 minutes of the title demos at 3x, 60 fps, HD textures: 29.6-30.1 game frames
+  a second throughout, no error; the demos (1-1, the trick room, the castle wall) drawn right.
+
 ## 2026-11-13 (night, 2): resident files loaded twice, narrowed down (not fixed)
 
 Probe tracing (MSR_RESLOG=1; pre-patches in tools/gen/generate.py call msr_dbg_res in
