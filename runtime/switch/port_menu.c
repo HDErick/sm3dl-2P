@@ -11,7 +11,10 @@
 void dkr_set_sync_mode(int m);   // gpu/dk/dk_pica.c
 void dkr_set_img_path(int on);    // gpu/dk/dk_pica.c
 void dkr_set_scale(int halves);   // gpu/dk/dk_pica.c
-static const int k_scale_halves[4] = {2, 3, 4, 6};   // 1x, 1.5x, 2x, 3x
+// settings.ini keeps the index it always had (0-3); 2.5x came later and is index 4
+static const int k_scale_halves[5] = {2, 3, 4, 6, 5};   // 1x, 1.5x, 2x, 3x, 2.5x
+static const char* const k_scale_name[5] = {"1x", "1.5x", "2x", "3x", "2.5x"};
+static const int k_scale_order[5] = {0, 1, 2, 4, 3};    // menu order, smallest first
 extern volatile u32 msr_frame_limit_ms;   // os/sched.c
 extern volatile int msr_fps60;
 extern volatile int interp_on;   // gpu/interp.c: in-between frames (60 pictures a second)
@@ -128,7 +131,7 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "gpu=%d", &v) == 1 && v >= 0 && v < GPU_COUNT) g_set.gpu = v;
             else if (sscanf(line, "sync=%d", &v) == 1 && v >= 0 && v < 3) g_set.sync = v;
             else if (sscanf(line, "copies=%d", &v) == 1) g_set.copies = v != 0;
-            else if (sscanf(line, "scale=%d", &v) == 1 && v >= 0 && v < 4) g_set.scale = v;
+            else if (sscanf(line, "scale=%d", &v) == 1 && v >= 0 && v < 5) g_set.scale = v;
             else if (sscanf(line, "fps60=%d", &v) == 1) g_set.fps60 = v != 0;
             else if (sscanf(line, "bind%d=%llu", &k, &b) == 2 && k >= 0 && k < NBIND) g_set.bind[k] = b;
         }
@@ -187,7 +190,7 @@ static void draw(void) {
         else if (r == ROW_CLOCK) { label = "CPU clock"; snprintf(v, sizeof v, "< %s >", k_clock_names[g_set.clock]); }
         else if (r == ROW_GPU) { label = "GPU clock"; snprintf(v, sizeof v, "< %s >", k_gpu_names[g_set.gpu]); }
         else if (r == ROW_SYNC) { static const char* sn[3] = {"Safe", "Fewer waits", "Lean"}; label = "GPU sync"; snprintf(v, sizeof v, "< %s >", sn[g_set.sync]); }
-        else if (r == ROW_SCALE) { static const char* sn[4] = {"1x (native)", "1.5x", "2x", "3x"}; label = "3D screen resolution"; snprintf(v, sizeof v, "< %s >", sn[g_set.scale]); }
+        else if (r == ROW_SCALE) { label = "3D screen resolution"; snprintf(v, sizeof v, "< %s%s >", k_scale_name[g_set.scale], g_set.scale == 0 ? " (native)" : ""); }
         else if (r == ROW_COPIES) { label = "Copies"; snprintf(v, sizeof v, "< %s >", g_set.copies ? "Through VRAM" : "From images"); }
         else if (r == ROW_RATE) { label = "Frame rate"; snprintf(v, sizeof v, "< %s >", g_set.fps60 ? "60 (in-between frames)" : "30 (the game's own)"); }
         else if (r == ROW_FPS) { label = "Frame counter"; snprintf(v, sizeof v, "< %s >", g_set.show_fps ? "On" : "Off"); }
@@ -252,9 +255,10 @@ u32 port_menu_input(u64 held) {
             g_dirty = 1;
         }
         if (dx && g_row == ROW_SCALE) {
-            g_set.scale = (g_set.scale + 4 + dx) % 4;
+            { int pos = 0; while (k_scale_order[pos] != g_set.scale) pos++;
+              g_set.scale = k_scale_order[(pos + 5 + dx) % 5]; }
             dkr_set_scale(k_scale_halves[g_set.scale]);
-            msr_receipt("menu: 3D screen resolution %s", g_set.scale == 0 ? "1x" : g_set.scale == 1 ? "1.5x" : g_set.scale == 2 ? "2x" : "3x");
+            msr_receipt("menu: 3D screen resolution %s", k_scale_name[g_set.scale]);
             g_dirty = 1;
         }
         if (dx && g_row == ROW_SYNC) { g_set.sync = (g_set.sync + 3 + dx) % 3; dkr_set_sync_mode(g_set.sync); g_dirty = 1; }

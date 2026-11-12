@@ -2,6 +2,20 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-12 (morning): 2.5x resolution, render target compression
+
+Ideas from TriAevum-Switch's port notes (GPL-3, read only; no code taken).
+- Port menu: 3D screen resolution 2.5x (1000 x 600), between 2x and 3x. settings.ini keeps its old
+  indexes (0-3); 2.5x is index 4. The renderer already took any number of half steps. The start-up
+  scaler self-test now also runs at 2.5x.
+- deko3d hardware compression (DkImageFlags_HwCompression) on colour and depth render targets.
+  Depth is only ever drawn into and fully cleared; colour is read by the compute kernels through
+  texelFetch and by the copy engine, both compression-aware. K_LOAD (VRAM -> target), the one
+  imageStore into a target, now writes a scratch image (g_ld_mem, 8 MB) that dkCmdBufCopyImage
+  copies in. Off with sdmc:/switch/sm3dl/no_compress (or MSR_NO_COMPRESS). Log line
+  "gpu: render target compression on|off". Not run on the console yet (it is on a fatal screen):
+  uploaded as /switch/sm3dl/sm3dl_test.nro beside the last tested sm3dl.nro.
+
 ## 2026-11-12 (night): 60 pictures a second, Mii notice, layout shortcut
 
 - Mii notice: the game opens NotCreatedMyMii on every start when the Mii library finds no personal

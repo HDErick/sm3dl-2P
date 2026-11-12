@@ -90,8 +90,18 @@ typedef struct {
     u32 clear_value;
     int scaled;              // the resolution scaler's size: the image is sw x sh, not w x h
     u32 sw, sh;
+    int comp;                // made with hardware compression (dk_compress)
     DkImage img;
 } Surf;
+
+// Hardware compression of the render targets (TriAevum-Switch's notes measured 0.1-0.4 ms a frame
+// for colour; depth gains the most, fast clears included). Every reader of a render target is
+// compression-aware: the compute kernels read it as a texture (texelFetch), read-backs use the copy
+// engine. The one writer that is not, K_LOAD's imageStore, writes a scratch image (g_ld_mem) that
+// the copy engine then copies in. sdmc:/switch/sm3dl/no_compress turns it off.
+static int g_compress = 1;
+static DkMemBlock g_ld_mem;
+#define LD_SIZE (8u << 20)
 
 // The resolution scaler (port menu): the top screen's 3D render targets (240 x 400, in VRAM) and
 // their depth buffers are drawn at g_scale / 2 times their size. Everything that reads them back to
@@ -238,7 +248,7 @@ static u32 vram_version(u32 a, u32 n) {
 // waits, no barrier when nothing was recorded since the last one (back-to-back kernels asked for
 // two); 2 Lean, as 1 without invalidating the L2 cache. g_clean: nothing recorded since a barrier.
 static int g_sync_mode, g_clean;
-static unsigned g_barriers_asked, g_barriers_done;
+static unsigned g_barriers_asked, g_barriers_done, g_ld_loads;
 #define GPU_WORK() (g_clean = 0)
 static void gpu_barrier(void) {
     g_barriers_asked++;
@@ -443,7 +453,7 @@ static Surf* surf_get(u32 addr, u32 w, u32 h, u32 fmt, int depth) {
     DkImageLayoutMaker lm;
     DkImageLayout lay;
     dkImageLayoutMakerDefaults(&lm, g_dev);
-    lm.flags = DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine | (depth ? 0 : DkImageFlags_UsageLoadStore);
+    lm.flags = DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine | (g_compress ? DkImageFlags_HwCompression : (depth ? 0 : DkImageFlags_UsageLoadStore));
     lm.format = depth ? DkImageFormat_Z24S8 : DkImageFormat_RGBA8_Unorm;
     u32 bytes = depth ? w * h * (fmt == 0 ? 2 : fmt == 3 ? 4 : 3) : w * h * k_bpp[fmt];
     int scaled = scale_fits(w, h) && (depth || in_vram(addr, bytes));
@@ -460,6 +470,7 @@ static Surf* surf_get(u32 addr, u32 w, u32 h, u32 fmt, int depth) {
     s->addr = addr; s->w = w; s->h = h; s->fmt = fmt; s->depth = depth;
     s->bytes = bytes;
     s->scaled = scaled; s->sw = sw; s->sh = sh;
+    s->comp = g_compress;
     s->cpu_dirty = 1;
     if (depth) { s->clear_pending = 1; s->clear_value = 0x00FFFFFFu; }
     msr_log("gpu: new %s surface %08X %ux%u format %u", depth ? "depth" : "color", addr, w, h, fmt);
@@ -480,6 +491,28 @@ static void surf_load(Surf* s) {
     u32 q[16] = {s->addr - VRAM_BASE, s->w, s->h, s->fmt};
     if (s->scaled) { q[12] = s->sw; q[13] = s->sh; }
     g_bound_color = g_bound_depth = 0;   // the image is written outside the render pass
+    if (s->comp) {   // imageStore can't write compressed memory: a scratch image, then the copy engine
+        DkImageLayoutMaker lm;
+        DkImageLayout lay;
+        DkImage tmp;
+        dkImageLayoutMakerDefaults(&lm, g_dev);
+        lm.flags = DkImageFlags_UsageLoadStore | DkImageFlags_Usage2DEngine;
+        lm.format = DkImageFormat_RGBA8_Unorm;
+        lm.dimensions[0] = s->sw;
+        lm.dimensions[1] = s->sh;
+        dkImageLayoutInitialize(&lay, &lm);
+        if (dkImageLayoutGetSize(&lay) > LD_SIZE) { s->cpu_dirty = 0; return; }
+        dkImageInitialize(&tmp, &lay, g_ld_mem, 0);
+        kernel(K_LOAD, q, s->sw * s->sh, 0, &tmp);   // ends with a barrier
+        DkImageView sv, dv;
+        dkImageViewDefaults(&sv, &tmp);
+        dkImageViewDefaults(&dv, &s->img);
+        DkImageRect r = {0, 0, 0, s->sw, s->sh, 1};
+        dkCmdBufCopyImage(g_cmd, &sv, &r, &dv, &r, 0);
+        GPU_WORK();
+        gpu_barrier();   // the next kernel may write the scratch image again
+        g_ld_loads++;
+    } else
     kernel(K_LOAD, q, s->sw * s->sh, 0, &s->img);
     s->cpu_dirty = 0;
 }
@@ -2102,6 +2135,17 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     dkMemBlockMakerDefaults(&mm, dev, 16u << 20);   // the scaler's top screen pictures: 4 at 1200 x 720 at most
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_hires_mem = dkMemBlockCreate(&mm);
+    {   // render target compression, unless sdmc:/switch/sm3dl/no_compress exists
+        FILE* nf = fopen("sdmc:/switch/sm3dl/no_compress", "rb");
+        if (nf) { fclose(nf); g_compress = 0; }
+        if (getenv("MSR_NO_COMPRESS")) g_compress = 0;
+        msr_receipt("gpu: render target compression %s", g_compress ? "on" : "off (no_compress)");
+    }
+    if (g_compress) {
+        dkMemBlockMakerDefaults(&mm, dev, LD_SIZE);   // K_LOAD's scratch image
+        mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+        g_ld_mem = dkMemBlockCreate(&mm);
+    }
     dkMemBlockMakerDefaults(&mm, dev, SHADOW_N * SHADOW_SLOT);   // textures copied out of scaled targets
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_shadow_mem = dkMemBlockCreate(&mm);
@@ -2378,7 +2422,7 @@ static void sc_compare(const char* what, const u32* gpu, const u32* cpu, u32 w, 
 }
 void dkr_scaler_selftest(void) {
     if (!g_shadow_mem) return;
-    for (int sc = 3; sc <= 4; sc++) {
+    for (int sc = 3; sc <= 5; sc++) {   // 1.5x, 2x and 2.5x
         u32 sw = 240 * sc / 2, sh = 400 * sc / 2, tw = 256, th = 512, TW = tw * sc / 2, TH = th * sc / 2;
         DkImage A, B, T;
         if (!shadow_image(&A, 4 * SHADOW_SLOT, sw, sh, SHADOW_SLOT / 2) || !shadow_image(&B, 4 * SHADOW_SLOT + SHADOW_SLOT / 2, sw, sh, SHADOW_SLOT / 2) ||
