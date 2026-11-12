@@ -41,6 +41,10 @@ registrations (F_00290B10, with the caller), load jobs (F_001BF658, guest stack)
   bytes change (both the VRAM and the CPU texture paths), loaded on first use into a 256 MB block
   with every mip level (copy engine from an 8 MB staging block), sampled trilinear with 4x
   anisotropy. Port menu "HD textures" (settings.ini hd=1), on when the .pak is there.
+- Loading: reading each replacement from the SD card took 30-36 ms (34 at the title: 1.24 s, felt as
+  hitches). Now the whole .pak is read once, on its own thread at start (72 MB in 2.4 s), into a
+  GPU-visible block, and a replacement is only copy-engine work from it (36 loads in 0.1 ms);
+  until the read is done textures keep their originals.
 - Probe (title, file select, map, 1-1): 70 of 254 distinct textures replaced. Console (run068): 34
   loaded at the title, 99 textures replaced by the end of 1-1, GPU time in 1-1 at 3x as before
   (1244-1290 ms of draws per 5 s); the pictures are right (no flipped or garbled textures).

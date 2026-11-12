@@ -19,4 +19,7 @@ int texpack_loaded(void);
 // The replacement for a texture (its bytes in memory, size, PICA format), or 0.
 const TexPackEntry* texpack_find(const u8* data, u32 w, u32 h, u32 fmt);
 int texpack_read(const TexPackEntry* e, void* dst);
+// The whole file's size, and reading all of it into dst (the entries' offsets index it).
+u32 texpack_file_size(void);
+int texpack_read_all(void* dst, u32 size);
 extern unsigned texpack_hits, texpack_misses;

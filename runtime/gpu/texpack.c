@@ -82,6 +82,7 @@ u64 msr_city64(const u8* s, size_t n) {
 
 // ---- the pack file -----------------------------------------------------------------------------
 static FILE* g_f;
+char texpack_path[512];
 static TexPackEntry* g_e;
 static u32 g_n;
 unsigned texpack_hits, texpack_misses;
@@ -98,6 +99,7 @@ int texpack_open(const char* path) {
     TexPackEntry* e = malloc(sizeof(TexPackEntry) * hd[0]);
     if (!e || fread(e, sizeof(TexPackEntry), hd[0], f) != hd[0]) { free(e); fclose(f); return 0; }
     g_f = f; g_e = e; g_n = hd[0];
+    snprintf(texpack_path, sizeof texpack_path, "%s", path);
     msr_receipt("texture pack: %s, %u names", path, g_n);
     return 1;
 }
@@ -119,6 +121,25 @@ const TexPackEntry* texpack_find(const u8* data, u32 w, u32 h, u32 fmt) {
     return 0;
 }
 
+static u32 g_file_size;
+u32 texpack_file_size(void) {
+    if (!g_f) return 0;
+    if (!g_file_size) { long here = ftell(g_f); fseek(g_f, 0, SEEK_END); g_file_size = (u32)ftell(g_f); fseek(g_f, here, SEEK_SET); }
+    return g_file_size;
+}
+int texpack_read_all(void* dst, u32 size) {
+    // its own handle: the game thread may still read single entries meanwhile
+    FILE* f = fopen(texpack_path, "rb");
+    if (!f) return 0;
+    u32 got = 0;
+    while (got < size) {
+        size_t n = fread((u8*)dst + got, 1, size - got < (4u << 20) ? size - got : (4u << 20), f);
+        if (!n) break;
+        got += (u32)n;
+    }
+    fclose(f);
+    return got == size;
+}
 int texpack_read(const TexPackEntry* e, void* dst) {
     if (!g_f || fseek(g_f, e->offset, SEEK_SET) || fread(dst, 1, e->size, g_f) != e->size) return 0;
     return 1;
