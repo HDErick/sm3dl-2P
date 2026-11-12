@@ -207,8 +207,6 @@ PRE_PATCHES = {
     0x289DD4: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(7, r11, r6); }']),
     0x289DEC: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(8, r11, r6); }']),
     0x1BF658: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(9, r13, r14); }']),
-    0x2B9C80: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(6, r14, 0); msr_dbg_res(10, r0, r1); }']),
-    0x2B9C4C: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(6, r14, 0); msr_dbg_res(11, r0, r1); }']),
     0x290858: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(4, r0, r1); }']),
     0x258EA4: ('stm', ['{ extern volatile u32 msr_cheat_moonjump; extern u32 msr_buttons;',
                        '  if (msr_cheat_moonjump && (msr_buttons & 2u)) r2 = msr_cheat_moonjump; }']),
