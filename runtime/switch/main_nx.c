@@ -309,6 +309,7 @@ static int bottom_kind(void) {
 static float g_ptr_x = 160, g_ptr_y = 120;
 static unsigned long long g_ptr_until;   // shown until then (3 s after the stick or ZL was last used)
 int g_ptr_view;                          // the pointer is up (port_menu_layout shows the bottom screen)
+static int g_kind;                       // what the bottom screen showed last (bottom_kind)
 
 // An LCD framebuffer is 240 pixels per column, columns left to right, each column bottom to top.
 static void convert_screen(int screen, u32* out, int flip) {
@@ -566,10 +567,18 @@ static void present(void) {
     // single-screen mode: the file select screen and the dialogs come up by themselves and go away
     // when the game moves on; the pause menu likewise. A few pictures in a row decide, so transitions
     // do not flicker.
-    static int g_kind;
     if (fresh) {
         g_kind = g_set.layout == LAYOUT_TOP_ONLY ? bottom_kind() : BK_NONE;
         static int on_count, off_count;
+        {   // a scene change ends the file select or a dialog at once (no new bottom-screen pictures
+            // come while the next scene loads, which kept the old one up for seconds)
+            extern volatile unsigned msr_scene_changes;
+            static unsigned sc_seen;
+            if (msr_scene_changes != sc_seen) {
+                sc_seen = msr_scene_changes;
+                if (g_auto_bottom) { g_auto_bottom = 0; on_count = 0; msr_receipt("single screen: scene change, back to the top screen"); }
+            }
+        }
         if (g_kind == BK_FILES || g_kind == BK_DIALOG) { off_count = 0; if (++on_count >= 3 && !g_auto_bottom) { g_auto_bottom = 1; msr_receipt("single screen: %s up, showing the bottom screen", g_kind == BK_FILES ? "file select" : "a dialog"); } }
         else { on_count = 0; if (++off_count >= 10 && g_auto_bottom) { g_auto_bottom = 0; msr_receipt("single screen: file select or dialog gone, back to the top screen"); } }
         static int p_on, p_off;
@@ -1084,6 +1093,9 @@ static void input_poll(void) {
         static u64 last;
         float dt = last && now - last < 100000000ull ? (now - last) / 1e9f : 0.0f;
         last = now;
+        // in a course (its HUD on the bottom screen) the stick does not bring the pointer up: there is
+        // nothing to touch there (ZR is the item box) and a nudge would cover the course for 3 s
+        if (m > 0.2f && g_kind == BK_HUD && now >= g_ptr_until) m = 0;
         if (m > 0.2f) {
             float sp = 360.0f * dt * (m - 0.2f) / 0.8f * (m - 0.2f) / 0.8f / m;   // up to 360 bottom-screen pixels a second, gentle near the centre
             if (now < g_ptr_until) {   // the first push only brings it up where it was

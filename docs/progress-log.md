@@ -19,6 +19,14 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   every draw already takes the early-depth path. Automatic resolution: the "late pictures" rule now
   needs 75% GPU busy (was 65%): in runs 107-141 its drops at 66-69% did not reduce the late
   pictures (they came from shader compiles and loads). World 5 run156: no drop, 1-10 late per 5 s.
+- Miis on: tools/mii_romfs.py wraps the user's own CFL_Res.dat (found in their MKW project) into
+  sys_0004009B00010202.romfs (0x1000 bytes, then a RomFS level 3 with the one file; one-bucket hash
+  tables). Probe and console (run157): the game opens it, creates CFL_DB.dat (310,560 bytes) in
+  save_ext7, the title screen offers StreetPass (the green button), 1-1 and the pause menu as before.
+- Single screen: a scene change now ends the file select or dialog view at once (no new bottom
+  pictures arrive while the next scene loads), and in a course (HUD on the bottom screen) the right
+  stick no longer brings the pointer up (a nudge covered the course for 3 s; the user saw the bottom
+  screen at a course start). Console run158.
 - Miis: the game uses them for StreetPass (received Miis, the counter, Mystery Box gifts) and the
   file's owner Mii; drawing one needs the system's CFL_Res.dat (Mii Data title 0004009B00010202),
   which the port loads when the user supplies it (README). Nothing built in.
