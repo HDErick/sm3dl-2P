@@ -19,6 +19,7 @@ with deko3d. You need your own copy of the game.
 | Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached; resolution 1x to 3x with automatic lowering when the GPU is busy |
 | HD textures | Citra/Azahar texture packs, converted with `tools/texpack.py` (below) |
 | Item box | Fixed: the Mushroom was drawn broken after the World map (runtime/os/file_cache.c) |
+| Clock | The console's local time (file dates, the game's own clock) |
 | Stability | 10 minutes of the title demos on the console at 3x and 60 fps: steady, no errors |
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
@@ -26,8 +27,9 @@ with deko3d. You need your own copy of the game.
 
 Known issues:
 
-- Only World 1 has been tried.
-- The file select labels the saved file "New Game" on every start (its progress loads normally).
+- Only World 1 has been tried (its castle included).
+- The file select labels the saved file "New Game" on every start, and picking it says "The file
+  has been created"; its progress loads normally.
 
 ## 60 pictures a second
 

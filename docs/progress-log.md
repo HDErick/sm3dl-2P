@@ -2,6 +2,36 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-13 (day, 2): World 1 castle, the clock, Item box button
+
+- World 1 castle (console, the user's save, map -> castle): "The software was closed because an
+  error occurred", also with the build from before today. The port's stall check had stopped it:
+  the file loader (queue 154F0FBC, receive loop at 0x10B9DC) drains ~250 surplus counts of its
+  light semaphore, each pass unlocking its mutex with the same ArbitrateAddress signal, and the
+  check stops the game after 200 identical calls in a row. Signals never wait, so they now get an
+  allowance of 200,000 (os/svc.c). Probe (console save, castle) and console: the castle loads and
+  plays; cleared with the P-Wing, "Save complete!", the castle shown cleared on the map.
+- Clock: the shared page's date block had 0xFFFFFFFF at +0x10, which nn::fnd::DateTime::GetNow
+  (0x1077B8) divides by as the tick rate (a 3DS has 268,111,856), and it was first written at the
+  first VBlank, after the game read it at boot (its base came out -100 years). Every date the game
+  made was wrong: file creation dates (record +0x28, Unix seconds, F_002912F4 -> F_0028CE10) such as
+  2054-08-02 and 2049-10-13 on the console. On the probe the user's save even started over as a new
+  game (the opening story, W1 start, 4 lives) when picked; with the fix it loads (Tanooki, 54 coins,
+  the map). Now the block is written before the game starts, with the 3DS tick rate, and on the
+  Switch with the console's local time (main_nx.c msr_nx_local_ms1900). Console: a clear dates the
+  file 2026-11-12 23:35 (the console's clock).
+- The file select still labels the saved file "New Game" on every start, also with a correct date,
+  so it is not the date. Creating the file in memory changes only the date (record +0x28 at
+  0x16642E4C and the copy at 0x15DC67C0), yet the label then shows WORLD 1; save header +0xC is 1 in
+  the user's save and 4 after a save on the console. The record is read by the loader at
+  F_00264204 (field by field); the label code is still to be found.
+- File cache: F_001C4F04 (wait for every request below the count) waited forever on an emptied
+  slot; it now skips them (0x1C4F40). It is the array's fourth and last user.
+- Item box button: the Metroid "Next beam" binding is "Item box" (ZR by default): a tap on the item
+  box at (160, 125), so the stocked item can be used docked or with the bottom screen hidden
+  (sys-botbase taps do not reach the game, the console being docked). Console: ZR in the castle
+  offered the P-Wing.
+
 ## 2026-11-13 (day): item box Mushroom fixed; resident files read once
 
 Two causes, both in how scenes hand over memory (runtime/os/file_cache.c, pre-patches in
