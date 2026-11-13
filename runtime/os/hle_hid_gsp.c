@@ -238,8 +238,10 @@ void msr_main_proj_set(int slot, u32 addr) {
 volatile float msr_cam_stick;
 volatile int msr_cam_mode;
 static float g_cam_off;
+volatile int msr_cam_recentre;   // a right stick click (port_menu.c): the free camera straight again
 u32 msr_cam_target(u32 bits) {
     float t; memcpy(&t, &bits, 4);
+    if (msr_cam_recentre) { msr_cam_recentre = 0; g_cam_off = 0; }
     float st = msr_cam_stick;
     if (msr_cam_mode == 1) {   // per game frame (30 a second); held within 90 degrees (the camera has no
         g_cam_off -= st * 3.0f;  // collision of its own: further round, courses' walls come between)

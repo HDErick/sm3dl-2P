@@ -112,12 +112,12 @@ shown.
 | Switch | Does |
 | --- | --- |
 | Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x (2.5x by default), smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: right stick camera, motion, rumble, button mapping) |
-| Right stick | Turns the camera (when the pointer is not showing) |
+| Right stick | Turns the camera (when the pointer is not showing); a quick click straightens it again |
 | ZR | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
 | Right stick held in (half a second) | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it, ZL touches; it goes away 5 s after the last use |
 | ZL | Single screen: touches where the pointer is |
 | Minus (tap) | Single screen: pauses (the game's Start); otherwise Select |
-| Right stick click | Other layouts: the next screen layout (when no 3DS button is mapped to it) |
+| Right stick click | With the stick camera on: the camera straight again; otherwise, other layouts: the next screen layout (when no 3DS button is mapped to it) |
 | Both sticks pressed in | Picture of the screen, saved to the run's log folder |
 | L + R + plus + minus | Quit (back to the homebrew menu) |
 

@@ -430,7 +430,13 @@ u32 port_menu_input(u64 held) {
                     extern volatile int g_ptr_toggle;
                     g_ptr_toggle = 1;
                     msr_receipt("single screen: right stick held, pointer toggled");
+                } else if (!rs_spoiled && !bound && g_set.cam) {   // a quick click: the camera straight again
+                    extern volatile int msr_cam_recentre;
+                    msr_cam_recentre = 1;
                 }
+            } else if (!rs_spoiled && !bound && g_set.cam) {   // other layouts with the stick camera on: the camera straight again
+                extern volatile int msr_cam_recentre;
+                msr_cam_recentre = 1;
             } else if (!rs_spoiled && !bound) {
                 g_set.layout = (g_set.layout + 1) % LAYOUT_COUNT;
                 save();
