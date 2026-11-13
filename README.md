@@ -106,7 +106,7 @@ shown.
 
 | Switch | Does |
 | --- | --- |
-| Hold minus (half a second) | Port menu (layout, resolution 1x, 1.5x, 2x, 2.5x or 3x, frame rate 30 or 60, clocks, cheats, button mapping) |
+| Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x, smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: motion, rumble, button mapping) |
 | ZR | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
 | Right stick | Single screen: brings the bottom screen up with a pointer and moves it (the World map's world tabs, any touch button); it goes away 3 s after the last use |
 | ZL | Single screen: touches where the pointer is |

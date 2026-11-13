@@ -53,7 +53,27 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_RUMBLE, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
+enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_RUMBLE, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_BACK, NROWS };
+// Two pages: the main one, and Controls (motion, rumble, the button mapping). Each lists its rows in
+// order; a negative entry is a gap before the next row.
+#define GAP (-1)
+static const int k_page_main[] = {ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES,
+                                  GAP, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, GAP, ROW_CONTROLS, ROW_CLOSE};
+static const int k_page_ctrl[] = {ROW_MOTION, ROW_RUMBLE, GAP, ROW_BIND0, ROW_BIND0 + 1, ROW_BIND0 + 2, ROW_BIND0 + 3, ROW_BIND0 + 4, ROW_BIND0 + 5,
+                                  ROW_BIND0 + 6, ROW_BIND0 + 7, ROW_BIND0 + 8, GAP, ROW_RESET, ROW_BACK};
+static int g_page;   // 0 main, 1 controls
+static const int* page_rows(int* n) {
+    if (g_page) { *n = (int)(sizeof k_page_ctrl / sizeof k_page_ctrl[0]); return k_page_ctrl; }
+    *n = (int)(sizeof k_page_main / sizeof k_page_main[0]);
+    return k_page_main;
+}
+// the row id at the selection (g_row counts the page's rows, gaps not)
+static int page_row(int sel) {
+    int n; const int* rows = page_rows(&n);
+    for (int i = 0, k = 0; i < n; i++) { if (rows[i] == GAP) continue; if (k++ == sel) return rows[i]; }
+    return ROW_CLOSE;
+}
+static int page_count(void) { int n, c = 0; const int* rows = page_rows(&n); for (int i = 0; i < n; i++) if (rows[i] != GAP) c++; return c; }
 
 // ---- clocks -----------------------------------------------------------------------------------------
 // The clocks the system had when the port first changed one, put back when the port exits.
@@ -240,11 +260,13 @@ static void draw(void) {
     fill(0, 0, PANEL_W, PANEL_H, RGBA(16, 20, 32));
     fill(0, 0, PANEL_W, 4, RGBA(230, 120, 30));
     fill(0, PANEL_H - 4, PANEL_W, 4, RGBA(230, 120, 30));
-    text(24, 16, "SM3DL-nx port menu", RGBA(255, 200, 120));
-    int y = 56;
-    for (int r = 0; r < NROWS; r++, y += 20) {
-        if (r == ROW_CH_LIVES || r == ROW_BIND0 || r == ROW_RESET) y += 6;
-        int sel = r == g_row;
+    text(24, 16, g_page ? "SM3DL-nx port menu: Controls" : "SM3DL-nx port menu", RGBA(255, 200, 120));
+    int y = 56, npr;
+    const int* prow = page_rows(&npr);
+    for (int pi = 0, si = 0; pi < npr; pi++) {
+        if (prow[pi] == GAP) { y += 10; continue; }
+        int r = prow[pi];
+        int sel = si++ == g_row;
         if (sel) fill(12, y - 2, PANEL_W - 24, 19, RGBA(50, 70, 110));
         u32 c = sel ? RGBA(255, 255, 255) : RGBA(190, 200, 215);
         char v[64] = "";
@@ -273,9 +295,12 @@ static void draw(void) {
             if (g_wait_bind == k) snprintf(v, sizeof v, "press a Switch button...");
             else snprintf(v, sizeof v, "%s", sw_name(g_set.bind[k]));
         } else if (r == ROW_RESET) label = "Reset button mapping";
+        else if (r == ROW_CONTROLS) { label = "Controls..."; snprintf(v, sizeof v, "motion, rumble, buttons"); }
+        else if (r == ROW_BACK) label = "Back";
         else label = "Back to the game";
         text(24, y, label, c);
         text(PANEL_W - 24 - 16 * (int)strlen(v), y, v, sel ? RGBA(255, 210, 120) : c);
+        y += 22;
     }
     text(24, PANEL_H - 30, "Up/Down choose  Left/Right change  A set  B back", RGBA(140, 150, 170));
 }
@@ -291,6 +316,7 @@ const u32* port_menu_panel(void) {
 static void open_menu(int open) {
     g_menu_open = open;
     sched_pause_request = open;
+    if (open) { g_page = 0; if (g_row >= page_count()) g_row = 0; }
     g_wait_bind = -1;
     g_dirty = 1;
     msr_receipt("menu: %s", open ? "opened (game paused)" : "closed");
@@ -317,52 +343,57 @@ u32 port_menu_input(u64 held) {
             return 0;
         }
         int dx = !!(down & (HidNpadButton_Right | HidNpadButton_StickLRight)) - !!(down & (HidNpadButton_Left | HidNpadButton_StickLLeft));
-        if (down & (HidNpadButton_Down | HidNpadButton_StickLDown)) { g_row = (g_row + 1) % NROWS; g_dirty = 1; }
-        if (down & (HidNpadButton_Up | HidNpadButton_StickLUp)) { g_row = (g_row + NROWS - 1) % NROWS; g_dirty = 1; }
-        if (dx && g_row == ROW_LAYOUT) { g_set.layout = (g_set.layout + LAYOUT_COUNT + dx) % LAYOUT_COUNT; g_dirty = 1; }
-        if (dx && g_row == ROW_GPU) { g_set.gpu = (g_set.gpu + GPU_COUNT + dx) % GPU_COUNT; gpu_apply(); g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_COPIES) {
+        int nr = page_count();
+        if (down & (HidNpadButton_Down | HidNpadButton_StickLDown)) { g_row = (g_row + 1) % nr; g_dirty = 1; }
+        if (down & (HidNpadButton_Up | HidNpadButton_StickLUp)) { g_row = (g_row + nr - 1) % nr; g_dirty = 1; }
+        int cur = page_row(g_row);
+        if (dx && cur == ROW_LAYOUT) { g_set.layout = (g_set.layout + LAYOUT_COUNT + dx) % LAYOUT_COUNT; g_dirty = 1; }
+        if (dx && cur == ROW_GPU) { g_set.gpu = (g_set.gpu + GPU_COUNT + dx) % GPU_COUNT; gpu_apply(); g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_COPIES) {
             g_set.copies = !g_set.copies;
             dkr_set_img_path(!g_set.copies);
             msr_receipt("menu: copies %s", g_set.copies ? "through VRAM" : "from images");
             g_dirty = 1;
         }
-        if (dx && g_row == ROW_SCALE) {
+        if (dx && cur == ROW_SCALE) {
             { int pos = 0; while (k_scale_order[pos] != g_set.scale) pos++;
               g_set.scale = k_scale_order[(pos + 5 + dx) % 5]; }
             dkr_set_scale(k_scale_halves[g_set.scale]);
             msr_receipt("menu: 3D screen resolution %s", k_scale_name[g_set.scale]);
             g_dirty = 1;
         }
-        if (dx && g_row == ROW_SYNC) { g_set.sync = (g_set.sync + 3 + dx) % 3; dkr_set_sync_mode(g_set.sync); g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_RATE) {
+        if (dx && cur == ROW_SYNC) { g_set.sync = (g_set.sync + 3 + dx) % 3; dkr_set_sync_mode(g_set.sync); g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_RATE) {
             g_set.fps60 = !g_set.fps60; fps_apply(); g_dirty = 1;
             msr_receipt("menu: frame rate %s", g_set.fps60 ? "60 (in-between frames)" : "30");
         }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_DRS) {
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_DRS) {
             g_set.drs = !g_set.drs; g_dirty = 1;
             msr_receipt("menu: automatic resolution %s", g_set.drs ? "on" : "off");
         }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_HD) {
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_HD) {
             extern volatile int dkr_hd_on;
             g_set.hd = !g_set.hd; dkr_hd_on = g_set.hd; g_dirty = 1;
             msr_receipt("menu: HD textures %s", g_set.hd ? "on" : "off");
         }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_WIDE) { g_set.wide = !g_set.wide; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_AA) { g_set.aa = !g_set.aa; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_MOTION) { g_set.motion = (g_set.motion + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_RUMBLE) { g_set.rumble = !g_set.rumble; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_COINS) { g_set.cheat_coins = !g_set.cheat_coins; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_JUMP) { g_set.cheat_jump = (g_set.cheat_jump + 3 + (dx ? dx : 1)) % 3; cheats_flags(); g_dirty = 1; }
-        if (dx && g_row == ROW_CH_ITEM) { g_set.cheat_item = (g_set.cheat_item + 7 + dx) % 7; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_FPS) { g_set.show_fps = !g_set.show_fps; g_dirty = 1; }
-        if (dx && g_row == ROW_CLOCK) { g_set.clock = (g_set.clock + CLOCK_COUNT + dx) % CLOCK_COUNT; clock_apply(); g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_WIDE) { g_set.wide = !g_set.wide; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_AA) { g_set.aa = !g_set.aa; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_MOTION) { g_set.motion = (g_set.motion + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_RUMBLE) { g_set.rumble = !g_set.rumble; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_CH_COINS) { g_set.cheat_coins = !g_set.cheat_coins; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_CH_JUMP) { g_set.cheat_jump = (g_set.cheat_jump + 3 + (dx ? dx : 1)) % 3; cheats_flags(); g_dirty = 1; }
+        if (dx && cur == ROW_CH_ITEM) { g_set.cheat_item = (g_set.cheat_item + 7 + dx) % 7; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_FPS) { g_set.show_fps = !g_set.show_fps; g_dirty = 1; }
+        if (dx && cur == ROW_CLOCK) { g_set.clock = (g_set.clock + CLOCK_COUNT + dx) % CLOCK_COUNT; clock_apply(); g_dirty = 1; }
         if (down & HidNpadButton_A) {
-            if (g_row >= ROW_BIND0 && g_row < ROW_RESET) { g_wait_bind = g_row - ROW_BIND0; g_dirty = 1; }
-            else if (g_row == ROW_RESET) { memcpy(g_set.bind, k_bind_default, sizeof g_set.bind); g_dirty = 1; }
-            else if (g_row == ROW_CLOSE) open_menu(0);
-        } else if (down & (HidNpadButton_B | HidNpadButton_Minus)) open_menu(0);
+            if (cur >= ROW_BIND0 && cur < ROW_RESET) { g_wait_bind = cur - ROW_BIND0; g_dirty = 1; }
+            else if (cur == ROW_RESET) { memcpy(g_set.bind, k_bind_default, sizeof g_set.bind); g_dirty = 1; }
+            else if (cur == ROW_CLOSE) open_menu(0);
+            else if (cur == ROW_CONTROLS) { g_page = 1; g_row = 0; g_dirty = 1; }
+            else if (cur == ROW_BACK) { g_page = 0; g_row = page_count() - 2; g_dirty = 1; }   // on Controls...
+        } else if ((down & HidNpadButton_B) && g_page) { g_page = 0; g_row = page_count() - 2; g_dirty = 1; }
+        else if (down & (HidNpadButton_B | HidNpadButton_Minus)) open_menu(0);
         if (!g_menu_open) minus_used = 1;   // the minus that closed it is not a tap
         return 0;
     }
