@@ -5,6 +5,24 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+
+## 2026-11-13 (night 3): widescreen in the game's cameras, resolution rule, Miis
+
+- Widescreen culling: the top screen's camera projections are built in F_001E4494 and F_001E4588
+  (fovy from the camera, aspect the literal 400/240 at 0x1E456C / 0x1E4768, then F_00295524, a
+  perspective matrix with the 3DS's screen rotation, and the frustum the game culls with). Pre-
+  patches after the literal loads (0x1E44B4 s18, 0x1E4614 s21) multiply it by msr_wide_aspect (16/15
+  with widescreen on). The vertex shaders now squeeze only orthographic draws (2D); the pack's 8
+  vertex shaders rebuilt. Console run154: 1-1 and the World map framed exactly as with the shader
+  squeeze (so both cameras go through these), the edges now drawn by the game itself.
+- GPU: Lean sync (no L2 invalidate at barriers) is within 1% of Fewer waits in 1-1 (run155); nearly
+  every draw already takes the early-depth path. Automatic resolution: the "late pictures" rule now
+  needs 75% GPU busy (was 65%): in runs 107-141 its drops at 66-69% did not reduce the late
+  pictures (they came from shader compiles and loads). World 5 run156: no drop, 1-10 late per 5 s.
+- Miis: the game uses them for StreetPass (received Miis, the counter, Mystery Box gifts) and the
+  file's owner Mii; drawing one needs the system's CFL_Res.dat (Mii Data title 0004009B00010202),
+  which the port loads when the user supplies it (README). Nothing built in.
+
 ## 2026-11-13 (night 2): widescreen, smooth edges, motion, rumble, HOME
 
 - Motion: the game asks for the accelerometer and gyroscope (hid 0x11/0x13, now in the receipt) and

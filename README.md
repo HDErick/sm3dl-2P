@@ -26,7 +26,7 @@ with deko3d. You need your own copy of the game.
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
 | Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen; file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
 | 3D | The 3D mode buttons a course shows at its start (touched on a 3DS) are left out |
-| Widescreen | Single-screen layout: 16:9, the 3D view 16/15 wider (port menu, on by default); objects right at the new edges can appear late, as the game culls with its own view |
+| Widescreen | Single-screen layout: 16:9; the game's own cameras get the wider view (and cull with it), the 2D interface keeps its shape (port menu, on by default) |
 | Smooth edges | FXAA on the top screen's picture (port menu, on by default) |
 | Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted) |
 | Rumble | On damage, a life lost, ground pounds, breaking blocks, explosions, stomps and kicked shells, while you are playing (port menu) |
