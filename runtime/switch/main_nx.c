@@ -486,6 +486,19 @@ static void aa_draw(const DkImage* img, const DkImageRect* dr, int slot) {
     dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);
 }
 
+// The bottom screen's large picture (dk_pica.c dkr_hires_bottom), or the last one for up to 0.2 s:
+// switching to the native picture for a frame and back, as a transfer redid it, shook the picture.
+static int bottom_hires(u32 addr, DkImage** img, u32* w, u32* h) {
+    static DkImage* last;
+    static u32 lw, lh;
+    static u64 at;
+    int dkr_hires_bottom(u32 addr, DkImage** img, u32* w, u32* h);
+    u64 now = msr_now_ns();
+    if (g_gpu_render && dkr_hires_bottom(addr, img, w, h)) { last = *img; lw = *w; lh = *h; at = now; return 1; }
+    if (last && now - at < 200000000ull) { *img = last; *w = lw; *h = lh; return 1; }
+    return 0;
+}
+
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     load_watch();
@@ -608,7 +621,13 @@ static void present(void) {
     u32 hw = 0, hh = 0;
     if (tr.w && g_gpu_render) {
         int dkr_hires_top(u32 addr, DkImage** img, u32* w, u32* h);
-        if (dkr_hires_top(top_addr, &hi, &hw, &hh)) g_hires_shown++; else g_native_shown++;
+        static DkImage* last_hi;
+        static u32 last_hw, last_hh;
+        static u64 last_at;
+        u64 tnow = msr_now_ns();
+        if (dkr_hires_top(top_addr, &hi, &hw, &hh)) { g_hires_shown++; last_hi = hi; last_hw = hw; last_hh = hh; last_at = tnow; }
+        else if (last_hi && tnow - last_at < 100000000ull) { hi = last_hi; hw = last_hw; hh = last_hh; g_hires_shown++; }   // the last large one: a native picture between large ones shook
+        else g_native_shown++;
     }
     if (tr.w && hi) {
         DkImageView hv;
@@ -624,8 +643,7 @@ static void present(void) {
     if (br.w) {   // the bottom screen: its large picture when the scaler made one (sharper menus)
         DkImage* hb = 0;
         u32 hbw = 0, hbh = 0;
-        int dkr_hires_bottom(u32 addr, DkImage** img, u32* w, u32* h);
-        if (g_gpu_render && dkr_hires_bottom(bot_addr, &hb, &hbw, &hbh)) {
+        if (bottom_hires(bot_addr, &hb, &hbw, &hbh)) {
             DkImageView hbv;
             dkImageViewDefaults(&hbv, hb);
             DkImageRect hbs = {0, 0, 0, hbw, hbh, 1};
@@ -680,8 +698,7 @@ static void present(void) {
         {
             DkImage* hb = 0;
             u32 hbw = 0, hbh = 0;
-            int dkr_hires_bottom(u32 addr, DkImage** img, u32* w, u32* h);
-            if (g_gpu_render && dkr_hires_bottom(bot_addr, &hb, &hbw, &hbh)) {
+            if (bottom_hires(bot_addr, &hb, &hbw, &hbh)) {
                 DkImageView hv;
                 dkImageViewDefaults(&hv, hb);
                 dkImageDescriptorInitialize((DkImageDescriptor*)((u8*)dkMemBlockGetCpuAddr(g_hud_data) + 0x1A0 + 0x20 * slot), &hv, false, false);

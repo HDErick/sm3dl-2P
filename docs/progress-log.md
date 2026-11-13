@@ -7,6 +7,23 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-13 (late night): 2.5x default, steadier pictures, title birds
+
+- Default resolution 2.5x (port menu scale 4): the user found 3x dropping frames and lowering the
+  resolution automatically while assets load. Run182 at 2.5x: no automatic drops, 1-11 late
+  pictures per 5 s.
+- Screen shake in single-screen mode: when a frame had no large picture the output fell back to
+  the native one for a frame. The last large top picture is now held for 100 ms and the last large
+  bottom picture (bottom view, HUD pieces) for 0.2 s (main_nx.c bottom_hires).
+- Title birds (user report "not rendered properly"): console runs 183-187 (60/30 fps, HD on/off)
+  against the probe's reference renderer. The eye is a set of triangles at the front of the bird's
+  one 978-vertex draw, on its 16x16 ETC1 texture at 1F05DC80; the 16x16 texture after it (1F05DD00,
+  all white) is the blink. With HD off at 30 fps the eyes and the blink show as on the reference;
+  the translated vertex shaders match the interpreter on all 3.96 M vertices of the title (checking
+  probe, every vertex). No defect found in still pictures; asked the user for a screenshot.
+- Probe tools: MSR_PIXWATCH="x,y,t0,t1" logs every fragment at a render-target pixel and its draw
+  (vertices, outmap, texture); MSR_TEXLOG=1 logs each new texture's address and hash.
+
 ## 2026-11-14 (night): playtest fixes
 
 - User playtest (dev console run167, album screenshots): map item box Mushroom off centre, ground

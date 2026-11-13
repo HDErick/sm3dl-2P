@@ -187,6 +187,7 @@ void port_menu_init(const char* settings_path) {
     g_set.layout = LAYOUT_BIG_SMALL;
     g_set.clock = CLOCK_STOCK;
     g_set.drs = 1;    // automatic resolution on unless the file says otherwise
+    g_set.scale = 4;  // 2.5x: 3x was too heavy in busy places and when loading (user playtests)
     g_set.hd = 1;     // HD textures on when there is a pack
     g_set.motion = 1; // motion controls on
     g_set.wide = 1;   // widescreen on (single-screen layout)

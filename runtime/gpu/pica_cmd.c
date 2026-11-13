@@ -571,6 +571,7 @@ static void tex_dump(const u32* r) {
         for (unsigned k = 0; k < nseen; k++) if (seen[k] == hs) { dup = 1; break; }
         if (dup || nseen >= 8192) continue;
         seen[nseen++] = hs;
+        if (getenv("MSR_TEXLOG")) { extern u64 sched_now_ns(void); msr_log("texlog: t %.3f %08X %ux%u fmt %u hash %016llX n %u", sched_now_ns() / 1e9, v, w, h, fmt, (unsigned long long)hs, nseen - 1); }
         if (texpack_loaded()) {
             const TexPackEntry* te = texpack_find(g_mem + v, w, h, fmt);
             msr_log("texpack: %08X %ux%u fmt %u %s", v, w, h, fmt, te ? "replaced" : "kept");
