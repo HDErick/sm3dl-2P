@@ -485,7 +485,7 @@ static void aa_draw(const DkImage* img, const DkImageRect* dr, int slot) {
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     load_watch();
-    { extern volatile int dkr_wide; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; }
+    { extern volatile int dkr_wide; extern float msr_wide_aspect; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; msr_wide_aspect = dkr_wide ? 16.f / 15.f : 1.f; }
     if (g_gpu_render) drs_tick();
     port_menu_cheats_apply();   // the cheats, once per refresh
     // only convert the screens when the game showed a new picture on one of them; the menu (open,

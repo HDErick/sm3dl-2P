@@ -219,6 +219,11 @@ PRE_PATCHES = {
     # slider down). Its appear function (F_0012CC84, called at course starts and after the pause
     # menu) returns at once: the guide stays in its hidden first state. A Switch has no 3D screen.
     # sound effects by name (F_002710B8: player, name reference, ...): rumble on some (hle_hid_gsp.c)
+    # widescreen: the top screen's camera projections (F_001E4494, F_001E4588: fovy from the camera,
+    # aspect the constant 400/240, then the frustum the game culls with) get a wider aspect, so the
+    # extra width is really drawn (os/hle_hid_gsp.c msr_wide_aspect, 1 or 16/15)
+    0x1E44B4: ('vmul.f32', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[18]; a_.f *= msr_wide_aspect; c->vfp.s[18] = a_.u; }']),
+    0x1E4614: ('vldr', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[21]; a_.f *= msr_wide_aspect; c->vfp.s[21] = a_.u; }']),
     0x2710B8: ('push', ['{ extern void msr_se_played(u32); msr_se_played(r1); }']),
     0x12CC84: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
     0x16A170: ('str', ['{ extern void msr_world_swap(void); msr_world_swap(); }']),
