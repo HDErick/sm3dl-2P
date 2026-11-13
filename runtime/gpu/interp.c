@@ -142,6 +142,7 @@ static void window_start(void) {
     memcpy(g_start_lut, pica_lut, sizeof pica_lut);
     g_set[g_rec].n = 0;
     g_set_win[g_rec] = ++interp_win_id;
+    { extern u32 pica_vs_written[3]; pica_vs_written[0] = pica_vs_written[1] = pica_vs_written[2] = 0; }
     g_nops = 0;
     g_win_ok = 1;
 }
@@ -205,6 +206,11 @@ void interp_draw_pre(void) {
     if (s->n >= MAX_SNAP) { g_win_ok = 0; return; }
     s->s[s->n].sig = draw_sig();
     vs_used(s->s[s->n].used);
+    {   // and written in this window before the draw: what is left from the last frame's draws (other
+        // objects' data in an indexed shader's range) is not this draw's
+        extern u32 pica_vs_written[3];
+        for (int i = 0; i < 3; i++) s->s[s->n].used[i] &= pica_vs_written[i];
+    }
     memcpy(s->s[s->n].f, g_pica.vs.f, sizeof g_pica.vs.f);
     interp_draw_index = (int)s->n;
     s->n++;
@@ -222,7 +228,7 @@ static float snap_dist(const Snap* a, const Snap* b) {
     float sd = 0, sm = 0;
     const float* x = &a->f[0].x; const float* y = &b->f[0].x;
     for (int i = 0; i < 96 * 4; i++) {
-        if (g_global[i >> 2] || !(b->used[i >> 7] & (1u << ((i >> 2) & 31)))) continue;
+        if (g_global[i >> 2] || !(a->used[i >> 7] & b->used[i >> 7] & (1u << ((i >> 2) & 31)))) continue;
         float u = x[i], v = y[i];
         if (u - u != 0 || v - v != 0) continue;   // NaN or infinite
         sd += fabsf(u - v); sm += fabsf(v);
@@ -351,7 +357,33 @@ static void run_pending(void) {
     {   // a scene change or camera cut: too little in common to blend; no in-between picture
         unsigned m = 0, n = g_set[g_pb].n;
         for (unsigned k = 0; k < n; k++) if (g_match[k] >= 0) m++;
-        if (m * 10 < n * 6) { interp_cuts++; interp_cut_draws += n; interp_cut_nosig += g_nosig; interp_cut_far += g_far; interp_cut_sigfar += g_sigfar; return; }
+        {   // MSR_INTERP_CUT=n (probe): every draw of the n-th in-between frame, its partner and what differs
+            static int want = -2;
+            if (want == -2) want = getenv("MSR_INTERP_CUT") ? atoi(getenv("MSR_INTERP_CUT")) : -3;
+            static int dumped;
+            if ((int)interp_frames == want || (want == -1 && n >= 140 && ((m + g_far) * 10 < n * 6 || m * 10 < n * 2) && interp_frames > (unsigned)atoi(getenv("MSR_INTERP_AFTER") ? getenv("MSR_INTERP_AFTER") : "0") && dumped++ < 2)) {
+                SnapSet* A = &g_set[g_pa]; SnapSet* B = &g_set[g_pb];
+                msr_log("interpcut: A %u draws, B %u draws", A->n, B->n);
+                for (unsigned k = 0; k < B->n; k++) {
+                    int t = g_match[k];
+                    msr_log("interpcut: B%u sig %016llX used %08X%08X%08X match %d", k, (unsigned long long)B->s[k].sig, B->s[k].used[2], B->s[k].used[1], B->s[k].used[0], t);
+                    // the same index in A, and what differs
+                    unsigned j = k < A->n ? k : A->n - 1;
+                    char buf[1500]; int q = 0;
+                    for (int r = 0; r < 96 && q < 1300; r++) {
+                        const float* x = &A->s[j].f[r].x; const float* y = &B->s[k].f[r].x;
+                        if (!memcmp(x, y, 16)) continue;
+                        q += snprintf(buf + q, sizeof buf - q, " c%d(%.4g,%.4g,%.4g,%.4g|%.4g,%.4g,%.4g,%.4g)", r, x[0], x[1], x[2], x[3], y[0], y[1], y[2], y[3]);
+                    }
+                    msr_log("interpcut:   vs A%u sig %016llX:%s", j, (unsigned long long)A->s[j].sig, buf);
+                }
+            }
+        }
+        // Draws whose partner is only too different (particle batches whose instances come in another
+        // order each frame, World 2-2's fireflies) are drawn as in B and still count as present: the
+        // frame is left out when draws with no partner at all dominate (a scene change) or under a
+        // fifth blend. At a camera cut every pair is far, nothing blends, and the picture is B's.
+        if ((m + g_far) * 10 < n * 6 || m * 10 < n * 2) { interp_cuts++; interp_cut_draws += n; interp_cut_nosig += g_nosig; interp_cut_far += g_far; interp_cut_sigfar += g_sigfar; return; }
     }
     static Pica* live;
     static float (*live_lut)[256][2];

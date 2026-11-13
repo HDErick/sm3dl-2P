@@ -69,19 +69,22 @@ volatile unsigned msr_scene_changes;
 // CourseList.byml, kept in memory once loaded), so a save with World 1 open reaches the other
 // worlds' courses: 1-1 loads world N's first course and so on. Done when F_0016A114 is about to
 // read the table (0x16A170), which copies what it needs. Probe: MSR_WORLD_SWAP=N; Switch:
-// world_swap.txt holding N in the game folder. Looked for at each scene change until found.
-static int g_swap = -1;
+// world_swap.txt holding N in the game folder. "N a b" instead swaps only World 1's 1-1 and 1-2
+// slots with world N's slots a and b (0 is the start pipe, 1 the first course, 7 the castle or
+// airship), for courses a save cannot reach on the map: "9 3 7" the final world's lava course and
+// last castle. Looked for at each scene change until found.
+static int g_swap = -1, g_sa, g_sb;
 void msr_world_swap(void) {
     if (g_swap < 0) {
         g_swap = 0;
 #ifdef __SWITCH__
         FILE* f = fopen("sdmc:/switch/sm3dl/world_swap.txt", "r");
-        if (f) { if (fscanf(f, "%d", &g_swap) != 1) g_swap = 0; fclose(f); }
+        if (f) { if (fscanf(f, "%d %d %d", &g_swap, &g_sa, &g_sb) < 1) g_swap = 0; fclose(f); }
 #else
         const char* e = getenv("MSR_WORLD_SWAP");
-        if (e) g_swap = atoi(e);
+        if (e && sscanf(e, "%d %d %d", &g_swap, &g_sa, &g_sb) < 1) g_swap = 0;
 #endif
-        if (g_swap) msr_receipt("test: World 1's courses swapped with world %d's once the course table is loaded", g_swap);
+        if (g_swap) msr_receipt("test: World 1's courses swapped with world %d's (slots %d, %d) once the course table is loaded", g_swap, g_sa, g_sb);
     }
     if (g_swap < 2) return;
     // the BYML header: "YB", version 1, key table 0x10, string table 0x70, root 0xD94
@@ -98,7 +101,10 @@ void msr_world_swap(void) {
         u32 c1 = a + rd32(a + rd32(vo) + 8), cn = a + rd32(a + rd32(vo + 4 * (g_swap - 1)) + 8);   // each world's Course array
         u32 n1 = rd32(c1) >> 8, nn = rd32(cn) >> 8, done = 0;
         for (u32 k = 0; k < n1 && k < nn; k++) {
-            u32 d1 = a + rd32(c1 + 4 + ((n1 + 3) & ~3u) + 4 * k), dn = a + rd32(cn + 4 + ((nn + 3) & ~3u) + 4 * k);
+            u32 kn = k;   // world N's slot paired with World 1's slot k
+            if (g_sa > 0) { if (k == 1) kn = (u32)g_sa; else if (k == 2 && g_sb > 0) kn = (u32)g_sb; else continue; }
+            if (kn >= nn) continue;
+            u32 d1 = a + rd32(c1 + 4 + ((n1 + 3) & ~3u) + 4 * k), dn = a + rd32(cn + 4 + ((nn + 3) & ~3u) + 4 * kn);
             u32 m1 = rd32(d1) >> 8, mn = rd32(dn) >> 8;
             for (u32 i = 0; i < m1; i++)
                 for (u32 j = 0; j < mn; j++) {

@@ -29,10 +29,9 @@ with deko3d. You need your own copy of the game.
 
 Known issues:
 
-- Every world's first two courses have been tried (Worlds 2-8 and S1-S8 through a test option),
-  but only World 1 has been played through; World 8's last castle world is untried.
-- World 2-2 (and perhaps other courses) shows the game's 30 pictures a second with Frame rate
-  60: their in-between pictures are left out.
+- Every world's first two courses, every castle and airship and the final castle have been loaded
+  and tried briefly (a test option), but only World 1 has been played through; the boss fights at
+  the castles' ends are untried.
 
 ## 60 pictures a second
 

@@ -42,6 +42,7 @@ static Vec4 unpack_f24x4(const u32* w) {
     return r;
 }
 
+u32 pica_vs_written[3];   // vertex float uniforms written since interp.c last cleared it (its window start)
 static void uniform_word(ShaderUnit* u, u32 word) {
     u->f_stage[u->f_pos++] = word;
     if (u->f_pos < (u->f_wide ? 4u : 3u)) return;
@@ -54,7 +55,10 @@ static void uniform_word(ShaderUnit* u, u32 word) {
         if (n++ < 20) msr_log("pica: uniform c%u is NaN from %s words %08X %08X %08X %08X", u->f_index,
                               u->f_wide ? "f32" : "f24", u->f_stage[0], u->f_stage[1], u->f_stage[2], u->f_stage[3]);
     }
-    if (u->f_index < 96) u->f[u->f_index] = v;
+    if (u->f_index < 96) {
+        u->f[u->f_index] = v;
+        if (u == &g_pica.vs) pica_vs_written[u->f_index >> 5] |= 1u << (u->f_index & 31);
+    }
     u->f_index++;
 }
 

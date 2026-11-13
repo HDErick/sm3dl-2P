@@ -17,13 +17,23 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 - Console, worlds 2-8 and S1-S3 (runs 098-115, the user's save restored after each): every course
   loads and plays, no errors; 2-1 castle, 2-2 dungeon, 3-1 desert, 3-2, 4-1, Mystery Box, 5-1,
   6-1, 6-2 pyramid, 7, 8 and the special worlds; 80+ fragment shaders new to the pack compiled.
-- World 2-2 (CavePatanStage): the in-between frames are left out almost every frame (about 150 a
-  5 s): 60% of the draws are 'too different' from their partner. New report lines ("left out: ...",
-  "too different, by register: ...") show c62 and its neighbours: these shaders read their
-  constants by address register (bone palettes), and the same draw at the same place holds other
-  matrices in the next frame. Leaving frame-wide constants out and comparing only the constants a
-  shader can read (interp.c vs_used, g_global) did not change it. Open: 2-2 shows 30 pictures a
-  second with Frame rate 60 (the game's own speed, no stutter).
+- World 2-2 (CavePatanStage) at 60: its in-between frames were left out almost every frame (about
+  150 a 5 s). Probe dumps (MSR_INTERP_CUT=n or -1 with MSR_INTERP_AFTER=frame: every draw of one
+  frame, its partner and the constants that differ) showed two things. (1) The level's shaders
+  read constants by address register, and c62/c63 still held the last frame's firefly positions
+  from the previous frame's last draws: the distance now only counts constants the shader can
+  read (interp.c vs_used, from its entry point; from the base up when indexed) that both frames
+  wrote in the window before the draw (pica_cmd.c pica_vs_written). Probe: 11 -> 105 in-between
+  frames in 2-2. (2) The particle batches (stride-9 per-instance constants: c8/c9, c17/c18, ...)
+  come in another order each frame and never pair. Such 'too different' draws are now drawn as in
+  B and still count as present: a frame is left out when draws with no same-signature partner
+  dominate or under a fifth blend (a camera cut makes every pair far, nothing blends: B's picture).
+  Probe: in-between pictures in 2-2 look right; console run142: 2-2 147-148 of 150 shown per 5 s,
+  0-2 left out (was ~150 left out); 2-1 as before.
+- Castles: "N a b" form of world_swap.txt (World 1's two open slots take world N's slots a, b).
+  Console runs 125-141: the final world's lava course and last castle ("9 3 7", with its opening
+  scene), and every castle or airship of Worlds 2-8 and S1-S8 ("N 1 7"): all load and play, no
+  errors. The boss rooms at their ends are past what a scripted walk reaches.
 - Load log: only half seconds with 4 or more reads.
 - File select "New Game" fixed. The file buttons' state byte (+0xC: 0 NewWait, 1 PlayWait, 4
   CopyWait; F_00264954) comes from "is this file new" (F_00264D18 = not F_0026B48C(record +0x20)):
