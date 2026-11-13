@@ -26,8 +26,9 @@ with deko3d. You need your own copy of the game.
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
 | Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen; file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
 | 3D | The 3D mode buttons a course shows at its start (touched on a 3DS) are left out |
-| Widescreen | Single-screen layout: 16:9; the game's own cameras get the wider view (and cull with it), the 2D interface keeps its shape (port menu, on by default) |
-| Smooth edges | FXAA on the top screen's picture (port menu, on by default) |
+| Widescreen | Single-screen layout: 16:9, every top-screen draw squeezed into the picture the output stretches (port menu, on by default); objects right at the new edges can appear late, as the game culls with its own view |
+| Smooth edges | FXAA on the top screen's picture (port menu, on by default); textures get mip levels (made on the GPU) where the game samples with them, so floors far away do not shimmer |
+| Sharp menus | In single-screen mode the bottom screen (file select, pause menu, dialogs) is shown from the 3D screen's large picture |
 | Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted) |
 | Rumble | On damage, a life lost, ground pounds, breaking blocks, explosions, stomps and kicked shells, while you are playing (port menu) |
 | HOME menu | The game is suspended while away and continues as before |
@@ -109,7 +110,7 @@ shown.
 | --- | --- |
 | Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x, smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: motion, rumble, button mapping) |
 | ZR | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
-| Right stick click | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it; it goes away 5 s after the last use |
+| Right stick held in (half a second) | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it, ZL touches; it goes away 5 s after the last use |
 | ZL | Single screen: touches where the pointer is |
 | Minus (tap) | Single screen: pauses (the game's Start); otherwise Select |
 | Right stick click | Other layouts: the next screen layout (when no 3DS button is mapped to it) |

@@ -340,6 +340,8 @@ void dkr_gpu_times(unsigned* draw_ms, unsigned* vram_ms, unsigned* other_ms) {
 // sum larger than normal; the shares are what counts.
 #define PROF_MAX 20000
 float dkr_aniso = 4.0f;   // HD replacements' anisotropic filtering (gpu_aniso.txt for tests)
+unsigned g_main_cam_draws, g_other_draws;   // widescreen: top draws matched to a main camera, and the rest
+void dkr_wide_stats(unsigned* m, unsigned* o) { *m = g_main_cam_draws; *o = g_other_draws; g_main_cam_draws = g_other_draws = 0; }
 volatile int dkr_wide;    // widescreen on (main_nx.c: the single-screen layout and the port menu's Widescreen)
 extern int interp_replaying;
 static DkMemBlock g_prof_mem;
@@ -463,6 +465,7 @@ static void kernel(int k, const u32 q[16], u32 n, const DkImage* src, const DkIm
         dkImageViewDefaults(&iv, src ? src : dst);
         dkImageDescriptorInitialize(&id[0], &iv, false, false);
         dkImageViewDefaults(&iv, dst ? dst : src);
+        iv.mipLevelCount = 1;   // a texture's level 0 (its other levels come from tex_mips)
         dkImageDescriptorInitialize(&id[1], &iv, false, false);
         DkSampler smp;
         dkSamplerDefaults(&smp);
@@ -783,6 +786,7 @@ typedef struct {
     const TexPackEntry* rep_e;   // its HD replacement (gpu/texpack.c), looked up when its bytes change
     int rep_idx;
     unsigned rep_gen;
+    int levels;   // mip levels of img (made on the GPU from level 0, tex_mips)
     DkImage img;
 } Tex;
 
@@ -881,10 +885,16 @@ static void tex_create(Tex* t, u32 w, u32 h) {
     DkImageLayoutMaker lm;
     DkImageLayout lay;
     dkImageLayoutMakerDefaults(&lm, g_dev);
-    lm.flags = DkImageFlags_UsageLoadStore;   // VRAM textures are decoded into it by a compute shader
+    lm.flags = DkImageFlags_UsageLoadStore | DkImageFlags_Usage2DEngine;   // decoded into by a compute shader (VRAM textures); mip levels by blits
     lm.format = DkImageFormat_RGBA8_Unorm;
     lm.dimensions[0] = w;
     lm.dimensions[1] = h;
+    // a full mip chain: where the game samples with mip levels (a textured floor far away) the
+    // shimmer of one level is gone
+    int levels = 1;
+    for (u32 m = w > h ? w : h; m > 1 && levels < 11; m >>= 1) levels++;
+    lm.mipLevels = levels;
+    t->levels = levels;
     dkImageLayoutInitialize(&lay, &lm);
     u32 off = img_alloc_in(&g_tex_pos, IMG_SIZE, &lay);
     if (off == ~0u) {   // out of texture memory: drop every texture and start again
@@ -894,6 +904,25 @@ static void tex_create(Tex* t, u32 w, u32 h) {
         off = img_alloc_in(&g_tex_pos, IMG_SIZE, &lay);
     }
     dkImageInitialize(&t->img, &lay, g_img, off);
+}
+
+// Each mip level from the one before, halved with a linear filter (the copy engine), after level 0
+// was decoded.
+static void tex_mips(Tex* t) {
+    if (t->levels <= 1) return;
+    gpu_barrier();
+    for (int l = 1; l < t->levels; l++) {
+        DkImageView a, b;
+        dkImageViewDefaults(&a, &t->img);
+        a.mipLevelOffset = (u32)(l - 1); a.mipLevelCount = 1;
+        dkImageViewDefaults(&b, &t->img);
+        b.mipLevelOffset = (u32)l; b.mipLevelCount = 1;
+        u32 sw = t->w >> (l - 1), sh = t->h >> (l - 1), dw = t->w >> l, dh = t->h >> l;
+        DkImageRect sr = {0, 0, 0, sw ? sw : 1, sh ? sh : 1, 1}, dr = {0, 0, 0, dw ? dw : 1, dh ? dh : 1, 1};
+        dkCmdBufBlitImage(g_cmd, &a, &sr, &b, &dr, DkBlitFlag_FilterLinear, 0);
+        GPU_WORK();
+        gpu_barrier();
+    }
 }
 
 static Tex* g_tex_last;   // the cache entry tex_get just returned (0 for a shadow texture)
@@ -934,6 +963,7 @@ static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
         hit->checked_frame = g_frame;
         u32 q[16] = {v - VRAM_BASE, w, h, fmt};
         kernel(K_TEXDECODE, q, w * h, 0, &hit->img);
+        tex_mips(hit);
         hit->rep_e = texpack_loaded() ? texpack_find(g_mem + v, w, h, fmt) : 0;
         hit->rep_gen = ~0u;
         g_tex_last = hit;
@@ -964,8 +994,10 @@ static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
     dkImageViewDefaults(&iv, &hit->img);
     DkCopyBuf cb = {g_dyn_gpu + off, 0, 0};
     DkImageRect r = {0, 0, 0, w, h, 1};
+    iv.mipLevelCount = 1;
     dkCmdBufCopyBufferToImage(g_cmd, &cb, &iv, &r, 0);
     GPU_WORK();
+    tex_mips(hit);
     hit->rep_e = texpack_loaded() ? texpack_find(g_mem + v, w, h, fmt) : 0;
     hit->rep_gen = ~0u;
     g_tex_last = hit;
@@ -1313,6 +1345,15 @@ static int dk_draw_inner(int indexed) {
             u32 par = r[k_texregs[u][2]];
             smp.magFilter = (par >> 1) & 1 ? DkFilter_Linear : DkFilter_Nearest;
             smp.minFilter = (par >> 2) & 1 ? DkFilter_Linear : DkFilter_Nearest;
+            {   // the game's own mip settings (LOD register: max level in bits 16-19; parameter bit 24
+                // the mip filter): levels made by tex_mips, up to that max level
+                static const u32 k_lodreg[3] = {0x84, 0x94, 0x9C};
+                u32 maxl = (r[k_lodreg[u]] >> 16) & 0xF;
+                if (maxl && !tex_mip[u]) {
+                    smp.mipFilter = (par >> 24) & 1 ? DkMipFilter_Linear : DkMipFilter_Nearest;
+                    smp.lodClampMax = (float)maxl;
+                }
+            }
             if (tex_mip[u]) {   // HD replacement: trilinear and some anisotropy for its larger levels
                 smp.minFilter = DkFilter_Linear;
                 smp.mipFilter = DkMipFilter_Linear;
@@ -1401,7 +1442,10 @@ phase_c:
         if (pvy == 0 && 2 * pvh > 319.5f && 2 * pvh < 320.5f) wide_top = 0;   // the bottom screen
         wide_part = wide_top && (pvy != 0 || 2 * pvh < 399.5f);
     }
-    if (wide_top && !wide_part) { float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); }
+    // every other draw into the top screen is squeezed in its vertex shader (the game's own view is
+    // not widened: widening the cameras left icons drawn with them, the map's item box Mushroom, and
+    // other cameras' draws out of place)
+    if (wide_top && !wide_part) { float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); vs.base[1] = (r[0x107] & 1) ? 0 : 1; }
     for (int k = 0; k < 16; k++) {
         vs.attr[k][0] = vsrc[k].mode;
         vs.attr[k][1] = vsrc[k].offset;
@@ -1597,6 +1641,12 @@ static volatile u32 g_hires_addr[HIRES_N];
 static u32 g_hires_bytes[HIRES_N];               // the framebuffer's size (2 bytes a pixel in SM3DL, 3 in MSR)
 static u32 g_hires_next;
 static unsigned g_hires_made;
+// The bottom screen: the game draws it into the top screen's 240 x 400 target (a 320-wide viewport,
+// after the top picture went out) and transfers 240 x 320 of it (in 019000F0, out 014000F0, flags
+// 2004, from 80 rows in); its large picture (for the single screen's menus at full size).
+static DkImage g_hiresb_img[2];
+static volatile u32 g_hiresb_addr[2];
+static u32 g_hiresb_next;
 static void hires_setup(void) {
     if (g_hires_scale == g_scale) return;
     g_hires_scale = g_scale;
@@ -1612,13 +1662,57 @@ static void hires_setup(void) {
     dkImageLayoutInitialize(&lay, &lm);
     u32 a = dkImageLayoutGetAlignment(&lay), size = ((u32)dkImageLayoutGetSize(&lay) + a - 1) & ~(a - 1);
     for (int k = 0; k < HIRES_N; k++) dkImageInitialize(&g_hires_img[k], &lay, g_hires_mem, k * size);
+    g_hiresb_addr[0] = g_hiresb_addr[1] = 0;
+    lm.dimensions[0] = 320 * g_scale / 2;
+    dkImageLayoutInitialize(&lay, &lm);
+    u32 ab = dkImageLayoutGetAlignment(&lay), sizeb = ((u32)dkImageLayoutGetSize(&lay) + ab - 1) & ~(ab - 1);
+    u32 base = (HIRES_N * size + ab - 1) & ~(ab - 1);
+    for (int k = 0; k < 2; k++) dkImageInitialize(&g_hiresb_img[k], &lay, g_hires_mem, base + k * sizeb);
 }
 static volatile int g_dump_req;
 static void dump_all(Surf* src, int slot);
 unsigned dkr_hires_why[4];   // pictures not made large: transfer shape, no scaled target, target not current
 static void hires_capture(const u32* d, u32 outb) {
     // a whole 240 x 400 picture, not shrunk, tiled in and linear out (flags bits 1 and 5 clear)
+    {   // the first transfer shapes seen (for the bottom screen's large picture)
+        static u32 seen[8][3];
+        static int ns;
+        int k;
+        for (k = 0; k < ns; k++) if (seen[k][0] == d[2] && seen[k][1] == d[3] && seen[k][2] == d[4]) break;
+        if (k == ns && ns < 8) {
+            seen[ns][0] = d[2]; seen[ns][1] = d[3]; seen[ns][2] = d[4]; ns++;
+            msr_receipt("gpu: display transfer %08X -> %08X, in %08X out %08X flags %08X", d[0], d[1], d[2], d[3], d[4]);
+        }
+    }
     if (g_scale == 2) return;
+    if (!((d[4] >> 24) & 3) && !(d[4] & 0x22) && d[2] == 0x019000F0 && d[3] == 0x014000F0) {   // the bottom screen: 320 of a 240 x 400 target (flag 4, crop)
+        Surf* sb = 0;
+        for (int k = 0; k < MAX_SURF; k++) {
+            Surf* s = &g_surf[k];
+            // the top screen's own target: the bottom screen is drawn in its 320 rows from y 0, which
+            // are memory rows 80 to 400 (the transfer starts 80 rows in)
+            if (s->used && !s->depth && s->scaled && s->w == 240 && s->h == 400 && d[0] == s->addr + 80 * 240 * k_bpp[s->fmt]) { sb = s; break; }
+        }
+        static int told;
+        if (told < 3) {
+            told++;
+            msr_receipt("gpu: bottom screen transfer from %08X: %s", d[0], sb ? "a scaled target, made large" : "no scaled target there");
+            for (int k = 0; k < MAX_SURF; k++) {
+                Surf* s = &g_surf[k];
+                if (s->used && d[0] + 240 * 400 * 2 > s->addr && s->addr + s->bytes > d[0] - 0x40000)
+                    msr_receipt("gpu:   surface %08X %ux%u fmt %u depth %d scaled %d bytes %X", s->addr, s->w, s->h, s->fmt, s->depth, s->scaled, s->bytes);
+            }
+        }
+        if (!sb || sb->cpu_dirty || sb->clear_pending) return;
+        hires_setup();
+        int sl = g_hiresb_addr[0] == d[1] ? 0 : g_hiresb_addr[1] == d[1] ? 1 : (int)(g_hiresb_next++ & 1);
+        g_hiresb_addr[sl] = 0;
+        u32 q[16] = {d[4] & 1};
+        q[12] = sb->sw; q[13] = 320 * g_scale / 2;
+        kernel(K_HIRES, q, sb->sw * q[13], &sb->img, &g_hiresb_img[sl]);
+        g_hiresb_addr[sl] = d[1];
+        return;
+    }
     if (((d[4] >> 24) & 3) || (d[4] & 0x22) || d[2] != 0x019000F0 || d[3] != 0x019000F0) { dkr_hires_why[0]++; return; }
     Surf* src = 0;
     for (int k = 0; k < MAX_SURF; k++) {
@@ -1648,6 +1742,10 @@ static void hires_written(u32 a, u32 n) {
     for (int k = 0; k < HIRES_N; k++) {
         u32 f = g_hires_addr[k];
         if (f && a < f + g_hires_bytes[k] && f < a + n) g_hires_addr[k] = 0;
+    }
+    for (int k = 0; k < 2; k++) {
+        u32 f = g_hiresb_addr[k];
+        if (f && a < f + 240 * 320 * 4 && f < a + n) g_hiresb_addr[k] = 0;
     }
 }
 // Pictures of the renderer's own images, for finding what goes wrong at a larger size: both sticks
@@ -1707,6 +1805,12 @@ int dkr_hires_top(u32 addr, DkImage** img, u32* w, u32* h) {
             *h = 240 * g_hires_scale / 2;
             return 1;
         }
+    return 0;
+}
+int dkr_hires_bottom(u32 addr, DkImage** img, u32* w, u32* h) {
+    if (g_hires_scale == 2 || g_scale != g_hires_scale) return 0;
+    for (int k = 0; k < 2; k++)
+        if (g_hiresb_addr[k] == addr) { *img = &g_hiresb_img[k]; *w = 320 * g_hires_scale / 2; *h = 240 * g_hires_scale / 2; return 1; }
     return 0;
 }
 unsigned dkr_hires_count(void) { unsigned n = g_hires_made; g_hires_made = 0; return n; }
@@ -2389,7 +2493,7 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     dkMemBlockMakerDefaults(&mm, dev, IMG_SIZE);
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_img = dkMemBlockCreate(&mm);
-    dkMemBlockMakerDefaults(&mm, dev, 16u << 20);   // the scaler's top screen pictures: 4 at 1200 x 720 at most
+    dkMemBlockMakerDefaults(&mm, dev, 24u << 20);   // the scaler's pictures: 4 top ones at 1200 x 720 and 2 bottom ones at 960 x 720 at most
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_hires_mem = dkMemBlockCreate(&mm);
     {   // render target compression, unless sdmc:/switch/sm3dl/no_compress exists

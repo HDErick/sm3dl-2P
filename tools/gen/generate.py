@@ -226,10 +226,17 @@ PRE_PATCHES = {
     # Switch with the Mii data on, at the pause menu's "Return to course selection?": the walk stops
     # at a node outside game memory instead of crashing (logged once).
     0x2B68B0: ('ldrb', ['{ if (r4 < 0x100000u || r4 >= 0x20000000u) { extern void msr_bad_node(u32, u32); msr_bad_node(r4, r5); goto L_002B68F8; } }']),
+    # ... and the projection they built (on the stack, before F_00295850 copies it into the camera):
+    # the renderer tells the main cameras' draws from other 3D draws by it (widescreen)
+    0x1E450C: ('add', ['{ extern void msr_main_proj_set(int, u32); msr_main_proj_set(0, r13 + 8u); }']),
+    0x1E4704: ('add', ['{ extern void msr_main_proj_set(int, u32); msr_main_proj_set(1, r13 + 0x60u); }']),
     0x1E44B4: ('vmul.f32', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[18]; a_.f *= msr_wide_aspect; c->vfp.s[18] = a_.u; }']),
     0x1E4614: ('vldr', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[21]; a_.f *= msr_wide_aspect; c->vfp.s[21] = a_.u; }']),
     0x2710B8: ('push', ['{ extern void msr_se_played(u32); msr_se_played(r1); }']),
     0x12CC84: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
+    # The other 3D guide layout (Guide3D, made by F_0031095C, shown on courses' starts): its appear
+    # (F_0031088C, vtable 0x3D35B8 [1]) returns at once too; users check its alive flag first.
+    0x31088C: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
     0x16A170: ('str', ['{ extern void msr_world_swap(void); msr_world_swap(); }']),
     0x154E78: ('bl', ['{ extern void msr_fc_warm(int); msr_fc_warm(1); }']),
     0x154E7C: ('cmp', ['{ extern void msr_fc_warm(int); msr_fc_warm(0); }']),

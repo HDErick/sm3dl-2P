@@ -489,7 +489,7 @@ static void aa_draw(const DkImage* img, const DkImageRect* dr, int slot) {
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     load_watch();
-    { extern volatile int dkr_wide; extern float msr_wide_aspect; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; static int noasp = -1; if (noasp < 0) { struct stat st_; noasp = stat(DIR "/no_wide_aspect", &st_) == 0; if (noasp) msr_receipt("test: widescreen camera aspect off (no_wide_aspect)"); } msr_wide_aspect = dkr_wide && !noasp ? 16.f / 15.f : 1.f; }
+    { extern volatile int dkr_wide; extern float msr_wide_aspect; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; static int noasp = -1; if (noasp < 0) { struct stat st_; noasp = stat(DIR "/no_wide_aspect", &st_) == 0; if (noasp) msr_receipt("test: widescreen camera aspect off (no_wide_aspect)"); } msr_wide_aspect = 1.f; (void)noasp; }   // the camera aspect patch stays off (see dk_pica.c)
     if (g_gpu_render) drs_tick();
     port_menu_cheats_apply();   // the cheats, once per refresh
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
@@ -621,7 +621,18 @@ static void present(void) {
         if (g_set.aa) { dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image); aa_draw(&g_scr[0], &td, slot); }
         else dkCmdBufBlitImage(g_cmd, &sv[0], &ts, &fbv, &td, DkBlitFlag_FilterLinear, 0);
     }
-    if (br.w) dkCmdBufBlitImage(g_cmd, &sv[1], &bs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
+    if (br.w) {   // the bottom screen: its large picture when the scaler made one (sharper menus)
+        DkImage* hb = 0;
+        u32 hbw = 0, hbh = 0;
+        int dkr_hires_bottom(u32 addr, DkImage** img, u32* w, u32* h);
+        if (g_gpu_render && dkr_hires_bottom(bot_addr, &hb, &hbw, &hbh)) {
+            DkImageView hbv;
+            dkImageViewDefaults(&hbv, hb);
+            DkImageRect hbs = {0, 0, 0, hbw, hbh, 1};
+            dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image);
+            dkCmdBufBlitImage(g_cmd, &hbv, &hbs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
+        } else dkCmdBufBlitImage(g_cmd, &sv[1], &bs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
+    }
     int hud = g_set.layout == LAYOUT_TOP_ONLY && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;
     if (hud || (br.w && g_ptr_view)) {
         // single-screen mode: the course HUD's pieces of the bottom screen over the top one: the bar
@@ -1370,6 +1381,7 @@ int main(int argc, char** argv) {
                             g_set.sync == 0 ? "Safe" : g_set.sync == 1 ? "Fewer waits" : "Lean");
                 unsigned dkr_ez_stats(void);
                 msr_receipt("  early depth: %u draws", dkr_ez_stats());
+                { void dkr_wide_stats(unsigned*, unsigned*); unsigned wm, wo; dkr_wide_stats(&wm, &wo); if (wm || wo) msr_receipt("  widescreen: %u top 3D/2D draws from the main cameras, %u others (squeezed)", wm, wo); }
                 void dkr_vram_stats(unsigned* out);
                 unsigned vo[9];
                 dkr_vram_stats(vo);

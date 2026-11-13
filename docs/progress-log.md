@@ -6,6 +6,31 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+
+## 2026-11-14 (night): playtest fixes
+
+- User playtest (dev console run167, album screenshots): map item box Mushroom off centre, ground
+  shimmer, the "3D" buttons at 1-1's start, bottom screen with the pointer at a course start.
+- Widescreen back to the shader squeeze for every top draw (base.x 15/16): widening the cameras
+  (aspect patch, now inert: msr_wide_aspect stays 1) left draws with the main projection but in the
+  interface (the Mushroom; matched by their projection rows, then by depth test, neither enough)
+  out of place. Edge rule: an orthographic vertex at |y| >= 0.97 stays, and a 3D one without the
+  depth test (base.y; the course intro's letterbox bars, drawn with a perspective camera). Bottom-
+  screen draws (viewport 320 at 0) and partial-viewport draws handled as before. Console r3l:
+  Mushroom centred, bars full width.
+- Sharp menus: the bottom screen is drawn into the top screen's scaled 240x400 target (rows 80-400
+  in memory) and transferred from 80 rows in (in 019000F0, out 014000F0, flags 2004): its large
+  picture is now made from that target too (K_HIRES with 320 rows; dkr_hires_bottom) and shown in
+  single-screen mode. Console r3j: file select and pause menu sharp.
+- Mip levels: every texture image has a full mip chain, made on the GPU by blits after each decode
+  (tex_mips); where the game samples with mips (LOD register max level, parameter bit 24 the mip
+  filter) the sampler uses them, up to that level. Against the ground shimmer.
+- Second 3D guide (Guide3D, F_0031095C; appear F_0031088C) also returns at once.
+- Pointer: holding the right stick in 0.4 s toggles it (a quick click while moving the stick did);
+  logged ("pointer toggled").
+- Item box cheat: refilled only at the next course (the box's display follows the game's stocking
+  routine, F_0018AD6C, not the value); open.
+
 ## 2026-11-13 (night 3): widescreen in the game's cameras, resolution rule, Miis
 
 - Widescreen culling: the top screen's camera projections are built in F_001E4494 and F_001E4588

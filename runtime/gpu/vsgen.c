@@ -437,7 +437,7 @@ char* vsgen_glsl(const VsConfig* cfg, const char** why) {
         oi++;
     }
     put(&o, "    v_color = col; v_uv01 = uv01; v_uv2w = uv2w; v_quat = quat; v_view = view;\n");
-    put(&o, "    { float wk = uintBitsToFloat(base.x); if (wk != 0.0 && abs(pos.w - 1.0) <= 0.0001 && abs(pos.y) < 0.999) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's 2D draws keep their shape in the wider picture (its 3D cameras are widened in the game); a vertex at the screen's edge stays there\n");
+    put(&o, "    { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001, e_ = abs(pos.y) >= 0.97 * abs(pos.w); if (wk != 0.0 && !(e_ && (o_ || base.y != 0u))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider, squeezed into the same picture; an orthographic vertex at the screen's edge stays there, a 3D one too without the depth test (base.y: letterbox bars)\n");
     put(&o, "    gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);\n");
     put(&o, "}\n");
     free(t.body.s);

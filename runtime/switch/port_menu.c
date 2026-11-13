@@ -401,18 +401,23 @@ u32 port_menu_input(u64 held) {
     {   // right stick click: the next screen layout, or in single screen the touch pointer (on release, and not when the left stick was
         // pressed with it, which is the screenshot; not when a 3DS button is mapped to it)
         static int rs_down, rs_spoiled;
+        static unsigned long long rs_since;
         int bound = 0;
         for (int k = 0; k < NBIND; k++) if (g_set.bind[k] == HidNpadButton_StickR) bound = 1;
         if (held & HidNpadButton_StickR) {
-            if (!rs_down) { rs_down = 1; rs_spoiled = 0; }
+            if (!rs_down) { rs_down = 1; rs_spoiled = 0; rs_since = now; }
             if (held & HidNpadButton_StickL) rs_spoiled = 1;
         } else if (rs_down) {
             rs_down = 0;
-            if (!rs_spoiled && !bound && g_set.layout == LAYOUT_TOP_ONLY) {
-                // single screen: the click shows or hides the touch pointer (main_nx.c); the layout
-                // is changed in the menu there
-                extern volatile int g_ptr_toggle;
-                g_ptr_toggle = 1;
+            if (g_set.layout == LAYOUT_TOP_ONLY) {
+                // single screen: holding the stick in (0.4 s) shows or hides the touch pointer
+                // (main_nx.c); a quick click, easy to make while moving the stick, does nothing; the
+                // layout is changed in the menu there
+                if (!rs_spoiled && !bound && now - rs_since >= 400000000ull) {
+                    extern volatile int g_ptr_toggle;
+                    g_ptr_toggle = 1;
+                    msr_receipt("single screen: right stick held, pointer toggled");
+                }
             } else if (!rs_spoiled && !bound) {
                 g_set.layout = (g_set.layout + 1) % LAYOUT_COUNT;
                 save();
