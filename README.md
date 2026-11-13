@@ -31,7 +31,7 @@ Known issues:
 
 - Every world's first two courses have been tried (Worlds 2-8 and S1-S8 through a test option),
   but only World 1 has been played through; World 8's last castle world is untried.
-- World 2-2 (and a few other dungeon courses) show the game's 30 pictures a second with Frame rate
+- World 2-2 (and perhaps other courses) shows the game's 30 pictures a second with Frame rate
   60: their in-between pictures are left out.
 
 ## 60 pictures a second
