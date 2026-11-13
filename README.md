@@ -27,7 +27,7 @@ with deko3d. You need your own copy of the game.
 | Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen; file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
 | 3D | The 3D mode buttons a course shows at its start (touched on a 3DS) are left out |
 | Widescreen | Single-screen layout: 16:9, every top-screen draw squeezed into the picture the output stretches (port menu, on by default); objects right at the new edges can appear late, as the game culls with its own view |
-| Smooth edges | FXAA on the top screen's picture (port menu, on by default); textures get mip levels (made on the GPU) where the game samples with them, so floors far away do not shimmer |
+| Smooth edges | FXAA on the top screen's picture (port menu, on by default); textures get mip levels (made on the GPU) where the game samples with them, against shimmer on distant floors |
 | Sharp menus | In single-screen mode the bottom screen (file select, pause menu, dialogs) is shown from the 3D screen's large picture |
 | Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted) |
 | Rumble | On damage, a life lost, ground pounds, breaking blocks, explosions, stomps and kicked shells, while you are playing (port menu) |
