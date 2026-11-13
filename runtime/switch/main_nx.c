@@ -382,6 +382,27 @@ static DkMemBlock g_out_mem;   // top-screen pictures shown from the scaler's pi
 static unsigned g_late_total;   // pictures shown late since start
 static u64 g_drs_ns[7];
 static unsigned g_drs_changes;
+// Load log: every scene change with its time, then each half second with file reads in it (the game
+// threads' busy share, reads and their time), to see what a loading screen waits for.
+static void load_watch(void) {
+    extern volatile unsigned msr_scene_changes;
+    extern volatile u64 msr_sched_idle_ns;
+    extern unsigned long long msr_fs_read_ns, msr_fs_bytes;
+    extern unsigned msr_fs_reads;
+    static u64 start, t0, idle0, rns0, by0;
+    static unsigned sc0, rd0;
+    u64 now = msr_now_ns();
+    if (!start) start = t0 = now;
+    if (msr_scene_changes != sc0) { sc0 = msr_scene_changes; msr_receipt("load: scene change at %.2f s", (now - start) / 1e9); }
+    if (now - t0 < 500000000ull) return;
+    if (msr_fs_reads != rd0) {
+        double per = (now - t0) / 1e6, idle = (msr_sched_idle_ns - idle0) / 1e6;
+        msr_receipt("load: %.1f s: game threads busy %.0f%%, %u reads, %.2f MB in %.0f ms", (now - start) / 1e9,
+                    100.0 * (per - idle) / per, msr_fs_reads - rd0, (msr_fs_bytes - by0) / 1048576.0, (msr_fs_read_ns - rns0) / 1e6);
+    }
+    t0 = now; idle0 = msr_sched_idle_ns; rns0 = msr_fs_read_ns; by0 = msr_fs_bytes; rd0 = msr_fs_reads;
+}
+
 static void drs_tick(void) {
     void dkr_drs_request(int halves);
     int dkr_scale_now(void);
@@ -439,6 +460,7 @@ static void drs_tick(void) {
 
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
+    load_watch();
     if (g_gpu_render) drs_tick();
     port_menu_cheats_apply();   // the cheats, once per refresh
     // only convert the screens when the game showed a new picture on one of them; the menu (open,

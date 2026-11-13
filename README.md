@@ -112,6 +112,10 @@ game. From the folder that holds `extract/` (and a Python venv with capstone and
 3. `tools/build_probe.sh` builds the PC probe (Linux); `tools/pipeline.sh` runs 1 to 3 and a probe run.
 4. `tools/switch/uam/build.sh build/nx` once (the on-console shader compiler), then
    `tools/switch/build_nro.sh` builds `build/nx/nxout/sm3dl.nro` in devkitPro's devkitA64 Docker image.
+5. Optional: shaders compiled on a console (`sdmc:/switch/sm3dl/shadercache`) can be built into the
+   NRO, so a new SD card does not compile them again (about 0.6 s each, the object unseen meanwhile):
+   copy the folder to the PC, `python3 tools/shaders/mkpack.py shadercache build/nx/shaders.pack`,
+   and build again. The pack is made from game data: it goes into your own NRO, never the repository.
 
 `rig/` drives a console on the LAN (sys-botbase, FTP, nxlink) for tests; its settings go in
 `rig/rig.env`, which is never committed.

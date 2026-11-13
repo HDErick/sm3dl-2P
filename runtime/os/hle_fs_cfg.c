@@ -408,6 +408,8 @@ static int fs_file(Ipc* q, KObject* o) {
                 seek64(f->fp, f->base + off);
                 got = (u32)fread(g_mem + dst, 1, want, f->fp);
             }
+            { extern unsigned long long msr_fs_read_ns; extern unsigned msr_fs_reads;
+              msr_fs_read_ns += msr_now_ns() - msr_perf_t0_PERF_FS_READ; msr_fs_reads++; }
             MSR_PERF_END(PERF_FS_READ);
             msr_fs_bytes += got;
             { extern void (*pica_invalidate_hook)(u32, u32); if (pica_invalidate_hook) pica_invalidate_hook(dst, got); }

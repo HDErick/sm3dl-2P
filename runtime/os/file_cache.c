@@ -59,7 +59,11 @@ static u32 slot(u32 arr, u32 i) { return rd32(arr + 4) + i * SLOT; }
 static int empty(u32 req) { u32 nm = rd32(req + 8); return rd32(req + 0x50) == 0 && (!nm || !g_mem[nm]); }
 
 // F_001C4EA0 (arr = {capacity, slots, count}); 1 when it was done here.
+unsigned long long msr_fs_read_ns;   // all file reads since start (time in them, count): the load log
+unsigned msr_fs_reads;
+volatile unsigned msr_scene_changes;
 int msr_fc_clear(Cpu* c, u32 arr) {
+    msr_scene_changes++;
     if (!on() || !g_res_heap) return 0;
     g_arr = arr;
     u32 cap = rd32(arr), n = rd32(arr + 8), keep = 0, kept = 0;

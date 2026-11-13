@@ -2,6 +2,23 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+
+## 2026-11-13 (night)
+
+- Shader pack: the builds had none, so every shader was compiled on the console the first time it
+  was needed: 159 compiles in the logs, 574 ms each on average (median 546, longest 4505), the draws
+  that need one skipped meanwhile. The console's shadercache (252 fragment, 8 vertex) made with
+  mkpack.py into build/nx/shaders.pack (1.1 MB) and linked in. Console run089 (World 1 route): pack
+  of 260 loaded, 0 draws on the general shader, 0 waited for a compile, 0 vertex draws on the
+  interpreter.
+- Load log (main_nx.c load_watch, receipt lines "load:"): scene changes and every half second with
+  file reads. Run089: boot 100% busy for 1.5 s; entering 1-1 from the map: 3.2 MB read in under
+  60 ms, game threads 45-60% busy (as in play), 29-30 pictures a second throughout. Loading time is
+  the game's own fades and title card; a native decompressor would not shorten it.
+- Bottom screen (for a single-screen mode): title "Press A", file select, World map (world tabs,
+  course info), in a course the course name, star medals, lives, item box and two arrow buttons,
+  the pause menu's options. With the top-only layout the pause options are unseen.
+
 ## 2026-11-13 (day, 2): World 1 castle, the clock, Item box button
 
 - World 1 castle (console, the user's save, map -> castle): "The software was closed because an
