@@ -2,6 +2,43 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+## 2026-11-13 (day): item box Mushroom fixed; resident files read once
+
+Two causes, both in how scenes hand over memory (runtime/os/file_cache.c, pre-patches in
+tools/gen/generate.py):
+- Files read twice. The game keeps every file it reads in one request array (F_00109264 looks a
+  name up there first; requests 0xBC bytes: +8 name, +0x50 state 3 = loaded, +0x94 heap, +0xB8
+  the archive). After a file is picked, the "second resident" step (F_00154DB0 state 2, the list
+  resource 第二常駐 loaded by F_001CAFDC, current heap set to the resident heap) reads ~67 archives
+  into the resident heap through that array, but every scene change empties the whole array
+  (F_001E26B4 / F_001E3150 -> F_001BB8FC -> F_001C4EA0), so the map and the first course read them
+  again (55 duplicate reads on the probe route; the 3.3 MB resident heap ran out). The clear now
+  keeps requests whose heap is the resident heap (noted from the second-resident step's requests)
+  and new requests (F_00289C50) reuse emptied slots. If the resident heap is emptied or destroyed
+  (its vtable's 0x2F3104 / 0x2F30B0) the kept requests are dropped. Probe: 3 duplicate reads left
+  (title demo files and the course map, scene heap), 3.3 MB enough on the route (8 MB kept).
+- Earlier notes said the list job F_001DA2DC was the preload: it is the ambient sound source
+  factory (F_00334834 makes sound sources by Shift-JIS name); the guest stack walk had picked a
+  stale return address.
+- The item box model's vertices overwritten. Models are set up with a memory area (F_0027264C:
+  FCRAM 0x10000, VRAM-A 0x20000, VRAM-B 0x30000, chosen by free VRAM). VRAM is a frame allocator
+  (object +0x18/+0x1C current A/B, +0x20/+0x24 ends) rewound at every scene change to a mark saved
+  when the scene starts (F_001C0ED4 saves, F_0024F208 -> F_0024F2BC rewinds; mark 0x1F172D1C on
+  this route). The item box Mushroom, a resident model set up during the World map, got VRAM after
+  the mark (0x1F265E80 / 0x1F2661B0) and the first course's uploads overwrote it (DMA 1662FD80 ->
+  1F25F100). Models whose heap is the resident heap now keep their buffers in FCRAM (0x2727C4).
+  Found by a gdb watchpoint on the model's VRAM pointer (written by F_002A9FE4, nw resource setup
+  with an allocator) and one on the allocator's cursor.
+- Probe: the bottom screen's 268-triangle item model drew 429,858 fragments (positions near 1e33);
+  now 6,359, the Mushroom drawn right, also after To Course Selection and back, and after Quit to
+  the title, the file select and the course again (runs ib36-ib39).
+- Console (run078/079, test profile, the user's save and settings restored and checked after):
+  World map and 1-1 at 60 fps, the Mushroom right in the item box in 1-1, after the pause menu's
+  To Course Selection and in 1-1 again.
+- Probe tracing added: MSR_RESLOG now also logs the file cache (lookups, requests, clears, scene
+  ends, the resident step's states); MSR_DMA_STACK logs the guest stack of VRAM uploads;
+  MSR_DRAWVS logs a draw's vertex array addresses.
+
 ## 2026-11-13 (night, 4): file select "New Game", preload lists
 
 - Every start, the file select labels file A "New Game" and, when it is picked, says "The file has

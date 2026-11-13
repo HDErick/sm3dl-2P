@@ -174,10 +174,10 @@ class FnHooks:
 # Game-specific instruction replacements: address -> C lines; PATCH_EXPECT names the mnemonic
 # each one replaces (checked). None yet for SM3DL.
 PATCHES = {
-    # The resident heap (created at 0x101D5C, 3.3 MB on the 3DS): 8 MB. In the port the game loads
-    # its boot-time resident archives (ObjectData/SuperStar.szs and the like) a second time when a
-    # scene asks for them, so 3.3 MB runs out entering the first course (Break from the heap's
-    # failure callback 0x2F0B98). Stopgap until the lookup that should find them is fixed.
+    # The resident heap (created at 0x101D5C, 3.3 MB on the 3DS): 8 MB. Before runtime/os/file_cache.c
+    # the game read its resident archives a second time and 3.3 MB ran out entering the first course
+    # (Break from the heap's failure callback 0x2F0B98); with it, 3.3 MB is enough on the probe's
+    # route. Kept as a margin: the resident models' buffers are now in this heap too (FCRAM).
     0x101D48: ['r1 = 0x00800000u;'],
 }
 PATCH_EXPECT = {0x101D48: 'ldr'}
@@ -195,6 +195,16 @@ PRE_PATCHES = {
     # and after OK goes to the state at [0x35CC80] (0x35CD68). The port has no Mii database, so it
     # goes there straight away: the same state as pressing OK, without the dialog.
     0x35CC3C: ('ldr', ['r0 = r4; r1 = rd32(0x35CC80u); goto L_0035CC54;']),
+    # The file cache across scene changes (runtime/os/file_cache.c): the clear keeps resident-heap
+    # files, new requests reuse emptied slots, and the second-resident step's heap is noted.
+    0x1C4EA0: ('push', ['{ extern int msr_fc_clear(Cpu*, u32); SYNC_OUT; if (msr_fc_clear(c, r0)) { c->pc = r14; return; } }']),
+    0x289C50: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(14, r1, r0); }', '{ extern void msr_fc_request_heap(u32); extern u32 msr_fc_free_slot(u32); msr_fc_request_heap(r2);',
+                        '  u32 s_ = msr_fc_free_slot(r0); if (s_) { SYNC_OUT; c->r[0] = s_; F_00288CF0(c); c->r[0] = s_; c->pc = r14; return; } }']),
+    0x2727C4: ('str', ['{ extern u32 msr_fc_model_area(u32, u32); r9 = msr_fc_model_area(rd32(r5 + 0x94u), r9); }']),
+    0x2F3104: ('push', ['{ extern void msr_fc_heap_reset(Cpu*, u32); SYNC_OUT; msr_fc_heap_reset(c, r0); }']),
+    0x2F30B0: ('push', ['{ extern void msr_fc_heap_reset(Cpu*, u32); SYNC_OUT; msr_fc_heap_reset(c, r0); }']),
+    0x154E78: ('bl', ['{ extern void msr_fc_warm(int); msr_fc_warm(1); }']),
+    0x154E7C: ('cmp', ['{ extern void msr_fc_warm(int); msr_fc_warm(0); }']),
     # Cheat "Moon jump" (port menu): the store of Mario's velocity (r1, r2, r3 = x, y, z) gets an
     # upward y while B is held: msr_cheat_moonjump holds that speed as float bits (0: off). The
     # community Action Replay code for this game uses 32.0.
@@ -207,6 +217,11 @@ PRE_PATCHES = {
     0x289DD4: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(7, r11, r6); }']),
     0x289DEC: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(8, r11, r6); }']),
     0x1BF658: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(9, r13, r14); }']),
+    0x109264: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(9, r13, r14); msr_dbg_res(12, r1, r0); }']),
+    0x109280: ('movs', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(13, r0, 0); }']),
+    0x154DB0: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(15, r0, r14); }']),
+    0x1BB8FC: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(16, r0, r14); }']),
+    0x1E3150: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(17, r0, r14); }']),
     0x290858: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(4, r0, r1); }']),
     0x258EA4: ('stm', ['{ extern volatile u32 msr_cheat_moonjump; extern u32 msr_buttons;',
                        '  if (msr_cheat_moonjump && (msr_buttons & 2u)) r2 = msr_cheat_moonjump; }']),

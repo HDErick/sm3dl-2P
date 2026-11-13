@@ -1,0 +1,107 @@
+// SM3DL-nx: the game's file cache across scene changes.
+//
+// The game keeps the files it has read in one array of requests (0xBC bytes each: +8 name chars,
+// +0x50 state, 3 = loaded, +0x94 heap, +0xB8 the loaded archive). F_00109264 looks a name up there
+// before reading a file again. After a file is picked on the file select screen, a background step
+// ("second resident", F_00154DB0 state 2) reads ~70 always-needed archives into the resident heap
+// through that cache, ahead of the scenes that use them. Every scene change empties the whole array
+// (F_001BB8FC -> F_001C4EA0), so the map and the first course read each of those archives again
+// into the resident heap: the 3.3 MB heap ran out and the second copies' textures went into VRAM
+// a later scene reuses (the item box mushroom).
+//
+// Here the clear keeps the requests whose data is in the resident heap, which lives for the whole
+// game, and new requests reuse the emptied slots (F_00289C50 only ever appends).
+#include <stdlib.h>
+#include "msr_cpu.h"
+#include "msr_log.h"
+
+void F_001BF804(Cpu* __restrict c);
+void F_00288CF0(Cpu* __restrict c);
+
+#define SLOT 0xBCu
+static u32 g_res_heap, g_arr;
+static int g_warm;
+static int g_on = -1;
+static int on(void) {
+    if (g_on < 0) {
+#ifdef __SWITCH__
+        g_on = 1;
+#else
+        g_on = getenv("MSR_NO_FILE_CACHE_KEEP") == 0;
+#endif
+    }
+    return g_on;
+}
+
+// Around the second-resident step's call (0x154E78), and every request made (F_00289C50, its heap).
+void msr_fc_warm(int w) { g_warm = w; }
+void msr_fc_request_heap(u32 heap) {
+    if (g_warm && heap && !g_res_heap) { g_res_heap = heap; msr_receipt("file cache: resident heap %08X", heap); }
+}
+
+u32 msr_fc_res_heap(void) { return g_res_heap; }
+
+// The model setup (F_0027264C, 0x2727C4: r9 = memory area for its buffers, [r5+0x94] its heap). The
+// game's VRAM is a frame allocator rewound at every scene change to a mark saved when the scene
+// starts (F_001C0ED4 / F_0024F208); a resident model set up during the World map got VRAM after
+// that mark, and the next scene's uploads overwrote its vertices (the item box mushroom drawn with
+// positions near 1e33). Resident-heap models keep their buffers in FCRAM, in the resident heap.
+u32 msr_fc_model_area(u32 heap, u32 area) {
+    if (!on() || !g_res_heap || heap != g_res_heap || area == 0x10000u) return area;
+    static unsigned n;
+    if (n++ < 4) msr_log("file cache: resident model buffers in FCRAM (was area %X)", area);
+    return 0x10000u;
+}
+
+static u32 slot(u32 arr, u32 i) { return rd32(arr + 4) + i * SLOT; }
+static int empty(u32 req) { u32 nm = rd32(req + 8); return rd32(req + 0x50) == 0 && (!nm || !g_mem[nm]); }
+
+// F_001C4EA0 (arr = {capacity, slots, count}); 1 when it was done here.
+int msr_fc_clear(Cpu* c, u32 arr) {
+    if (!on() || !g_res_heap) return 0;
+    g_arr = arr;
+    u32 cap = rd32(arr), n = rd32(arr + 8), keep = 0, kept = 0;
+    for (u32 i = 0; i < n && i < cap; i++) {
+        u32 req = slot(arr, i);
+        if (rd32(req + 0x94) == g_res_heap && rd32(req + 0x50) == 3) { keep = i + 1; kept++; continue; }
+        if (empty(req)) continue;
+        c->r[0] = req;
+        F_001BF804(c);
+    }
+    wr32(arr + 8, keep);
+    static unsigned nlog;
+    if (nlog++ < 8) msr_log("file cache: scene change keeps %u of %u (count %u)", kept, n, keep);
+    return 1;
+}
+
+// The resident heap (a frame heap) emptied (F_002F3104) or destroyed (F_002F30B0): the kept files
+// are gone with it, so their requests are emptied now and the game's own clear is back until the
+// next file is picked.
+void msr_fc_heap_reset(Cpu* c, u32 heap) {
+    if (!g_res_heap || heap != g_res_heap) return;
+    u32 r0 = c->r[0], r1 = c->r[1], r2 = c->r[2], r3 = c->r[3], dropped = 0;
+    if (g_arr) {
+        u32 cap = rd32(g_arr), n = rd32(g_arr + 8);
+        for (u32 i = 0; i < n && i < cap; i++) {
+            u32 req = slot(g_arr, i);
+            if (rd32(req + 0x94) != g_res_heap || empty(req)) continue;
+            c->r[0] = req;
+            F_001BF804(c);
+            dropped++;
+        }
+    }
+    c->r[0] = r0; c->r[1] = r1; c->r[2] = r2; c->r[3] = r3;
+    msr_receipt("file cache: resident heap %08X reset, %u kept files dropped", heap, dropped);
+    g_res_heap = 0;
+}
+
+// F_00289C50 (r0 = arr, r1 name, r2 heap, r3): an emptied slot below the count, or 0.
+u32 msr_fc_free_slot(u32 arr) {
+    if (!on() || !g_res_heap) return 0;
+    u32 cap = rd32(arr), n = rd32(arr + 8);
+    for (u32 i = 0; i < n && i < cap; i++) {
+        u32 req = slot(arr, i);
+        if (empty(req)) return req;
+    }
+    return 0;
+}

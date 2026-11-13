@@ -8,7 +8,7 @@ J=${1:-$(nproc)}
 B=$W/build/probe
 mkdir -p "$B/obj"
 RT="cpu/dispatch.c os/log.c os/mem.c os/svc.c os/kernel.c os/boot.c os/hle_apt.c os/hle_hid_gsp.c
-    os/hle_fs_cfg.c os/hle_cecd.c os/sched.c os/hle_dsp.c os/dsp_audio.c gpu/pica_cmd.c gpu/pica_shader.c gpu/texpack.c
+    os/hle_fs_cfg.c os/hle_cecd.c os/file_cache.c os/sched.c os/hle_dsp.c os/dsp_audio.c gpu/pica_cmd.c gpu/pica_shader.c gpu/texpack.c
     gpu/sw_raster.c gpu/sw_light.c gpu/frame_plan.c gpu/capture.c gpu/eye_reuse.c gpu/interp.c probe/main_probe.c"
 {
   echo "CFLAGS = -O2 -w -fno-strict-aliasing -ffp-contract=off -DMSR_TRACE -I$R/runtime/cpu -I$R/runtime/os -I$R/runtime/gpu"

@@ -45,6 +45,20 @@ void msr_dbg_res(int kind, u32 a, u32 b) {
         msr_log("res: job from lr %08X stack %08X %08X %08X %08X %08X %08X %08X %08X", b, st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]);
         return;
     }
+    if (kind >= 15 && kind <= 17) {
+        if (kind == 15) msr_log("res: resident loader %08X state %u busy %u (from %08X)", a, rd8(a + 4), rd8(a + 5), b);
+        else msr_log("res: %s (from %08X)", kind == 16 ? "file cache cleared" : "scene end", b);
+        return;
+    }
+    if (kind >= 12 && kind <= 14) {   // the preload manager: lookups (F_00109264) and new requests (F_00289C50)
+        if (kind == 13) { msr_log("res:   preload lookup -> %08X state %u", a, a ? rd32(a + 0x50) : 0); return; }
+        char nm[96] = {0};
+        u32 p = rd32(a + 4);
+        for (int k = 0; k < 95 && p; k++) { nm[k] = (char)rd8(p + k); if (!nm[k]) break; }
+        u32 arr = kind == 12 ? rd32(b + 4) : b;
+        msr_log("res: preload %s %s (array %08X count %u)", kind == 12 ? "lookup" : "request", nm, arr, rd32(arr + 8));
+        return;
+    }
     if (kind == 7 || kind == 8) {   // the file loader's search (F_00289C98): fp = request (+4 its name), r6 = loader
         char nm[96] = {0};
         u32 p = rd32(a + 4);
@@ -355,6 +369,15 @@ void gx_execute(u32 id, u32* d) {
             if (pica_invalidate_hook) pica_invalidate_hook(d[1], d[2]);
         }
         msr_log("gx: dma %08X -> %08X size %X", d[0], d[1], d[2]);
+#ifndef __SWITCH__
+        { static int dw = -1; if (dw < 0) dw = getenv("MSR_DMA_STACK") != 0;   // probe: who uploads to VRAM
+          if (dw && d[1] >= 0x1F000000u && d[1] < 0x1F600000u) {
+            void guest_stack_walk_pub(u32 sp, u32* out, int n);
+            Cpu* cc = sched_current_cpu(); u32 st[10] = {0};
+            if (cc) guest_stack_walk_pub(cc->r[13], st, 10);
+            msr_log("gx:   dma stack %08X %08X %08X %08X %08X %08X %08X %08X %08X %08X", st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8], st[9]);
+          } }
+#endif
         gsp_interrupt(IRQ_DMA);
         break;
     case 0x01:  // ProcessCommandList(address, size, flags)

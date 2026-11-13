@@ -18,6 +18,7 @@ with deko3d. You need your own copy of the game.
 | 60 fps | Port menu, Frame rate 60: an in-between picture drawn for every frame (below) |
 | Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached; resolution 1x to 3x with automatic lowering when the GPU is busy |
 | HD textures | Citra/Azahar texture packs, converted with `tools/texpack.py` (below) |
+| Item box | Fixed: the Mushroom was drawn broken after the World map (runtime/os/file_cache.c) |
 | Stability | 10 minutes of the title demos on the console at 3x and 60 fps: steady, no errors |
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
@@ -25,12 +26,8 @@ with deko3d. You need your own copy of the game.
 
 Known issues:
 
-- The resident heap is enlarged from 3.3 MB to 8 MB: the resident archives the game preloads after
-  the file select are never registered, so the World map loads them again (narrowed down in
-  docs/progress-log.md; not fixed yet).
 - Only World 1 has been tried.
-- The item box's Mushroom on the bottom screen is drawn broken (most likely the same cause: its
-  second copy's video memory is reused by a later scene). Other items are drawn right.
+- The file select labels the saved file "New Game" on every start (its progress loads normally).
 
 ## 60 pictures a second
 

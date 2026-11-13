@@ -506,6 +506,7 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
             }
             static Vec4 in[16];
             msr_log("raster:   attr layout %08X %08X %08X", r[0x201], r[0x202], r[0x2BB]);
+            msr_log("raster:   attr base %08X loaders %08X %08X %08X %08X; index %08X", r[0x200] << 3, r[0x203], r[0x206], r[0x209], r[0x20C], r[0x227]);
             (void)in;
         }
         if (count / 3 <= 2) {
