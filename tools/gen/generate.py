@@ -222,6 +222,10 @@ PRE_PATCHES = {
     # widescreen: the top screen's camera projections (F_001E4494, F_001E4588: fovy from the camera,
     # aspect the constant 400/240, then the frustum the game culls with) get a wider aspect, so the
     # extra width is really drawn (os/hle_hid_gsp.c msr_wide_aspect, 1 or 16/15)
+    # A layout pane's animation list (F_002B688C) reached a freed node (guest address 0x14) on the
+    # Switch with the Mii data on, at the pause menu's "Return to course selection?": the walk stops
+    # at a node outside game memory instead of crashing (logged once).
+    0x2B68B0: ('ldrb', ['{ if (r4 < 0x100000u || r4 >= 0x20000000u) { extern void msr_bad_node(u32, u32); msr_bad_node(r4, r5); goto L_002B68F8; } }']),
     0x1E44B4: ('vmul.f32', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[18]; a_.f *= msr_wide_aspect; c->vfp.s[18] = a_.u; }']),
     0x1E4614: ('vldr', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[21]; a_.f *= msr_wide_aspect; c->vfp.s[21] = a_.u; }']),
     0x2710B8: ('push', ['{ extern void msr_se_played(u32); msr_se_played(r1); }']),

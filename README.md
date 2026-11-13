@@ -31,7 +31,7 @@ with deko3d. You need your own copy of the game.
 | Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted) |
 | Rumble | On damage, a life lost, ground pounds, breaking blocks, explosions, stomps and kicked shells, while you are playing (port menu) |
 | HOME menu | The game is suspended while away and continues as before |
-| Miis | On when the system Mii Data archive is supplied (Install, step 4; the game then sets up its Mii database and offers StreetPass from the title screen); otherwise off and the "no Mii characters" notice is skipped |
+| Miis | Off and the "no Mii characters" notice skipped. With the system Mii Data archive supplied (Install, step 4) the game sets up Miis, but it then crashes now and then at the pause menu's Return to course selection on the Switch (not on the PC probe): not recommended yet |
 
 Known issues:
 
@@ -109,10 +109,10 @@ shown.
 | --- | --- |
 | Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x, smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: motion, rumble, button mapping) |
 | ZR | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
-| Right stick | Single screen: brings the bottom screen up with a pointer and moves it (the World map's world tabs, any touch button); it goes away 3 s after the last use |
+| Right stick click | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it; it goes away 5 s after the last use |
 | ZL | Single screen: touches where the pointer is |
 | Minus (tap) | Single screen: pauses (the game's Start); otherwise Select |
-| Right stick click | Next screen layout (when no 3DS button is mapped to it) |
+| Right stick click | Other layouts: the next screen layout (when no 3DS button is mapped to it) |
 | Both sticks pressed in | Picture of the screen, saved to the run's log folder |
 | L + R + plus + minus | Quit (back to the homebrew menu) |
 

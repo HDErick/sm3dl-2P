@@ -111,6 +111,10 @@ s16 msr_gyro[3], msr_accel[3];
 // Rumble (a 3DS has none): the game's sound effects by name (F_002710B8, play by name; pre-patch in
 // tools/gen/generate.py) set a rumble the Switch layer plays (main_nx.c): strength 0..1 and length.
 // Landings, coins and other frequent sounds are left out.
+void msr_bad_node(u32 node, u32 owner) {
+    static unsigned n;
+    if (n++ < 8) msr_receipt("layout: animation list of %08X reached a bad node %08X; stopped there", owner, node);
+}
 float msr_wide_aspect = 1.0f;   // widescreen: the top cameras' aspect factor (pre-patches at 0x1E44B4 / 0x1E4614; main_nx.c)
 volatile float msr_rumble_amp;
 volatile unsigned msr_rumble_ms, msr_rumble_seq;

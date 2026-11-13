@@ -398,7 +398,7 @@ u32 port_menu_input(u64 held) {
         return 0;
     }
 
-    {   // right stick click: the next screen layout (on release, and not when the left stick was
+    {   // right stick click: the next screen layout, or in single screen the touch pointer (on release, and not when the left stick was
         // pressed with it, which is the screenshot; not when a 3DS button is mapped to it)
         static int rs_down, rs_spoiled;
         int bound = 0;
@@ -408,7 +408,12 @@ u32 port_menu_input(u64 held) {
             if (held & HidNpadButton_StickL) rs_spoiled = 1;
         } else if (rs_down) {
             rs_down = 0;
-            if (!rs_spoiled && !bound) {
+            if (!rs_spoiled && !bound && g_set.layout == LAYOUT_TOP_ONLY) {
+                // single screen: the click shows or hides the touch pointer (main_nx.c); the layout
+                // is changed in the menu there
+                extern volatile int g_ptr_toggle;
+                g_ptr_toggle = 1;
+            } else if (!rs_spoiled && !bound) {
                 g_set.layout = (g_set.layout + 1) % LAYOUT_COUNT;
                 save();
                 msr_receipt("menu: screen layout %s (right stick click)", k_layout_names[g_set.layout]);

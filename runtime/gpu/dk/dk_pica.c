@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <switch.h>
@@ -1388,7 +1389,19 @@ phase_c:
     // widescreen: the top screen's draws (its 240x400 target) see 16/15 wider, squeezed into the
     // same picture, which the output stretches to 16:9 (main_nx.c); the vertex shaders scale clip y
     // (the screen's horizontal) by this factor
-    if (dkr_wide && cs->w == 240 && cs->h == 400) { float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); }
+    // A draw into part of the screen (its viewport short of the full 400 along the screen's width:
+    // the map's item box mushroom, drawn by its own camera) is squeezed by its viewport instead (below).
+    // The game draws the bottom screen into the same 240x400 target with a 320-wide viewport at 0:
+    // those draws are left alone (the bottom picture is read for the single-screen HUD and menus).
+    int wide_top = dkr_wide && cs->w == 240 && cs->h == 400;
+    int wide_part;
+    {
+        float pvh = pica_f24(r[0x43]);
+        s32 pvy = (s32)((r[0x68] >> 16) << 22) >> 22;
+        if (pvy == 0 && 2 * pvh > 319.5f && 2 * pvh < 320.5f) wide_top = 0;   // the bottom screen
+        wide_part = wide_top && (pvy != 0 || 2 * pvh < 399.5f);
+    }
+    if (wide_top && !wide_part) { float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); }
     for (int k = 0; k < 16; k++) {
         vs.attr[k][0] = vsrc[k].mode;
         vs.attr[k][1] = vsrc[k].offset;
@@ -1470,6 +1483,10 @@ phase_c:
         vp.near = offset;
         vp.far = offset - scale;
     }
+    if (wide_part) {   // widescreen, part of the screen: squeezed toward the screen's centre along its width (y here)
+        float k = 15.f / 16.f, c = H * 0.5f;
+        vp.y = c + (vp.y - c) * k; vp.height *= k;
+    }
     if (cs->scaled) {   // the scaler: the same picture on the larger image
         float f = cs->sw / (float)W;
         vp.x *= f; vp.y *= f; vp.width *= f; vp.height *= f;
@@ -1479,6 +1496,11 @@ phase_c:
     if (r[0x65] & 3) {
         u32 x0 = r[0x66] & 0x3FF, y0 = (r[0x66] >> 16) & 0x3FF, x1 = r[0x67] & 0x3FF, y1 = (r[0x67] >> 16) & 0x3FF;
         sc = (DkScissor){x0, y0, x1 >= x0 ? x1 - x0 + 1 : 0, y1 >= y0 ? y1 - y0 + 1 : 0};
+        if (wide_part && sc.height) {   // the squeezed viewport's content stays inside it
+            float k = 15.f / 16.f, c = H * 0.5f;
+            float a = c + ((float)sc.y - c) * k, b = c + ((float)(sc.y + sc.height) - c) * k;
+            sc.y = (u32)floorf(a); sc.height = (u32)ceilf(b) - sc.y;
+        }
         if (cs->scaled) {   // pixel edges at the larger size (1.5x: the start rounds down, the end up)
             u32 e0x = sc.x + sc.width, e0y = sc.y + sc.height;
             sc.x = sc.x * cs->sw / W; sc.y = sc.y * cs->sh / H;

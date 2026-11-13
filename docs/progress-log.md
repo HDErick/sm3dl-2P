@@ -23,6 +23,21 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   sys_0004009B00010202.romfs (0x1000 bytes, then a RomFS level 3 with the one file; one-bucket hash
   tables). Probe and console (run157): the game opens it, creates CFL_DB.dat (310,560 bytes) in
   save_ext7, the title screen offers StreetPass (the green button), 1-1 and the pause menu as before.
+- Mii data on: a crash on the Switch (runs 158-164, crash reports) at the pause menu's "Return to
+  course selection?", in the layout animation code (F_002B688C list walk reaching a freed node at
+  guest 0x14, or F_0033DD34 under it); only with the Mii archive present (5 of 6 runs crashed; 2
+  without it clean), with or without widescreen and the camera aspect patch; never on the probe
+  (same Mii database, same route). Not solved: the archive stays out (user's SD and the zip). A
+  guard at 0x2B68B0 stops the list walk at a node outside game memory (logged).
+- Widescreen and the bottom screen: the game draws the bottom screen into the same 240x400 target
+  with a 320-wide viewport; those draws are now left alone (the viewport squeeze for partial
+  viewports had distorted them: no file select or pause detection, blue bars). Draws into part of
+  the top screen (the map's item box Mushroom, its own camera) are squeezed by their viewport and
+  scissor toward the screen's centre; the main cameras by the aspect patch; 2D in the shader.
+- Pointer: a right stick click shows or hides it (single screen); the stick alone never brings it up
+  (the user saw the bottom screen with the pointer at course starts). After a scene change the first
+  new bottom picture decides whether the file select or a dialog is gone (dropping it at the scene
+  change itself flickered at the title screen).
 - Single screen: a scene change now ends the file select or dialog view at once (no new bottom
   pictures arrive while the next scene loads), and in a course (HUD on the bottom screen) the right
   stick no longer brings the pointer up (a nudge covered the course for 3 s; the user saw the bottom

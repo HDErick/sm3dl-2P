@@ -309,6 +309,7 @@ static int bottom_kind(void) {
 static float g_ptr_x = 160, g_ptr_y = 120;
 static unsigned long long g_ptr_until;   // shown until then (3 s after the stick or ZL was last used)
 int g_ptr_view;                          // the pointer is up (port_menu_layout shows the bottom screen)
+volatile int g_ptr_toggle;               // a right stick click asked to show or hide it (port_menu.c)
 static int g_kind;                       // what the bottom screen showed last (bottom_kind)
 
 // An LCD framebuffer is 240 pixels per column, columns left to right, each column bottom to top.
@@ -488,7 +489,7 @@ static void aa_draw(const DkImage* img, const DkImageRect* dr, int slot) {
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     load_watch();
-    { extern volatile int dkr_wide; extern float msr_wide_aspect; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; msr_wide_aspect = dkr_wide ? 16.f / 15.f : 1.f; }
+    { extern volatile int dkr_wide; extern float msr_wide_aspect; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; static int noasp = -1; if (noasp < 0) { struct stat st_; noasp = stat(DIR "/no_wide_aspect", &st_) == 0; if (noasp) msr_receipt("test: widescreen camera aspect off (no_wide_aspect)"); } msr_wide_aspect = dkr_wide && !noasp ? 16.f / 15.f : 1.f; }
     if (g_gpu_render) drs_tick();
     port_menu_cheats_apply();   // the cheats, once per refresh
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
@@ -570,13 +571,17 @@ static void present(void) {
     if (fresh) {
         g_kind = g_set.layout == LAYOUT_TOP_ONLY ? bottom_kind() : BK_NONE;
         static int on_count, off_count;
-        {   // a scene change ends the file select or a dialog at once (no new bottom-screen pictures
-            // come while the next scene loads, which kept the old one up for seconds)
+        {   // after a scene change the first new bottom-screen picture decides: the file select or a
+            // dialog ends at once if it is gone (instead of after 10 pictures); switching away at the
+            // scene change itself flickered at the title screen, which changes scene several times
             extern volatile unsigned msr_scene_changes;
             static unsigned sc_seen;
             if (msr_scene_changes != sc_seen) {
                 sc_seen = msr_scene_changes;
-                if (g_auto_bottom) { g_auto_bottom = 0; on_count = 0; msr_receipt("single screen: scene change, back to the top screen"); }
+                if (g_auto_bottom && g_kind != BK_FILES && g_kind != BK_DIALOG) {
+                    g_auto_bottom = 0; on_count = 0;
+                    msr_receipt("single screen: scene change, file select or dialog gone, back to the top screen");
+                }
             }
         }
         if (g_kind == BK_FILES || g_kind == BK_DIALOG) { off_count = 0; if (++on_count >= 3 && !g_auto_bottom) { g_auto_bottom = 1; msr_receipt("single screen: %s up, showing the bottom screen", g_kind == BK_FILES ? "file select" : "a dialog"); } }
@@ -1080,9 +1085,10 @@ static void input_poll(void) {
         }
         was = both;
     }
-    // The pointer (single-screen mode): the right stick moves it and brings the bottom screen up
-    // (for its touch buttons: the World map's world tabs and anything else touch-only); ZL touches
-    // there. It goes away 3 s after the last use.
+    // The pointer (single-screen mode): a right stick click shows it over the bottom screen (for its
+    // touch buttons: the World map's world tabs and anything else touch-only) or hides it; the right
+    // stick moves it, ZL touches there. It goes away 5 s after the last use. The stick alone never
+    // brings it up: a nudge or a drifting stick put the bottom screen over courses.
     if (g_set.layout == LAYOUT_TOP_ONLY && !g_menu_open) {
         HidAnalogStickState rs = padGetStickPos(&g_pad, 1);
         float fx = rs.x / 32767.0f, fy = -rs.y / 32767.0f;
@@ -1093,22 +1099,21 @@ static void input_poll(void) {
         static u64 last;
         float dt = last && now - last < 100000000ull ? (now - last) / 1e9f : 0.0f;
         last = now;
-        // in a course (its HUD on the bottom screen) the stick does not bring the pointer up: there is
-        // nothing to touch there (ZR is the item box) and a nudge would cover the course for 3 s
-        if (m > 0.2f && g_kind == BK_HUD && now >= g_ptr_until) m = 0;
-        if (m > 0.2f) {
+        if (g_ptr_toggle) {
+            g_ptr_toggle = 0;
+            g_ptr_until = now < g_ptr_until ? 0 : now + 5000000000ull;
+        }
+        if (m > 0.2f && now < g_ptr_until) {
             float sp = 360.0f * dt * (m - 0.2f) / 0.8f * (m - 0.2f) / 0.8f / m;   // up to 360 bottom-screen pixels a second, gentle near the centre
-            if (now < g_ptr_until) {   // the first push only brings it up where it was
-                g_ptr_x += fx * sp; g_ptr_y += fy * sp;
-                if (g_ptr_x < 0) g_ptr_x = 0;
-                if (g_ptr_x > 319) g_ptr_x = 319;
-                if (g_ptr_y < 0) g_ptr_y = 0;
-                if (g_ptr_y > 239) g_ptr_y = 239;
-            }
-            g_ptr_until = now + 3000000000ull;
+            g_ptr_x += fx * sp; g_ptr_y += fy * sp;
+            if (g_ptr_x < 0) g_ptr_x = 0;
+            if (g_ptr_x > 319) g_ptr_x = 319;
+            if (g_ptr_y < 0) g_ptr_y = 0;
+            if (g_ptr_y > 239) g_ptr_y = 239;
+            g_ptr_until = now + 5000000000ull;
         }
         if (now < g_ptr_until && zl) {
-            g_ptr_until = now + 3000000000ull;
+            g_ptr_until = now + 5000000000ull;
             msr_touch_down = 1; msr_touch_x = (u16)g_ptr_x; msr_touch_y = (u16)g_ptr_y;
         }
     }
