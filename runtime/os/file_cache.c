@@ -73,7 +73,7 @@ volatile unsigned msr_scene_changes;
 // slots with world N's slots a and b (0 is the start pipe, 1 the first course, 7 the castle or
 // airship), for courses a save cannot reach on the map: "9 3 7" the final world's lava course and
 // last castle. Looked for at each scene change until found.
-static int g_swap = -1, g_sa, g_sb;
+static int g_swap = -1, g_sa, g_sb, g_swap_done;
 void msr_world_swap(void) {
     if (g_swap < 0) {
         g_swap = 0;
@@ -86,7 +86,7 @@ void msr_world_swap(void) {
 #endif
         if (g_swap) msr_receipt("test: World 1's courses swapped with world %d's (slots %d, %d) once the course table is loaded", g_swap, g_sa, g_sb);
     }
-    if (g_swap < 2) return;
+    if (g_swap_done || g_swap < 1 || (g_swap < 2 && g_sa <= 0)) return;   // world 1 only with slots
     // the BYML header: "YB", version 1, key table 0x10, string table 0x70, root 0xD94
     static const u8 sig[16] = {'Y', 'B', 1, 0, 0x10, 0, 0, 0, 0x70, 0, 0, 0, 0x94, 0x0D, 0, 0};
     for (u32 a = 0x14000000u; a < 0x18000000u; a += 4) {
@@ -117,7 +117,7 @@ void msr_world_swap(void) {
                 }
         }
         msr_receipt("test: course table at %08X, World 1 and world %d swapped (%u values)", a, g_swap, done);
-        g_swap = 1;   // done
+        g_swap_done = 1;
         return;
     }
 }

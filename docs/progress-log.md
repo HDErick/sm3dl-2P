@@ -34,6 +34,27 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   Console runs 125-141: the final world's lava course and last castle ("9 3 7", with its opening
   scene), and every castle or airship of Worlds 2-8 and S1-S8 ("N 1 7"): all load and play, no
   errors. The boss rooms at their ends are past what a scripted walk reaches.
+- GPU profile (gpu_profile.txt: the second to start at; 20000 draws each timed alone, the costliest
+  fragment configurations and targets in the receipt). World 5-1 at 3x: one lit configuration
+  (E19B24929ECC84DF, 3 textures, fragment lighting) 31% of draw time, 1.35 ms a draw. HD textures'
+  anisotropic filtering is not it (gpu_aniso.txt 1x: 1.33 ms). Its shader is ~470 Maxwell
+  instructions, many of them unpacking register words per pixel: the combiner constants, buffer
+  colour, ambient, alpha reference and every light's colours, position, spot direction and distance
+  bias/scale. Those are now unpacked once per draw (dk_pica.c fs_fill; pica_fsh.glsl FragmentState
+  tevc/bufcol/amb/lt; uniform block 0xA00): host uam, 3776 -> 2432 bytes for that shader, the other
+  lit ones alike. Console: 1.35 -> 1.01 ms a draw, 20000 draws 1227 -> 1032 ms, 5-1 draw time per
+  5 s ~2540 -> ~2250 ms. The Switch's own cache moved to shadercache2 (old shaders would read the
+  old block). Pack rebuilt on the PC (tools/shaders/mkpack_records.sh) from 465 records (Switch run
+  folders' fs_new.bin and 7 probe runs through World 1's slots with MSR_FS_DUMP): 930 fragment + 8
+  vertex shaders; the 68 configurations seen only on the console before are compiled there once.
+- Resolution drops in play: about one per two minutes across 69 runs; several fell on shader
+  compiles on the Switch (now in the pack), the rest at 66-69% GPU busy.
+- 3D mode guide (GuideView3D, two "3D" buttons at the top screen's bottom left at course starts,
+  greyed with the slider down): its appear function F_0012CC84 returns at once (pre-patch; with
+  SYNC_OUT: a wrapper tail-calls it after restoring sp, and without it the first try lost control
+  on the pause menu, console run145). Console run146: no guide, pause, Return to course selection?,
+  Cancel, resume.
+- HD pack title logo: the pack's logo textures carry no "HD" mark.
 - Load log: only half seconds with 4 or more reads.
 - File select "New Game" fixed. The file buttons' state byte (+0xC: 0 NewWait, 1 PlayWait, 4
   CopyWait; F_00264954) comes from "is this file new" (F_00264D18 = not F_0026B48C(record +0x20)):

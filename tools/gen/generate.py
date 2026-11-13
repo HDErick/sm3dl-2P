@@ -214,6 +214,11 @@ PRE_PATCHES = {
                         '  for (u32 i_ = 0; i_ < 0x60u && !ex_; i_++) if (rd8(m_ + i_)) ex_ = 1;',
                         '  if (rd32(r0 + 0x28u) | rd32(r0 + 0x2Cu)) ex_ = 1;',
                         '  r0 = ex_ ? 0u : 1u; SYNC_OUT; c->r[0] = r0; c->pc = r14; return; }']),
+    # The 3D mode guide (layout GuideView3D: two "3D" buttons at the top screen's bottom left at the
+    # start of a course, touched on a 3DS to change the 3D camera mode; shown greyed with the 3D
+    # slider down). Its appear function (F_0012CC84, called at course starts and after the pause
+    # menu) returns at once: the guide stays in its hidden first state. A Switch has no 3D screen.
+    0x12CC84: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
     0x16A170: ('str', ['{ extern void msr_world_swap(void); msr_world_swap(); }']),
     0x154E78: ('bl', ['{ extern void msr_fc_warm(int); msr_fc_warm(1); }']),
     0x154E7C: ('cmp', ['{ extern void msr_fc_warm(int); msr_fc_warm(0); }']),

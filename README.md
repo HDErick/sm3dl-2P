@@ -25,6 +25,7 @@ with deko3d. You need your own copy of the game.
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
 | Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen; file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
+| 3D | The 3D mode buttons a course shows at its start (touched on a 3DS) are left out |
 | Miis | Off unless the system Mii Data archive is supplied (see below); the "no Mii characters" notice is skipped |
 
 Known issues:
@@ -117,10 +118,12 @@ game. From the folder that holds `extract/` (and a Python venv with capstone and
 3. `tools/build_probe.sh` builds the PC probe (Linux); `tools/pipeline.sh` runs 1 to 3 and a probe run.
 4. `tools/switch/uam/build.sh build/nx` once (the on-console shader compiler), then
    `tools/switch/build_nro.sh` builds `build/nx/nxout/sm3dl.nro` in devkitPro's devkitA64 Docker image.
-5. Optional: shaders compiled on a console (`sdmc:/switch/sm3dl/shadercache`) can be built into the
-   NRO, so a new SD card does not compile them again (about 0.6 s each, the object unseen meanwhile):
-   copy the folder to the PC, `python3 tools/shaders/mkpack.py shadercache build/nx/shaders.pack`,
-   and build again. The pack is made from game data: it goes into your own NRO, never the repository.
+5. Optional, so a new SD card does not compile shaders (about 0.6 s each, the object unseen
+   meanwhile): `tools/shaders/mkpack_records.sh <records> <vertex shader folder>` builds
+   `build/nx/shaders.pack` from fragment configuration records (each Switch run folder's
+   `fs_new.bin`, or the probe's `MSR_FS_DUMP` file) and the vertex shaders in
+   `sdmc:/switch/sm3dl/shadercache2`; build again to put it in the NRO. The pack is made from game
+   data: it goes into your own NRO, never the repository.
 
 `rig/` drives a console on the LAN (sys-botbase, FTP, nxlink) for tests; its settings go in
 `rig/rig.env`, which is never committed.

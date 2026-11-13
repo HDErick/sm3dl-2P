@@ -19,6 +19,11 @@ layout (binding = 3) uniform sampler2D luts;   // 256 x 24, value in r, differen
 layout (std140, binding = 1) uniform FragmentState {
     uvec4 regs[88];   // PICA registers 0x80..0x1DF
     vec4 depth;       // x scale, y offset, z 1 for a w-buffer
+    // decoded once per draw by the renderer (dk_pica.c fs_decode), not per pixel
+    vec4 tevc[6];     // the combiner stages' constant colours (0xC3, 0xCB, ..., 0xFB)
+    vec4 bufcol;      // the combiner buffer's start colour (0xFD)
+    vec4 amb;         // rgb: the lighting's global ambient (0x1C0); a: the alpha test reference (0x104)
+    vec4 lt[56];      // per light (by number): spec0, spec1, diffuse, ambient, position, spot direction, {distance bias, scale}
 };
 
 // The register's word: the uvec4 by index, then the component by plain choices. No array in this
@@ -150,16 +155,17 @@ void lighting() {
     for (uint slot = 0u; slot < count; slot++) {
         uint num = (reg(0x1D9u) >> (4u * slot)) & 7u;
         uint b = 0x140u + 0x10u * num;
-        vec3 s0 = col10(reg(b)), s1 = col10(reg(b + 1u)), dcol = col10(reg(b + 2u)), acol = col10(reg(b + 3u));
-        vec3 pos = vec3(pfloat(reg(b + 4u) & 0xFFFFu, 10u, 5u), pfloat(reg(b + 4u) >> 16, 10u, 5u), pfloat(reg(b + 5u) & 0xFFFFu, 10u, 5u));
-        vec3 spot = vec3(fix13(reg(b + 6u)), fix13(reg(b + 6u) >> 16), fix13(reg(b + 7u)));
+        uint li = num * 7u;
+        vec3 s0 = lt[li].rgb, s1 = lt[li + 1u].rgb, dcol = lt[li + 2u].rgb, acol = lt[li + 3u].rgb;
+        vec3 pos = lt[li + 4u].xyz;
+        vec3 spot = lt[li + 5u].xyz;
         uint lf = reg(b + 9u);
         bool two = ((lf >> 1) & 1u) != 0u;
         vec3 lv = normalize((lf & 1u) != 0u ? pos : pos + view);
         vec3 half_v = nv + lv, hu = length(half_v) > 0.0 ? normalize(half_v) : vec3(0.0);
         float dist = 1.0;
         if (((c1 >> (24u + num)) & 1u) == 0u) {
-            float bias = pfloat(reg(b + 10u) & 0xFFFFFu, 12u, 7u), scl = pfloat(reg(b + 11u) & 0xFFFFFu, 12u, 7u);
+            float bias = lt[li + 6u].x, scl = lt[li + 6u].y;
             float p = clamp(scl * length(-view - pos) + bias, 0.0, 1.0);
             dist = lut(16u + num, p * 256.0);
         }
@@ -214,7 +220,7 @@ void lighting() {
         if (((c0 >> 2) & 1u) != 0u) diff.a *= shadow.a;
         if (((c0 >> 3) & 1u) != 0u) spec.a *= shadow.a;
     }
-    diff.rgb += col10(reg(0x1C0u));
+    diff.rgb += amb.rgb;
     fprim = clamp(diff, 0.0, 1.0);
     fsec = clamp(spec, 0.0, 1.0);
 }
@@ -245,13 +251,13 @@ void main() {
     if ((reg(0x8Fu) & 1u) != 0u && (reg(0x1C6u) & 1u) == 0u) lighting();
 
     prevc = prim;
-    bufc = rgba8(reg(0xFDu));
+    bufc = bufcol;
     vec4 next_buf = bufc;
     uint e0 = reg(0xE0u);
     for (uint s = 0u; s < 6u; s++) {
         uint b = s < 4u ? 0xC0u + 8u * s : 0xF0u + 8u * (s - 4u);
         uint srcw = reg(b), opw = reg(b + 1u), cmb = reg(b + 2u), sc = reg(b + 4u);
-        vec4 cst = rgba8(reg(b + 3u));
+        vec4 cst = tevc[s];
         vec3 ic0 = rgb_op(opw & 15u, tev_src(srcw & 15u, cst));
         vec3 ic1 = rgb_op((opw >> 4) & 15u, tev_src((srcw >> 4) & 15u, cst));
         vec3 ic2 = rgb_op((opw >> 8) & 15u, tev_src((srcw >> 8) & 15u, cst));
@@ -272,7 +278,7 @@ void main() {
     uint at = reg(0x104u);
     if ((at & 1u) != 0u) {
         float a8 = floor(prevc.a * 255.0 + 0.5);
-        if (!alpha_ok((at >> 4) & 7u, a8, float((dreg(0x104u) >> 8) & 0xFFu))) discard;
+        if (!alpha_ok((at >> 4) & 7u, a8, amb.a)) discard;
     }
     out_color = prevc;
     // PICA depth: (z/w * scale + offset), times w for a w-buffer. gl_FragCoord.z is -z/w here.

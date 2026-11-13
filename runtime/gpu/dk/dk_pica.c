@@ -35,7 +35,7 @@
 #define DYN_SEG (DYN_SIZE / DYN_SEGS)
 #define SURF_REGION (64u << 20)
 #define VS_UBO_SIZE 0xA00u
-#define FS_UBO_SIZE 0x600u
+#define FS_UBO_SIZE 0xA00u
 
 static DkDevice g_dev;
 static DkQueue g_q;
@@ -331,6 +331,114 @@ void dkr_gpu_times(unsigned* draw_ms, unsigned* vram_ms, unsigned* other_ms) {
     *vram_ms = (unsigned)(g_ts_ns[TS_VRAM] / 1000000);
     *other_ms = (unsigned)((g_ts_ns[TS_START] + g_ts_ns[TS_NONE]) / 1000000);
     memset(g_ts_ns, 0, sizeof g_ts_ns);
+}
+
+// GPU profile (test runs: gpu_profile.txt in the game folder holding the second to start at): for
+// 20000 draws every draw is timed on its own (a barrier before it, timestamps around it) and the
+// receipt gets the costliest fragment configurations and render target sizes. The barriers make the
+// sum larger than normal; the shares are what counts.
+#define PROF_MAX 20000
+float dkr_aniso = 4.0f;   // HD replacements' anisotropic filtering (gpu_aniso.txt for tests)
+extern int interp_replaying;
+static DkMemBlock g_prof_mem;
+static struct { u64 fs; u32 w, h, n, inter; } g_prof_e[PROF_MAX];
+static u32 g_prof_n;
+static int g_prof_state;   // 0 off, 1 waiting, 2 recording, 3 done
+static u64 g_prof_start_ns;
+void dkr_profile_arm(double start_s) { g_prof_state = 1; g_prof_start_ns = (u64)(start_s * 1e9); }
+static int prof_begin(void) {
+    if (g_prof_state == 1) {
+        static u64 t0;
+        u64 now = msr_now_ns();
+        if (!t0) t0 = now;
+        if (now - t0 < g_prof_start_ns) return 0;
+        DkMemBlockMaker mm;
+        dkMemBlockMakerDefaults(&mm, g_dev, (PROF_MAX * 32 + 0xFFFF) & ~0xFFFFu);
+        mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+        g_prof_mem = dkMemBlockCreate(&mm);
+        memset(dkMemBlockGetCpuAddr(g_prof_mem), 0, PROF_MAX * 32);
+        g_prof_state = 2;
+        msr_receipt("gpu profile: recording %u draws", PROF_MAX);
+    }
+    if (g_prof_state != 2) return 0;
+    if (g_prof_n >= PROF_MAX) { g_prof_state = 3; return 0; }
+    dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);
+    dkCmdBufReportCounter(g_cmd, DkCounter_Timestamp, dkMemBlockGetGpuAddr(g_prof_mem) + g_prof_n * 32);
+    return 1;
+}
+static void prof_end(u64 fs, u32 w, u32 h, u32 n) {
+    dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);
+    dkCmdBufReportCounter(g_cmd, DkCounter_Timestamp, dkMemBlockGetGpuAddr(g_prof_mem) + g_prof_n * 32 + 16);
+    g_prof_e[g_prof_n].fs = fs; g_prof_e[g_prof_n].w = w; g_prof_e[g_prof_n].h = h; g_prof_e[g_prof_n].n = n;
+    g_prof_e[g_prof_n].inter = interp_replaying;
+    g_prof_n++;
+}
+void dkr_profile_report(void) {
+    if (g_prof_state != 3) return;
+    g_prof_state = 4;
+    const u8* b = (const u8*)dkMemBlockGetCpuAddr(g_prof_mem);
+    enum { NK = 256 };
+    static struct { u64 fs; double ms; u32 n, verts, w, h; } k[NK];
+    unsigned nk = 0;
+    double total = 0, inter = 0, tsz[8] = {0};
+    u32 szw[8] = {0}, szh[8] = {0}, nsz = 0;
+    for (u32 i = 0; i < g_prof_n; i++) {
+        u64 t0 = *(const u64*)(b + i * 32 + 8), t1 = *(const u64*)(b + i * 32 + 24);
+        if (!t0 || !t1 || t1 < t0) continue;
+        double ms = (dkTimestampToNs(t1) - dkTimestampToNs(t0)) / 1e6;
+        total += ms;
+        if (g_prof_e[i].inter) inter += ms;
+        unsigned j;
+        for (j = 0; j < nk && k[j].fs != g_prof_e[i].fs; j++) {}
+        if (j == nk && nk < NK) { k[nk].fs = g_prof_e[i].fs; k[nk].ms = 0; k[nk].n = 0; k[nk].verts = 0; nk++; }
+        if (j < NK) { k[j].ms += ms; k[j].n++; k[j].verts += g_prof_e[i].n; k[j].w = g_prof_e[i].w; k[j].h = g_prof_e[i].h; }
+        for (j = 0; j < nsz && !(szw[j] == g_prof_e[i].w && szh[j] == g_prof_e[i].h); j++) {}
+        if (j == nsz && nsz < 8) { szw[nsz] = g_prof_e[i].w; szh[nsz] = g_prof_e[i].h; tsz[nsz] = 0; nsz++; }
+        if (j < 8) tsz[j] += ms;
+    }
+    msr_receipt("gpu profile: %u draws, %.0f ms timed on their own (in-between frames %.0f ms), %u fragment configurations", g_prof_n, total, inter, nk);
+    for (u32 j = 0; j < nsz; j++) msr_receipt("gpu profile:   target %ux%u: %.0f ms (%.0f%%)", szw[j], szh[j], tsz[j], 100 * tsz[j] / total);
+    for (int r = 0; r < 15 && r < (int)nk; r++) {
+        int bi = -1;
+        for (unsigned j = 0; j < nk; j++) if (k[j].n && (bi < 0 || k[j].ms > k[bi].ms)) bi = (int)j;
+        if (bi < 0) break;
+        msr_receipt("gpu profile:   fs %016llX: %.1f ms (%.0f%%), %u draws, %u vertices each, target %ux%u",
+                    (unsigned long long)k[bi].fs, k[bi].ms, 100 * k[bi].ms / total, k[bi].n, k[bi].verts / k[bi].n, k[bi].w, k[bi].h);
+        k[bi].n = 0;
+    }
+}
+
+// The fragment shaders' uniform block (pica_fsh.glsl FragmentState): the registers 0x80..0x1DF, the
+// depth mapping, and the values the shaders would otherwise unpack from register words on every
+// pixel, unpacked here once per draw (the same rules as the GLSL's rgba8, col10, pfloat, fix13).
+typedef struct { u32 regs[352]; float depth[4]; float tevc[6][4]; float bufcol[4]; float amb[4]; float lt[56][4]; } FsUbo;
+static void fs_rgba8(float* o, u32 v) { for (int c = 0; c < 4; c++) o[c] = ((v >> (8 * c)) & 0xFF) / 255.f; }
+static void fs_col10(float* o, u32 v) { o[0] = ((v >> 20) & 0x3FF) / 255.f; o[1] = ((v >> 10) & 0x3FF) / 255.f; o[2] = (v & 0x3FF) / 255.f; o[3] = 0; }
+static float fs_pfloat(u32 bits, u32 man, u32 ex) {
+    u32 width = man + ex + 1, sgn = (bits >> (man + ex)) & 1;
+    if ((bits & ((1u << (width - 1)) - 1)) == 0) return sgn ? -0.0f : 0.0f;
+    u32 biased = (bits >> man) & ((1u << ex) - 1);
+    biased = biased == (1u << ex) - 1 ? 255u : biased + 128u - (1u << (ex - 1));
+    u32 w = (sgn << 31) | ((bits & ((1u << man) - 1)) << (23 - man)) | (biased << 23);
+    float f; memcpy(&f, &w, 4); return f;
+}
+static float fs_fix13(u32 v) { return (float)((int32_t)((v & 0x1FFFu) << 19) >> 19) / 2047.f; }
+static void fs_fill(FsUbo* fs, const u32* r) {
+    memcpy(fs->regs, r + 0x80, sizeof fs->regs);
+    fs->depth[0] = pica_f24(r[0x4D]); fs->depth[1] = pica_f24(r[0x4E]); fs->depth[2] = (r[0x6D] & 1) ? 0.f : 1.f; fs->depth[3] = 0;
+    for (int st = 0; st < 6; st++) fs_rgba8(fs->tevc[st], r[(st < 4 ? 0xC0 + 8 * st : 0xF0 + 8 * (st - 4)) + 3]);
+    fs_rgba8(fs->bufcol, r[0xFD]);
+    fs_col10(fs->amb, r[0x1C0]);
+    fs->amb[3] = (float)((r[0x104] >> 8) & 0xFF);
+    if (!(r[0x8F] & 1)) return;   // no lighting: the lights are not read
+    for (int num = 0; num < 8; num++) {
+        const u32* b = r + 0x140 + 0x10 * num;
+        float (*l)[4] = fs->lt + 7 * num;
+        fs_col10(l[0], b[0]); fs_col10(l[1], b[1]); fs_col10(l[2], b[2]); fs_col10(l[3], b[3]);
+        l[4][0] = fs_pfloat(b[4] & 0xFFFF, 10, 5); l[4][1] = fs_pfloat(b[4] >> 16, 10, 5); l[4][2] = fs_pfloat(b[5] & 0xFFFF, 10, 5); l[4][3] = 0;
+        l[5][0] = fs_fix13(b[6]); l[5][1] = fs_fix13(b[6] >> 16); l[5][2] = fs_fix13(b[7]); l[5][3] = 0;
+        l[6][0] = fs_pfloat(b[10] & 0xFFFFF, 12, 7); l[6][1] = fs_pfloat(b[11] & 0xFFFFF, 12, 7); l[6][2] = l[6][3] = 0;
+    }
 }
 
 // Runs one of the vram_ops.inc kernels: q = four uvec4 parameters, n = invocations.
@@ -1206,7 +1314,7 @@ static int dk_draw_inner(int indexed) {
             if (tex_mip[u]) {   // HD replacement: trilinear and some anisotropy for its larger levels
                 smp.minFilter = DkFilter_Linear;
                 smp.mipFilter = DkMipFilter_Linear;
-                smp.maxAnisotropy = 4.0f;
+                smp.maxAnisotropy = dkr_aniso;
             }
             smp.wrapMode[0] = wrap(par >> 12);
             smp.wrapMode[1] = wrap(par >> 8);
@@ -1285,9 +1393,8 @@ phase_c:
     }
     DkGpuAddr ubo = dkMemBlockGetGpuAddr(g_ubo);
     dkCmdBufPushConstants(g_cmd, ubo, VS_UBO_SIZE, 0, sizeof vs, &vs);
-    struct { u32 regs[352]; float depth[4]; } fs;
-    memcpy(fs.regs, r + 0x80, sizeof fs.regs);
-    fs.depth[0] = pica_f24(r[0x4D]); fs.depth[1] = pica_f24(r[0x4E]); fs.depth[2] = (r[0x6D] & 1) ? 0.f : 1.f; fs.depth[3] = 0;
+    static FsUbo fs;
+    fs_fill(&fs, r);
     dkCmdBufPushConstants(g_cmd, ubo + VS_UBO_SIZE, FS_UBO_SIZE, 0, sizeof fs, &fs);
     DkBufExtents ub0 = {ubo, VS_UBO_SIZE}, ub1 = {ubo + VS_UBO_SIZE, FS_UBO_SIZE};
     dkCmdBufBindUniformBuffers(g_cmd, DkStage_Vertex, 0, &ub0, 1);
@@ -1377,12 +1484,14 @@ phase_c:
     dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh, 2);
     u32 mode = (r[0x25E] >> 8) & 3;
     DkPrimitive prim = mode == 1 ? DkPrimitive_TriangleStrip : mode == 2 ? DkPrimitive_TriangleFan : DkPrimitive_Triangles;
+    int profd = prof_begin();
     if (indexed) {
         dkCmdBufBindIdxBuffer(g_cmd, DkIdxFormat_Uint16, g_dyn_gpu + ioff);
         dkCmdBufDrawIndexed(g_cmd, prim, n, 1, 0, 0, 0);
         GPU_WORK();
     } else dkCmdBufDraw(g_cmd, prim, n, 1, 0, 0);
     GPU_WORK();
+    if (profd) prof_end(pica_fs_key() ^ (ez ? (1ull << 63) : 0), cs->sw, cs->sh, n);
     if (r[0x113] && ((dm >> 8) & 0xF)) cs->gpu_dirty = 1;
     if (++g_draws_since_flush >= 256) flush(0);
     return 1;
@@ -2386,14 +2495,17 @@ void dkr_selftest(const u8* rec, size_t size, const char* png_path) {
         pos += 16 + h[3] * 8 + 4;
         const DkShader* packed = pack_find(key);
         if (!packed) continue;
-        struct { u32 regs[352]; float depth[4]; } fs;
+        static FsUbo fs;
+        static u32 rr[0x200];
         u32 seed = (u32)key | 1u;
-        for (int k = 0; k < 352; k++) fs.regs[k] = st_rand(&seed);
+        for (int k = 0; k < 352; k++) rr[0x80 + k] = st_rand(&seed);
         for (u32 k = 0; k < h[3]; k++) {
             u32 rv[2];
             memcpy(rv, pairs + 8 * k, 8);
-            if (rv[0] >= 0x80 && rv[0] < 0x80 + 352) fs.regs[rv[0] - 0x80] = rv[1];
+            if (rv[0] >= 0x80 && rv[0] < 0x80 + 352) rr[rv[0]] = rv[1];
         }
+        rr[0x6D] = wbuf ? 0 : 1;
+        fs_fill(&fs, rr);
         fs.depth[0] = -1.f; fs.depth[1] = 0.f; fs.depth[2] = wbuf ? 1.f : 0.f; fs.depth[3] = 0.f;
         dyn_reserve(64 * 1024);
         DkGpuAddr ubo = dkMemBlockGetGpuAddr(g_ubo);

@@ -1050,8 +1050,15 @@ int main(int argc, char** argv) {
         snprintf(vs_new, sizeof vs_new, "%s/vs_new.bin", g_run_dir);
         snprintf(fs_new, sizeof fs_new, "%s/fs_new.bin", g_run_dir);
         dkr_load_pack(msr_pack_data, msr_pack_data ? (size_t)(msr_pack_end - msr_pack_data) : 0, vs_new, fs_new);
+        {   // gpu_profile.txt (test runs): time every draw from that second on (dk_pica.c)
+            FILE* pf = fopen(DIR "/gpu_profile.txt", "r");
+            double at;
+            if (pf) { if (fscanf(pf, "%lf", &at) == 1) { void dkr_profile_arm(double); dkr_profile_arm(at); } fclose(pf); }
+            pf = fopen(DIR "/gpu_aniso.txt", "r");
+            if (pf) { extern float dkr_aniso; if (fscanf(pf, "%f", &dkr_aniso) == 1) msr_receipt("gpu: HD textures' anisotropic filtering %.0fx (gpu_aniso.txt)", dkr_aniso); fclose(pf); }
+        }
         void dkr_compiler_init(const char* cache_dir);
-        dkr_compiler_init(DIR "/shadercache");
+        dkr_compiler_init(DIR "/shadercache2");   // 2: fragment shaders with the values unpacked per draw (pica_fsh.glsl FragmentState)
         void dkr_selftest(const u8* rec, size_t size, const char* png_path);
         char st_png[300];
         snprintf(st_png, sizeof st_png, "%s/selftest.png", g_run_dir);
@@ -1175,6 +1182,7 @@ int main(int argc, char** argv) {
                 void dkr_gpu_times(unsigned* draw_ms, unsigned* vram_ms, unsigned* other_ms);
                 unsigned gd, gv, go;
                 dkr_gpu_times(&gd, &gv, &go);
+                { void dkr_profile_report(void); dkr_profile_report(); }
                 msr_receipt("  GPU time: draws %u ms, VRAM work %u ms, elsewhere or idle %u ms", gd, gv, go);
                 {   // the game's threads: busy = the period less the time all of them waited
                     extern volatile u64 msr_sched_idle_ns;
