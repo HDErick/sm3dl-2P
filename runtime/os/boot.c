@@ -62,6 +62,7 @@ Cpu* msr_boot(const char* dir) {
     wr32(0x1FF80048u, 0x01400000u);   // BASEMEMALLOC
     wr32(0x1FF81004u, 1);             // RUNNING_HW: retail
     wr32(0x1FF81080u, 0);             // 3D_SLIDERSTATE: 0.0f
+    { void msr_shared_page_clock(void); msr_shared_page_clock(); }   // the date, before the game reads it
     msr_mem_map(0x1F000000u, 0x600000, MSR_PERM_RW, MSR_STATE_SHARED, "vram");
     msr_mem_map(0x1FF00000u, 0x80000, MSR_PERM_RW, MSR_STATE_SHARED, "dsp ram");
     msr_mem_map(MSR_TLS_BASE, 0x4000, MSR_PERM_RW, MSR_STATE_PRIVATE, "tls (32 threads)");

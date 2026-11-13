@@ -36,6 +36,18 @@ void msr_dump_trace(void) {}
 extern int msr_full_log;
 extern int sched_realtime;
 extern u64 msr_time_limit_ns;
+// The console's local date and time in ms since 1900-01-01 (the 3DS shared page's clock), or 0.
+u64 msr_nx_local_ms1900(void) {
+    u64 posix = 0; TimeCalendarTime ct; TimeCalendarAdditionalInfo ai;
+    if (R_FAILED(timeGetCurrentTime(TimeType_LocalSystemClock, &posix)) ||
+        R_FAILED(timeToCalendarTimeWithMyRule(posix, &ct, &ai)) || ct.year < 2000 || ct.year >= 2100) return 0;
+    static const u16 cum[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    u64 y = ct.year, days = 0;
+    for (u64 k = 1900; k < y; k++) days += (k % 4 == 0 && (k % 100 != 0 || k % 400 == 0)) ? 366 : 365;
+    days += cum[(ct.month - 1) % 12] + (ct.day - 1);
+    if (ct.month > 2 && y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) days++;
+    return ((days * 24 + ct.hour) * 60 + ct.minute) * 60000ull + ct.second * 1000ull;
+}
 extern unsigned msr_svc_limit;
 extern char msr_save_dir[512];
 extern u32 msr_buttons;
@@ -919,23 +931,13 @@ static void input_poll(void) {
         }
         was = both;
     }
-    // Next beam (port menu, ZR): a tap on the next slot of the beam column, as a finger would. An
-    // empty slot does nothing, so if the lit slot has not changed a moment later the one after it is
-    // tried (each slot once).
-    static int bt_frames, bt_from, bt_target, bt_tries;
-    if (port_menu_beam_request() && 0 && !g_menu_open && !bt_frames) {
-        bt_from = selected_beam_slot();
-        if (bt_from >= 0) { bt_target = (bt_from + 1) % 3; bt_tries = 0; bt_frames = 1; }
-    }
-    if (bt_frames) {
-        if (bt_frames <= 4) { msr_touch_down = 1; msr_touch_x = 285; msr_touch_y = (u16)(k_beam_y[bt_target] + 35); }
-        if (++bt_frames > 16) {   // about a quarter second: did the lit slot move?
-            int now_sel = selected_beam_slot();
-            if (now_sel != bt_from || ++bt_tries >= 2) {
-                msr_receipt("input: next beam, slot %d to %d", bt_from, now_sel);
-                bt_frames = 0;
-            } else { bt_target = (bt_target + 1) % 3; bt_frames = 1; }
-        }
+    // Item box (port menu, ZR by default): a tap on the bottom screen's item box, as a finger would,
+    // so the stocked item can be used docked or with a layout that hides the bottom screen.
+    static int ib_frames;
+    if (port_menu_beam_request() && !g_menu_open && !ib_frames) ib_frames = 1;
+    if (ib_frames) {
+        msr_touch_down = 1; msr_touch_x = 160; msr_touch_y = 125;
+        if (++ib_frames > 6) ib_frames = 0;
     }
 }
 

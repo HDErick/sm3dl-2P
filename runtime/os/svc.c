@@ -159,10 +159,14 @@ void msr_svc(Cpu* c, u32 imm) {
         static u32 last[6];
         static unsigned repeats;
         u32 cur[6] = {imm, r[0], r[1], r[2], r[3], r[14]};
+        // A signal (ArbitrateAddress type 0) never waits: a thread can make thousands of the same one
+        // while it drains a light semaphore that holds many surplus counts (SM3DL's file loader does,
+        // about 250, entering the World 1 castle), so those get a much larger allowance.
+        unsigned limit = (imm == 0x22 && r[2] == 0) ? 200000u : 200u;
         if (!memcmp(cur, last, sizeof cur)) {
-            if (++repeats >= 200) {
-                msr_receipt("probe: svc %02X repeated 200 times with the same arguments from lr %08X: "
-                            "the game is waiting on something the runtime does not provide yet", imm, r[14]);
+            if (++repeats >= limit) {
+                msr_receipt("probe: svc %02X repeated %u times with the same arguments from lr %08X: "
+                            "the game is waiting on something the runtime does not provide yet", imm, limit, r[14]);
                 msr_fatal(c, "stalled");
             }
         } else {

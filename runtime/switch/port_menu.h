@@ -8,7 +8,7 @@ enum { CLOCK_STOCK, CLOCK_BOOST, CLOCK_COUNT };
 #define GPU_COUNT 4
 // the 3DS buttons a Switch button can be given to (bit order of msr_buttons)
 enum { B3_A, B3_B, B3_SELECT, B3_START, B3_R = 8, B3_L, B3_X, B3_Y };
-#define NBIND 9   // the 3DS buttons, then Next beam
+#define NBIND 9   // the 3DS buttons, then Item box
 
 typedef struct {
     int layout;
@@ -25,7 +25,7 @@ typedef struct {
     int cheat_jump;    // moon jump: 0 off, 1 gentle, 2 strong; hold B to rise (the patch at 0x258EA4)
     int cheat_item;    // item box: 0 the game's own, 1-6 that item, refilled after use
     int copies;        // GX copies and transfers: 0 from render target images, 1 through VRAM (dk_pica.c img_source)
-    u64 bind[NBIND];   // Switch button (HidNpadButton_*) for A, B, X, Y, L, R, Start, Select, Next beam
+    u64 bind[NBIND];   // Switch button (HidNpadButton_*) for A, B, X, Y, L, R, Start, Select, Item box
 } PortSettings;
 
 extern PortSettings g_set;
@@ -48,7 +48,7 @@ void port_menu_layout(Rect* top, Rect* bottom);
 #define FPS_W 128
 #define FPS_H 24
 const u32* port_menu_fps(int fps10);
-int port_menu_beam_request(void);       // Next beam was pressed since the last call (main_nx.c taps the touch screen)
+int port_menu_beam_request(void);       // Item box was pressed since the last call (main_nx.c taps the touch screen)
 void port_menu_clocks_refresh(void);   // every few seconds: the chosen clocks again if the system changed them
 void port_menu_clocks_restore(void);
 int port_menu_scale_halves(void);

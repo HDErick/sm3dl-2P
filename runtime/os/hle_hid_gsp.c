@@ -550,16 +550,37 @@ static void gsp_latch_framebuffers(void) {
 // The shared page's clock (3dbrew "Configuration Memory", 0x1FF81000): two DATETIME blocks at
 // 0x20 and 0x40, the selector at 0x00 naming the current one; each holds milliseconds since
 // 1900-01-01 and the system tick it was taken at. The kernel refreshes it about once a second.
-static void shared_page_clock(void) {
+// The shared page's date and time (ms since 1900-01-01, local time), tick and tick rate. Written
+// once before the game starts (boot.c) too: SM3DL reads it at boot to set its own clock (with 0
+// there its base came out 100 years off). With the wrong rate and base every file's creation date
+// (record +0x28, Unix seconds, F_002912F4) was garbage, and the file select labelled the saved file
+// "New Game" on every start. On the Switch the date is the console's local time; the probe keeps
+// a fixed date so its runs repeat.
+static u64 clock_base_ms(void) {
+    static u64 base;
+    if (base) return base;
+    base = 3971548800000ull;   // 2025-11-08 00:00 in ms since 1900
+#ifdef __SWITCH__
+    u64 msr_nx_local_ms1900(void);   // switch/main_nx.c: the console's local time, or 0
+    u64 nx = msr_nx_local_ms1900();
+    if (nx) base = nx;
+#endif
+    return base;
+}
+void msr_shared_page_clock(void) {
     static u32 sel;
     u64 now_ms = sched_now_ns() / 1000000ull;
-    u64 base_ms = 3971548800000ull;   // 2025-11-08 00:00 UTC in ms since 1900
+    u64 base_ms = clock_base_ms();
     u64 tick = sched_now_ns() / 1000 * 268111856ull / 1000000;
     sel ^= 1;
     u32 blk = 0x1FF81020u + 0x20 * sel;
     wr32(blk, (u32)(base_ms + now_ms)); wr32(blk + 4, (u32)((base_ms + now_ms) >> 32));
     wr32(blk + 8, (u32)tick); wr32(blk + 12, (u32)(tick >> 32));
-    wr32(blk + 16, 0xFFFFFFFFu);   // drift: none
+    // +0x10 the tick rate the game divides by (nn::fnd::DateTime::GetNow at 0x1077B8: ms per tick as
+    // 1000 << 32 / rate), as a 3DS has it; it was 0xFFFFFFFF (-1), so every date came out wrong.
+    // +0x18: the clock's adjustment, none.
+    wr32(blk + 16, 268111856u); wr32(blk + 20, 0);
+    wr32(blk + 24, 0); wr32(blk + 28, 0);
     wr32(0x1FF81000u, sel);
 }
 
@@ -606,7 +627,7 @@ static void gsp_vblank(void) {
             msr_vb_phase_err += err < 0 ? -err : err;
         }
     }
-    if (n++ % 60 == 0) shared_page_clock();
+    if (n++ % 60 == 0) msr_shared_page_clock();
     gsp_latch_framebuffers();
     gsp_interrupt(IRQ_VBLANK_TOP);
     gsp_interrupt(IRQ_VBLANK_BOTTOM);

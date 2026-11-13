@@ -10,7 +10,9 @@
 // a later scene reuses (the item box mushroom).
 //
 // Here the clear keeps the requests whose data is in the resident heap, which lives for the whole
-// game, and new requests reuse the emptied slots (F_00289C50 only ever appends).
+// game, and new requests reuse the emptied slots (F_00289C50 only ever appends). The array's four
+// users are covered: the clear, new requests, the lookup (an emptied slot's name is empty) and the
+// wait for all requests (F_001C4F04, which must skip emptied slots).
 #include <stdlib.h>
 #include "msr_cpu.h"
 #include "msr_log.h"
@@ -94,6 +96,10 @@ void msr_fc_heap_reset(Cpu* c, u32 heap) {
     msr_receipt("file cache: resident heap %08X reset, %u kept files dropped", heap, dropped);
     g_res_heap = 0;
 }
+
+// F_001C4F04 waits for every request below the count that is not loaded (state 3); the game's
+// clear never left an emptied one below the count, this one does: those count as done.
+int msr_fc_is_empty(u32 req) { return on() && g_arr && empty(req); }
 
 // F_00289C50 (r0 = arr, r1 name, r2 heap, r3): an emptied slot below the count, or 0.
 u32 msr_fc_free_slot(u32 arr) {

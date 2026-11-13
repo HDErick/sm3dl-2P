@@ -203,6 +203,7 @@ PRE_PATCHES = {
     0x2727C4: ('str', ['{ extern u32 msr_fc_model_area(u32, u32); r9 = msr_fc_model_area(rd32(r5 + 0x94u), r9); }']),
     0x2F3104: ('push', ['{ extern void msr_fc_heap_reset(Cpu*, u32); SYNC_OUT; msr_fc_heap_reset(c, r0); }']),
     0x2F30B0: ('push', ['{ extern void msr_fc_heap_reset(Cpu*, u32); SYNC_OUT; msr_fc_heap_reset(c, r0); }']),
+    0x1C4F40: ('cmp', ['{ extern int msr_fc_is_empty(u32); if (r1 != 3u && msr_fc_is_empty(r0)) r1 = 3u; }']),
     0x154E78: ('bl', ['{ extern void msr_fc_warm(int); msr_fc_warm(1); }']),
     0x154E7C: ('cmp', ['{ extern void msr_fc_warm(int); msr_fc_warm(0); }']),
     # Cheat "Moon jump" (port menu): the store of Mario's velocity (r1, r2, r3 = x, y, z) gets an

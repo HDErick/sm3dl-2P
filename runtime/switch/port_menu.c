@@ -35,7 +35,7 @@ extern volatile int sched_pause_request;   // os/sched.c holds the game at its n
 
 static const char* k_layout_names[LAYOUT_COUNT] = {"Top large, bottom small", "Side by side", "Stacked", "Single screen"};
 static const char* k_clock_names[CLOCK_COUNT] = {"Stock (1020 MHz)", "Boost (1785 MHz)"};
-static const char* k_bind_names[NBIND] = {"3DS A", "3DS B", "3DS X", "3DS Y", "3DS L", "3DS R", "3DS Start", "3DS Select", "Next beam"};
+static const char* k_bind_names[NBIND] = {"3DS A", "3DS B", "3DS X", "3DS Y", "3DS L", "3DS R", "3DS Start", "3DS Select", "Item box"};
 static const int k_bind_bits[NBIND] = {B3_A, B3_B, B3_X, B3_Y, B3_L, B3_R, B3_START, B3_SELECT, -1};   // -1: not a 3DS button
 static const u64 k_bind_default[NBIND] = {HidNpadButton_A, HidNpadButton_B, HidNpadButton_X, HidNpadButton_Y,
                                           HidNpadButton_L, HidNpadButton_R, HidNpadButton_Plus, HidNpadButton_Minus,
@@ -398,7 +398,7 @@ u32 port_menu_input(u64 held) {
     u32 b = 0;
     for (int k = 0; k < NBIND; k++) {
         u64 sb = g_set.bind[k];
-        if (k_bind_bits[k] < 0) { if (down & sb) g_beam_request = 1; continue; }   // Next beam
+        if (k_bind_bits[k] < 0) { if (down & sb) g_beam_request = 1; continue; }   // Item box
         if (single && (sb == HidNpadButton_Minus || sb == HidNpadButton_Plus)) continue;   // the map buttons there
         if (sb == HidNpadButton_Minus) { if (now < select_until) b |= 1u << k_bind_bits[k]; }
         else if (held & sb) b |= 1u << k_bind_bits[k];
