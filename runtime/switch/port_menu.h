@@ -30,6 +30,7 @@ typedef struct {
 
 extern PortSettings g_set;
 extern int g_menu_open;
+extern int g_ptr_view;      // single-screen mode: the pointer is up (right stick), so the bottom screen is shown
 extern int g_map_view;      // single-screen mode: the game's pause menu frame is on the bottom screen (main_nx.c), so that is shown
 extern int g_auto_bottom;   // single-screen mode: the bottom screen shown by itself (the file select screen is up)   // single-screen mode (top screen only): the bottom screen shown instead, a minus tap toggles it
 

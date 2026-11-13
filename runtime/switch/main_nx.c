@@ -265,67 +265,42 @@ static void display_init(void) {
     g_pqueue = dkQueueCreate(&pm);
 }
 
-// The game's bottom-screen HUD is up (not a menu, map screen or cutscene): the light blue frame line
-// under the missile count at y 40, dark just above it. Read from the last bottom-screen picture.
-static int hud_on_bottom(void) {
-    const u32* b = g_upload + 400 * 240;
-    int ok = 0;
-    for (int x = 90; x <= 140; x += 25) {
-        u32 line = b[(239 - 40) * 320 + x], above = b[(239 - 37) * 320 + x];
-        int r = line & 0xFF, g = (line >> 8) & 0xFF, bl = (line >> 16) & 0xFF;
-        int ab = (above >> 16) & 0xFF;
-        if (bl > 150 && g > 100 && r < 120 && ab < 80) ok++;
+// Single-screen mode: what the game's bottom screen shows, from its last picture (rows from the top).
+// Checked against 4000 bottom-screen pictures of probe runs and the console's (tools: the scratch
+// det.py): the course HUD (green bar over a light background), the pause menu (yellow, the course
+// name's dark outline in the bar), the file select (light, the files' yellow buttons) and the
+// system-style dialogs (a light grey box over a darkened screen: Welcome, file created, StreetPass,
+// Mii notice, Return to course selection?).
+enum { BK_NONE, BK_HUD, BK_PAUSE, BK_FILES, BK_DIALOG };
+static u32 bpx(int x, int y) { return g_upload[400 * 240 + (239 - y) * 320 + x]; }
+#define PR(c) ((int)((c) & 0xFF))
+#define PG(c) ((int)(((c) >> 8) & 0xFF))
+#define PB(c) ((int)(((c) >> 16) & 0xFF))
+static int c_max(u32 c) { int m = PR(c); if (PG(c) > m) m = PG(c); if (PB(c) > m) m = PB(c); return m; }
+static int c_min(u32 c) { int m = PR(c); if (PG(c) < m) m = PG(c); if (PB(c) < m) m = PB(c); return m; }
+static int is_light(u32 c) { return c_min(c) > 215 && c_max(c) - c_min(c) < 30; }
+static int is_green(u32 c) { return PG(c) > 200 && PR(c) < 150 && PB(c) < 150; }
+static int is_yellow(u32 c) { return PR(c) > 215 && PG(c) > 170 && PG(c) < 240 && PB(c) < 70; }
+static int is_orange(u32 c) { return PR(c) > 215 && PG(c) > 140 && PG(c) < 235 && PB(c) < 70; }
+static int is_grey(u32 c) { return c_min(c) > 195 && c_max(c) < 236 && c_max(c) - c_min(c) < 12; }
+static int bottom_kind(void) {
+    if (is_green(bpx(4, 4)) && is_green(bpx(4, 30)) && is_green(bpx(316, 30)) &&
+        is_light(bpx(8, 120)) && is_light(bpx(312, 120)) && is_light(bpx(20, 100))) return BK_HUD;
+    if (is_yellow(bpx(4, 4)) && is_yellow(bpx(8, 120)) && is_yellow(bpx(312, 120)) && is_yellow(bpx(8, 200)) && is_yellow(bpx(312, 200))) {
+        int d = 0;
+        for (int y = 8; y < 34; y += 2) for (int x = 10; x < 90; x += 2) if (c_max(bpx(x, y)) < 70) d++;
+        if (d >= 15) return BK_PAUSE;
     }
-    return ok == 3;
+    if (is_light(bpx(4, 4)) && is_orange(bpx(160, 60)) && is_orange(bpx(300, 60)) && is_orange(bpx(160, 127))) return BK_FILES;
+    if (is_grey(bpx(20, 100)) && is_grey(bpx(300, 100)) && is_grey(bpx(20, 150)) && is_grey(bpx(300, 150)) && c_max(bpx(1, 1)) < 190) return BK_DIALOG;
+    return BK_NONE;
 }
 
-// The file select screen ("Samus Files") is on the bottom screen: the light blue lines of its title
-// frame (y 10 at x 60 and 260, y 24 from x 110 to 210), dark just above the top one. Checked against
-// run013's picture of it and the other bottom-screen pictures (gameplay, title).
-static int file_select_on_bottom(void) {
-    const u32* b = g_upload + 400 * 240;
-    static const int pts[5][2] = {{110, 24}, {160, 24}, {210, 24}, {60, 10}, {260, 10}};
-    for (int k = 0; k < 5; k++) {
-        u32 c = b[(239 - pts[k][1]) * 320 + pts[k][0]];
-        int r = c & 0xFF, g = (c >> 8) & 0xFF, bl = (c >> 16) & 0xFF;
-        if (!(bl > 150 && g > 100 && r < 130)) return 0;
-    }
-    return ((b[(239 - 9) * 320 + 60] >> 16) & 0xFF) < 80;
-}
-
-// The game's pause menu frame is on the bottom screen: the light blue line under its header (y 24,
-// x 76 to 94 and 223 to 227), dark just above. The map and the Samus screens of the pause menu both
-// have it, and so does the Samus screen the game brings up to explain a new ability; nothing else
-// in runs 10 to 18's bottom-screen pictures does (gameplay HUD, title, file select, logo).
-static int pause_frame_on_bottom(void) {
-    const u32* b = g_upload + 400 * 240;
-    static const int xs[5] = {76, 80, 94, 223, 227};
-    for (int k = 0; k < 5; k++) {
-        u32 c = b[(239 - 24) * 320 + xs[k]];
-        int r = c & 0xFF, g = (c >> 8) & 0xFF, bl = (c >> 16) & 0xFF;
-        if (!(bl > 150 && g > 100 && r < 120)) return 0;
-    }
-    return ((b[(239 - 23) * 320 + 67] >> 16) & 0xFF) < 80;
-}
-
-// The beam column on the right of the bottom screen: three slots (power beam, then the beams the
-// game adds). The selected one is lit (bright pixels, every second one counted); the others are dim. -1: none lit.
-static const int k_beam_y[3] = {8, 84, 160};   // slot tops, 70 rows each, x 250 to 319
-static int selected_beam_slot(void) {
-    const u32* b = g_upload + 400 * 240;
-    int best = -1, best_n = 150;   // lit: 218 to 381 in runs 10 to 18, menus 47 to 123
-    for (int k = 0; k < 3; k++) {
-        int n = 0;
-        for (int y = k_beam_y[k]; y < k_beam_y[k] + 68; y += 2)
-            for (int x = 252; x < 318; x += 2) {
-                u32 c = b[(239 - y) * 320 + x];
-                int r = c & 0xFF, g = (c >> 8) & 0xFF, bl = (c >> 16) & 0xFF;
-                if (r > 180 || g > 180 || bl > 180) n++;
-            }
-        if (n > best_n) { best_n = n; best = k; }
-    }
-    return best;
-}
+// The pointer (single-screen mode): the right stick moves it over the bottom screen, which is shown
+// while it is in use; ZL touches there. Bottom-screen coordinates.
+static float g_ptr_x = 160, g_ptr_y = 120;
+static unsigned long long g_ptr_until;   // shown until then (3 s after the stick or ZL was last used)
+int g_ptr_view;                          // the pointer is up (port_menu_layout shows the bottom screen)
 
 // An LCD framebuffer is 240 pixels per column, columns left to right, each column bottom to top.
 static void convert_screen(int screen, u32* out, int flip) {
@@ -536,16 +511,17 @@ static void present(void) {
         DkImageRect r = {0, 0, 0, W, 240, 1};
         dkCmdBufCopyBufferToImage(g_cmd, &src, &sv[k], &r, 0);
     }
-    // single-screen mode: the file select screen comes up by itself (after A on the title screen)
-    // and goes away when the game loads; a few pictures in a row decide, so transitions do not flicker
+    // single-screen mode: the file select screen and the dialogs come up by themselves and go away
+    // when the game moves on; the pause menu likewise. A few pictures in a row decide, so transitions
+    // do not flicker.
+    static int g_kind;
     if (fresh) {
+        g_kind = g_set.layout == LAYOUT_TOP_ONLY ? bottom_kind() : BK_NONE;
         static int on_count, off_count;
-        if (g_set.layout == LAYOUT_TOP_ONLY && file_select_on_bottom()) { off_count = 0; if (++on_count >= 3 && !g_auto_bottom) { g_auto_bottom = 1; msr_receipt("single screen: file select up, showing the bottom screen"); } }
-        else { on_count = 0; if (++off_count >= 10 && g_auto_bottom) { g_auto_bottom = 0; msr_receipt("single screen: file select gone, back to the top screen"); } }
-        // the pause menu (Start, minus or plus) and the screens explaining a new ability: shown while
-        // the game has them up, so closing them any way (B too) goes back to the top screen
+        if (g_kind == BK_FILES || g_kind == BK_DIALOG) { off_count = 0; if (++on_count >= 3 && !g_auto_bottom) { g_auto_bottom = 1; msr_receipt("single screen: %s up, showing the bottom screen", g_kind == BK_FILES ? "file select" : "a dialog"); } }
+        else { on_count = 0; if (++off_count >= 10 && g_auto_bottom) { g_auto_bottom = 0; msr_receipt("single screen: file select or dialog gone, back to the top screen"); } }
         static int p_on, p_off;
-        if (g_set.layout == LAYOUT_TOP_ONLY && pause_frame_on_bottom()) {
+        if (g_kind == BK_PAUSE) {
             p_off = 0;
             if (++p_on >= 2 && !g_map_view) { g_map_view = 1; msr_receipt("single screen: pause menu up, showing the bottom screen"); if (g_debug && g_shots_left > 0) { g_shots_left--; g_shot_request = 1; } }
         } else {
@@ -553,6 +529,7 @@ static void present(void) {
             if (++p_off >= 3 && g_map_view) { g_map_view = 0; msr_receipt("single screen: pause menu gone, back to the top screen"); }
         }
     }
+    g_ptr_view = g_set.layout == LAYOUT_TOP_ONLY && msr_now_ns() < g_ptr_until;
     // the screens where the port menu's layout puts them
     Rect tr, br;
     port_menu_layout(&tr, &br);
@@ -575,15 +552,23 @@ static void present(void) {
         dkCmdBufBlitImage(g_cmd, &hv, &hs, &fbv, &td, DkBlitFlag_FilterLinear, 0);
     } else if (tr.w) dkCmdBufBlitImage(g_cmd, &sv[0], &ts, &fbv, &td, DkBlitFlag_FilterLinear, 0);
     if (br.w) dkCmdBufBlitImage(g_cmd, &sv[1], &bs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
-    if (g_set.layout == LAYOUT_TOP_ONLY && !g_map_view && !g_auto_bottom && hud_on_bottom()) {
-        // single-screen mode: the bottom screen's readouts, cut out of it and drawn at 2x on the top
-        // one (energy, missiles, Aeion gauge and the ability cross; the selected ability; the
-        // Metroid DNA and Metroids left). Bottom-screen coordinates, rows counted from the top.
-        static struct { int sx, sy, w, h, dx, dy; } k_hud[3] = {
-            {0, 0, 160, 60, 48, 8},              // top left
-            {250, 8, 70, 70, 1240 - 8 - 140, 8},    // top right: the selected beam (its slot, below)
-            {60, 212, 185, 28, 48, 720 - 8 - 56},   // bottom left
-        };
+    int hud = g_set.layout == LAYOUT_TOP_ONLY && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;
+    if (hud || (br.w && g_ptr_view)) {
+        // single-screen mode: the course HUD's pieces of the bottom screen over the top one: the bar
+        // (course name, star medals, lives) at 1.5x in the middle of the top edge, between the top
+        // screen's coins and timer, and the item box (its ring, cut round) under the timer. And the
+        // pointer, over the bottom screen when that is shown for it.
+        // {sx, sy, w, h} bottom-screen rows from the top; {dx, dy, dw, dh} output pixels from the top left; mode
+        struct Piece { float sx, sy, w, h, dx, dy, dw, dh, mode; };
+        struct Piece pc[3];
+        int np = 0;
+        if (hud) {
+            pc[np++] = (struct Piece){0, 0, 320, 35, 400, 6, 480, 52.5f, 1};
+            pc[np++] = (struct Piece){86, 54, 148, 148, 1240 - 10 - 118, 86, 118, 118, 2};
+        } else {
+            float px = br.x + g_ptr_x * br.w / 320.0f, py = br.y + g_ptr_y * br.h / 240.0f;
+            pc[np++] = (struct Piece){0, 0, 1, 1, px - 30, py - 30, 60, 60, 3};
+        }
         // Drawn (not blitted) so the dark backgrounds can be see-through: hud_fsh.glsl.
         DkGpuAddr hd = dkMemBlockGetGpuAddr(g_hud_data);
         DkViewport vp = {0, 0, FB_W, FB_H, 0.0f, 1.0f};
@@ -615,13 +600,14 @@ static void present(void) {
         DkShader const* hs[2] = {&g_hud_vsh, &g_hud_fsh};
         dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, hs, 2);
         dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image);   // the blits and uploads into the images are done
-        { int sl = selected_beam_slot(); k_hud[1].sy = k_beam_y[sl < 0 ? 0 : sl]; }
-        for (int k = 0; k < 3; k++) {
-            float rect[8] = {(float)k_hud[k].dx, (float)(FB_H - k_hud[k].dy - 2 * k_hud[k].h), (float)(2 * k_hud[k].w), (float)(2 * k_hud[k].h),
-                             (float)k_hud[k].sx, (float)(240 - k_hud[k].sy - k_hud[k].h), (float)k_hud[k].w, (float)k_hud[k].h};
-            dkCmdBufPushConstants(g_cmd, hd, 32, 0, 32, rect);
-            DkBufExtents ub = {hd, 32};
+        for (int k = 0; k < np; k++) {
+            struct Piece* q = &pc[k];
+            float u[12] = {q->dx, (float)FB_H - q->dy - q->dh, q->dw, q->dh,
+                           q->sx, 240.0f - q->sy - q->h, q->w, q->h, q->mode, 1.0f, 0, 0};
+            dkCmdBufPushConstants(g_cmd, hd, 48, 0, 48, u);
+            DkBufExtents ub = {hd, 48};
             dkCmdBufBindUniformBuffers(g_cmd, DkStage_Vertex, 0, &ub, 1);
+            dkCmdBufBindUniformBuffers(g_cmd, DkStage_Fragment, 0, &ub, 1);
             dkCmdBufDraw(g_cmd, DkPrimitive_TriangleStrip, 4, 1, 0, 0);
         }
         dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);   // before the blits that follow
@@ -952,6 +938,35 @@ static void input_poll(void) {
             }
         }
         was = both;
+    }
+    // The pointer (single-screen mode): the right stick moves it and brings the bottom screen up
+    // (for its touch buttons: the World map's world tabs and anything else touch-only); ZL touches
+    // there. It goes away 3 s after the last use.
+    if (g_set.layout == LAYOUT_TOP_ONLY && !g_menu_open) {
+        HidAnalogStickState rs = padGetStickPos(&g_pad, 1);
+        float fx = rs.x / 32767.0f, fy = -rs.y / 32767.0f;
+        float m = sqrtf(fx * fx + fy * fy);
+        u64 now = msr_now_ns();
+        u64 held = padGetButtons(&g_pad);
+        int zl = (held & HidNpadButton_ZL) && !(held & HidNpadButton_ZR);   // not the capture combo
+        static u64 last;
+        float dt = last && now - last < 100000000ull ? (now - last) / 1e9f : 0.0f;
+        last = now;
+        if (m > 0.2f) {
+            float sp = 360.0f * dt * (m - 0.2f) / 0.8f * (m - 0.2f) / 0.8f / m;   // up to 360 bottom-screen pixels a second, gentle near the centre
+            if (now < g_ptr_until) {   // the first push only brings it up where it was
+                g_ptr_x += fx * sp; g_ptr_y += fy * sp;
+                if (g_ptr_x < 0) g_ptr_x = 0;
+                if (g_ptr_x > 319) g_ptr_x = 319;
+                if (g_ptr_y < 0) g_ptr_y = 0;
+                if (g_ptr_y > 239) g_ptr_y = 239;
+            }
+            g_ptr_until = now + 3000000000ull;
+        }
+        if (now < g_ptr_until && zl) {
+            g_ptr_until = now + 3000000000ull;
+            msr_touch_down = 1; msr_touch_x = (u16)g_ptr_x; msr_touch_y = (u16)g_ptr_y;
+        }
     }
     // Item box (port menu, ZR by default): a tap on the bottom screen's item box, as a finger would,
     // so the stocked item can be used docked or with a layout that hides the bottom screen.

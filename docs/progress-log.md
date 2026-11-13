@@ -15,6 +15,14 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   file reads. Run089: boot 100% busy for 1.5 s; entering 1-1 from the map: 3.2 MB read in under
   60 ms, game threads 45-60% busy (as in play), 29-30 pictures a second throughout. Loading time is
   the game's own fades and title card; a native decompressor would not shorten it.
+- Single-screen mode for SM3DL (main_nx.c): MSR-nx's Metroid detectors replaced by bottom_kind()
+  (course HUD, pause menu, file select, dialogs), checked on 4000 probe bottom pictures and the
+  console's. Course HUD: the bar (rows 0-34) at 1.5x top centre, the item box ring (86,54 148x148)
+  cut round under the timer (hud_fsh.glsl modes). File select and dialogs, and the pause menu, show
+  the bottom screen by themselves. Pointer: right stick (360 px/s at full tilt, time-based; input is
+  read more often than once a refresh) brings the bottom screen up, ZL touches, gone 3 s after the
+  last use. Console runs 091-095: file select, "file created", map, pointer, HUD in 1-1, pause,
+  ZL on "To Course Selection" -> "Return to course selection?", B back, resumed.
 - Bottom screen (for a single-screen mode): title "Press A", file select, World map (world tabs,
   course info), in a course the course name, star medals, lives, item box and two arrow buttons,
   the pause menu's options. With the top-only layout the pause options are unseen.

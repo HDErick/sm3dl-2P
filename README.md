@@ -23,6 +23,7 @@ with deko3d. You need your own copy of the game.
 | Stability | 10 minutes of the title demos on the console at 3x and 60 fps: steady, no errors |
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
+| Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen; file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
 | Miis | Off unless the system Mii Data archive is supplied (see below); the "no Mii characters" notice is skipped |
 
 Known issues:
@@ -98,6 +99,9 @@ shown.
 | --- | --- |
 | Hold minus (half a second) | Port menu (layout, resolution 1x, 1.5x, 2x, 2.5x or 3x, frame rate 30 or 60, clocks, cheats, button mapping) |
 | ZR | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
+| Right stick | Single screen: brings the bottom screen up with a pointer and moves it (the World map's world tabs, any touch button); it goes away 3 s after the last use |
+| ZL | Single screen: touches where the pointer is |
+| Minus (tap) | Single screen: pauses (the game's Start); otherwise Select |
 | Right stick click | Next screen layout (when no 3DS button is mapped to it) |
 | Both sticks pressed in | Picture of the screen, saved to the run's log folder |
 | L + R + plus + minus | Quit (back to the homebrew menu) |
