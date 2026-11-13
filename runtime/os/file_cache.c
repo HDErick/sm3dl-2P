@@ -13,7 +13,9 @@
 // game, and new requests reuse the emptied slots (F_00289C50 only ever appends). The array's four
 // users are covered: the clear, new requests, the lookup (an emptied slot's name is empty) and the
 // wait for all requests (F_001C4F04, which must skip emptied slots).
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "msr_cpu.h"
 #include "msr_log.h"
 
@@ -62,8 +64,61 @@ static int empty(u32 req) { u32 nm = rd32(req + 8); return rd32(req + 0x50) == 0
 unsigned long long msr_fs_read_ns;   // all file reads since start (time in them, count): the load log
 unsigned msr_fs_reads;
 volatile unsigned msr_scene_changes;
+// Test option: World 1's course list swapped with world N's (1-based, 2 to 17: 9 is the final
+// castle's world, 10 to 17 the special worlds) in the game's course table (GameSystemDataTable's
+// CourseList.byml, kept in memory once loaded), so a save with World 1 open reaches the other
+// worlds' courses: 1-1 loads world N's first course and so on. Done when F_0016A114 is about to
+// read the table (0x16A170), which copies what it needs. Probe: MSR_WORLD_SWAP=N; Switch:
+// world_swap.txt holding N in the game folder. Looked for at each scene change until found.
+static int g_swap = -1;
+void msr_world_swap(void) {
+    if (g_swap < 0) {
+        g_swap = 0;
+#ifdef __SWITCH__
+        FILE* f = fopen("sdmc:/switch/sm3dl/world_swap.txt", "r");
+        if (f) { if (fscanf(f, "%d", &g_swap) != 1) g_swap = 0; fclose(f); }
+#else
+        const char* e = getenv("MSR_WORLD_SWAP");
+        if (e) g_swap = atoi(e);
+#endif
+        if (g_swap) msr_receipt("test: World 1's courses swapped with world %d's once the course table is loaded", g_swap);
+    }
+    if (g_swap < 2) return;
+    // the BYML header: "YB", version 1, key table 0x10, string table 0x70, root 0xD94
+    static const u8 sig[16] = {'Y', 'B', 1, 0, 0x10, 0, 0, 0, 0x70, 0, 0, 0, 0x94, 0x0D, 0, 0};
+    for (u32 a = 0x14000000u; a < 0x18000000u; a += 4) {
+        if (g_mem[a] != 'Y' || memcmp(g_mem + a, sig, 16)) continue;
+        u32 root = a + 0xD94;
+        if (g_mem[root] != 0xC1 || g_mem[root + 7] != 0xC0) continue;   // {Worlds: array}
+        u32 arr = a + rd32(root + 8), n = rd32(arr) >> 8;
+        if (g_mem[arr] != 0xC0 || n < (u32)g_swap) continue;
+        u32 vo = arr + 4 + ((n + 3) & ~3u);
+        // the values inside each course's entry are swapped (the game keeps pointers to the
+        // world and course entries): {Worlds: [{Course: [{key: value}]}]}
+        u32 c1 = a + rd32(a + rd32(vo) + 8), cn = a + rd32(a + rd32(vo + 4 * (g_swap - 1)) + 8);   // each world's Course array
+        u32 n1 = rd32(c1) >> 8, nn = rd32(cn) >> 8, done = 0;
+        for (u32 k = 0; k < n1 && k < nn; k++) {
+            u32 d1 = a + rd32(c1 + 4 + ((n1 + 3) & ~3u) + 4 * k), dn = a + rd32(cn + 4 + ((nn + 3) & ~3u) + 4 * k);
+            u32 m1 = rd32(d1) >> 8, mn = rd32(dn) >> 8;
+            for (u32 i = 0; i < m1; i++)
+                for (u32 j = 0; j < mn; j++) {
+                    u32 e1 = d1 + 4 + 8 * i, en = dn + 4 + 8 * j;
+                    if ((rd32(e1) & 0xFFFFFFu) != (rd32(en) & 0xFFFFFFu)) continue;   // same key
+                    u32 v1 = rd32(e1 + 4), vn = rd32(en + 4), t1 = rd32(e1), tn = rd32(en);
+                    wr32(e1, (t1 & 0xFFFFFFu) | (tn & 0xFF000000u)); wr32(en, (tn & 0xFFFFFFu) | (t1 & 0xFF000000u));
+                    wr32(e1 + 4, vn); wr32(en + 4, v1);
+                    done++;
+                }
+        }
+        msr_receipt("test: course table at %08X, World 1 and world %d swapped (%u values)", a, g_swap, done);
+        g_swap = 1;   // done
+        return;
+    }
+}
+
 int msr_fc_clear(Cpu* c, u32 arr) {
     msr_scene_changes++;
+    msr_world_swap();
     if (!on() || !g_res_heap) return 0;
     g_arr = arr;
     u32 cap = rd32(arr), n = rd32(arr + 8), keep = 0, kept = 0;

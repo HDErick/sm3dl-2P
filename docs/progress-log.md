@@ -3,6 +3,38 @@
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
+
+## 2026-11-13 (afternoon): every world, World 2-2's 30 fps
+
+- Test option world_swap.txt (Switch, in the game folder) / MSR_WORLD_SWAP (probe): World 1's
+  courses swapped with world N's (2-17; 9 is the final castle's, 10-17 the special worlds) in the
+  course table, GameSystemDataTable.szs -> CourseList.byml ({Worlds: [{Course: [{Type, Stage,
+  Scenario, Miniature, CollectCoinNum}]}]}). F_0016A114 copies what it needs from the table once,
+  right after fetching it, so the swap runs there (pre-patch 0x16A170) and swaps the values inside
+  each course entry (file_cache.c msr_world_swap). With a save that has World 1 open, the 1-1 and
+  1-2 slots then load world N's first two courses. Never in a release: the file only exists while
+  a test runs (ws.sh in the session scratch).
+- Console, worlds 2-8 and S1-S3 (runs 098-115, the user's save restored after each): every course
+  loads and plays, no errors; 2-1 castle, 2-2 dungeon, 3-1 desert, 3-2, 4-1, Mystery Box, 5-1,
+  6-1, 6-2 pyramid, 7, 8 and the special worlds; 80+ fragment shaders new to the pack compiled.
+- World 2-2 (CavePatanStage): the in-between frames are left out almost every frame (about 150 a
+  5 s): 60% of the draws are 'too different' from their partner. New report lines ("left out: ...",
+  "too different, by register: ...") show c62 and its neighbours: these shaders read their
+  constants by address register (bone palettes), and the same draw at the same place holds other
+  matrices in the next frame. Leaving frame-wide constants out and comparing only the constants a
+  shader can read (interp.c vs_used, g_global) did not change it. Open: 2-2 shows 30 pictures a
+  second with Frame rate 60 (the game's own speed, no stutter).
+- Load log: only half seconds with 4 or more reads.
+- File select "New Game" fixed. The file buttons' state byte (+0xC: 0 NewWait, 1 PlayWait, 4
+  CopyWait; F_00264954) comes from "is this file new" (F_00264D18 = not F_0026B48C(record +0x20)):
+  the file's owner Mii, a 0x60-byte block (Mii store data size) read from the save by F_0014E9B8.
+  Without the system Mii data the premade Mii a new file gets is all zero, so every saved file
+  looked new: labelled "New Game" and created again when picked (new date, "The file has been
+  created"). Pre-patch 0x264D18: a file with a Mii or a creation date (record +0x28, set when the
+  game creates a file, saved) is not new. Probe (user's save): A "WORLD 1" with the info icon, B and
+  C "New Game"; console run121: the same, and A goes straight to the World map.
+- Shader pack from the console's cache after the world tests: 456 shaders (was 260).
+
 ## 2026-11-13 (night)
 
 - Shader pack: the builds had none, so every shader was compiled on the console the first time it

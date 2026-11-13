@@ -18,6 +18,7 @@ with deko3d. You need your own copy of the game.
 | 60 fps | Port menu, Frame rate 60: an in-between picture drawn for every frame (below) |
 | Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached; resolution 1x to 3x with automatic lowering when the GPU is busy |
 | HD textures | Citra/Azahar texture packs, converted with `tools/texpack.py` (below) |
+| File select | A saved file is labelled with its world (it showed "New Game" without the system's Mii data) |
 | Item box | Fixed: the Mushroom was drawn broken after the World map (runtime/os/file_cache.c) |
 | Clock | The console's local time (file dates, the game's own clock) |
 | Stability | 10 minutes of the title demos on the console at 3x and 60 fps: steady, no errors |
@@ -28,9 +29,10 @@ with deko3d. You need your own copy of the game.
 
 Known issues:
 
-- Only World 1 has been tried (its castle included).
-- The file select labels the saved file "New Game" on every start, and picking it says "The file
-  has been created"; its progress loads normally.
+- Every world's first two courses have been tried (Worlds 2-8 and S1-S8 through a test option),
+  but only World 1 has been played through; World 8's last castle world is untried.
+- World 2-2 (and a few other dungeon courses) show the game's 30 pictures a second with Frame rate
+  60: their in-between pictures are left out.
 
 ## 60 pictures a second
 

@@ -370,7 +370,7 @@ static void load_watch(void) {
     if (!start) start = t0 = now;
     if (msr_scene_changes != sc0) { sc0 = msr_scene_changes; msr_receipt("load: scene change at %.2f s", (now - start) / 1e9); }
     if (now - t0 < 500000000ull) return;
-    if (msr_fs_reads != rd0) {
+    if (msr_fs_reads - rd0 >= 4) {
         double per = (now - t0) / 1e6, idle = (msr_sched_idle_ns - idle0) / 1e6;
         msr_receipt("load: %.1f s: game threads busy %.0f%%, %u reads, %.2f MB in %.0f ms", (now - start) / 1e9,
                     100.0 * (per - idle) / per, msr_fs_reads - rd0, (msr_fs_bytes - by0) / 1048576.0, (msr_fs_read_ns - rns0) / 1e6);
@@ -1235,6 +1235,26 @@ int main(int argc, char** argv) {
                         msr_receipt("  in-between frames: %u made, %u shown (%u still being drawn at the latch), %u left out at scene changes; %u draws again, %u of them blended",
                                     interp_frames - lf, g_interp_shown, g_interp_late, interp_cuts - lc,
                                     interp_draws - ld, interp_matched - lm);
+                    {   // the frames left out: why their draws found no partner
+                        extern unsigned interp_cut_draws, interp_cut_nosig, interp_cut_far, interp_cut_sigfar;
+                        static unsigned c0, c1, c2, c3;
+                        if (interp_on > 0 && interp_cuts != lc)
+                            msr_receipt("    left out: %u draws, %u without a same draw within reach (%u of them with one further away), %u too different",
+                                        interp_cut_draws - c0, interp_cut_nosig - c1, interp_cut_sigfar - c3, interp_cut_far - c2);
+                        extern float interp_far_reg[96];
+                        if (interp_on > 0 && interp_cut_far != c2) {
+                            char t[200]; int n = 0;
+                            for (int r = 0; r < 5; r++) {
+                                int bi = 0;
+                                for (int i = 1; i < 96; i++) if (interp_far_reg[i] > interp_far_reg[bi]) bi = i;
+                                n += snprintf(t + n, sizeof t - n, " c%d %.1f", bi, interp_far_reg[bi]);
+                                interp_far_reg[bi] = -interp_far_reg[bi] - 1;
+                            }
+                            msr_receipt("    too different, by register:%s", t);
+                        }
+                        for (int i = 0; i < 96; i++) interp_far_reg[i] = 0;
+                        c0 = interp_cut_draws; c1 = interp_cut_nosig; c2 = interp_cut_far; c3 = interp_cut_sigfar;
+                    }
                     lf = interp_frames; ld = interp_draws; lm = interp_matched; lc = interp_cuts; g_interp_shown = g_interp_late = 0;
                     extern unsigned long long dkr_tick[6];
                     if (dkr_tick[5]) msr_receipt("    replay draws: %llu, per draw %.1f us: setup %.1f, data %.1f, commands %.1f, shaders %.1f",

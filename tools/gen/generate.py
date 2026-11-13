@@ -204,6 +204,17 @@ PRE_PATCHES = {
     0x2F3104: ('push', ['{ extern void msr_fc_heap_reset(Cpu*, u32); SYNC_OUT; msr_fc_heap_reset(c, r0); }']),
     0x2F30B0: ('push', ['{ extern void msr_fc_heap_reset(Cpu*, u32); SYNC_OUT; msr_fc_heap_reset(c, r0); }']),
     0x1C4F40: ('cmp', ['{ extern int msr_fc_is_empty(u32); if (r1 != 3u && msr_fc_is_empty(r0)) r1 = 3u; }']),
+    # the course table (CourseList.byml) just fetched, before F_0016A114 reads it: the test option
+    # that swaps World 1's courses with another world's (runtime/os/file_cache.c)
+    # "Is this file new?" (F_00264D18: the file's owner Mii, record +0x20, all zero). Without the
+    # system's Mii data the premade Mii a new file gets is empty, so a saved file showed "New Game"
+    # and was created again at every start. A file with a creation date (record +0x28, set when the
+    # game creates a file, and saved) is not new either.
+    0x264D18: ('push', ['{ u32 m_ = rd32(r0 + 0x20u); int ex_ = 0;',
+                        '  for (u32 i_ = 0; i_ < 0x60u && !ex_; i_++) if (rd8(m_ + i_)) ex_ = 1;',
+                        '  if (rd32(r0 + 0x28u) | rd32(r0 + 0x2Cu)) ex_ = 1;',
+                        '  r0 = ex_ ? 0u : 1u; SYNC_OUT; c->r[0] = r0; c->pc = r14; return; }']),
+    0x16A170: ('str', ['{ extern void msr_world_swap(void); msr_world_swap(); }']),
     0x154E78: ('bl', ['{ extern void msr_fc_warm(int); msr_fc_warm(1); }']),
     0x154E7C: ('cmp', ['{ extern void msr_fc_warm(int); msr_fc_warm(0); }']),
     # Cheat "Moon jump" (port menu): the store of Mario's velocity (r1, r2, r3 = x, y, z) gets an

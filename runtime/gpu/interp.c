@@ -34,7 +34,7 @@
 #define MAX_OPS 512
 #define WINDOW 48
 
-typedef struct { u64 sig; Vec4 f[96]; } Snap;
+typedef struct { u64 sig; u32 used[3]; Vec4 f[96]; } Snap;
 typedef struct { Snap* s; unsigned n; } SnapSet;
 typedef struct { u32 id, d[7]; } GxOp;
 typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb;   // hle_hid_gsp.c MsrFramebuffer
@@ -80,6 +80,55 @@ static u64 draw_sig(void) {
     h = fnv(h, r[0x2BA]); h = fnv(h, r[0x200]); h = fnv(h, r[0x203]); h = fnv(h, r[0x227]);
     h = fnv(h, r[0x228]); h = fnv(h, r[0x22A]); h = fnv(h, r[0x85]); h = fnv(h, r[0x11D]);
     return h;
+}
+
+// The float uniforms the vertex shader can read from its entry point (bit per register; all from a
+// register on when it is read with an address register). Leftovers from earlier draws in the others
+// would make a draw look moved when only what was drawn before it changed.
+static void mark(u32* m, unsigned reg, unsigned rel) {
+    if (reg < 32) return;
+    unsigned i = reg - 32;
+    if (i >= 96) return;
+    if (rel) { for (unsigned k = i; k < 96; k++) m[k >> 5] |= 1u << (k & 31); }
+    else m[i >> 5] |= 1u << (i & 31);
+}
+static void vs_used(u32* m) {
+    static u64 keys[64];
+    static u32 masks[64][3];
+    static unsigned nk, next;
+    u64 key = pica_vs_key();
+    for (unsigned k = 0; k < nk; k++) if (keys[k] == key) { memcpy(m, masks[k], 12); return; }
+    m[0] = m[1] = m[2] = 0;
+    static unsigned char seen[4096];
+    static unsigned short work[4096];
+    memset(seen, 0, sizeof seen);
+    unsigned nw = 0;
+    work[nw++] = g_pica.reg[0x2BA] & 0xFFF;
+    const u32* code = g_pica.vs.program;
+    int steps = 0;
+    while (nw && steps < 20000) {
+        unsigned pc = work[--nw];
+        while (pc < 4096 && !seen[pc] && steps++ < 20000) {
+            seen[pc] = 1;
+            u32 w = code[pc], op = w >> 26;
+            if (op >= 0x30) {
+                int madi = op < 0x38;
+                unsigned rel = (w >> 22) & 3;
+                mark(m, madi ? (w >> 12) & 0x1F : (w >> 10) & 0x7F, madi ? 0 : rel);
+                mark(m, madi ? (w >> 5) & 0x7F : (w >> 5) & 0x1F, madi ? rel : 0);
+            } else if (op < 0x20 || op == 0x2E || op == 0x2F) {
+                int inv = op >= 0x18 && op <= 0x1B;
+                unsigned rel = (w >> 19) & 3;
+                mark(m, inv ? (w >> 14) & 0x1F : (w >> 12) & 0x7F, inv ? 0 : rel);
+                mark(m, inv ? (w >> 7) & 0x7F : (w >> 7) & 0x1F, inv ? rel : 0);
+            } else if (op == 0x22) break;   // END
+            else if (op >= 0x24 && op <= 0x28) { if (nw < 4096) work[nw++] = (w >> 10) & 0xFFF; }   // calls and ifs: the other part too
+            else if (op == 0x2C || op == 0x2D) { if (nw < 4096) work[nw++] = (w >> 10) & 0xFFF; }   // jumps
+            pc++;
+        }
+    }
+    if (nk < 64) nk++;
+    keys[next] = key; memcpy(masks[next], m, 12); next = (next + 1) % 64;
 }
 
 int interp_enabled(void) {
@@ -155,6 +204,7 @@ void interp_draw_pre(void) {
     if (!s->s) s->s = (Snap*)malloc(sizeof(Snap) * MAX_SNAP);
     if (s->n >= MAX_SNAP) { g_win_ok = 0; return; }
     s->s[s->n].sig = draw_sig();
+    vs_used(s->s[s->n].used);
     memcpy(s->s[s->n].f, g_pica.vs.f, sizeof g_pica.vs.f);
     interp_draw_index = (int)s->n;
     s->n++;
@@ -164,10 +214,15 @@ void interp_draw_post(void) {
 }
 
 // How far apart two draws' float uniforms are, relative to their size (finite values only).
+// Registers that hold one value for (nearly) every draw of a frame and another in the next (a time
+// or flicker value the game sets for all its shaders, World 2-2's c62): left out of the distance,
+// or every draw would look moved and the frame a scene change. Set per frame by match_sets.
+static unsigned char g_global[96];
 static float snap_dist(const Snap* a, const Snap* b) {
     float sd = 0, sm = 0;
     const float* x = &a->f[0].x; const float* y = &b->f[0].x;
     for (int i = 0; i < 96 * 4; i++) {
+        if (g_global[i >> 2] || !(b->used[i >> 7] & (1u << ((i >> 2) & 31)))) continue;
         float u = x[i], v = y[i];
         if (u - u != 0 || v - v != 0) continue;   // NaN or infinite
         sd += fabsf(u - v); sm += fabsf(v);
@@ -179,8 +234,22 @@ static float snap_dist(const Snap* a, const Snap* b) {
 // otherwise take a neighbour's place and land halfway between two unrelated places).
 #define MAX_CAND 4
 #define FAR 0.12f
+float interp_far_reg[96];   // per float uniform register, its share of the far draws' distances
+unsigned interp_cut_draws, interp_cut_nosig, interp_cut_far, interp_cut_sigfar;   // in frames judged a scene change: draws, no same-signature draw in reach, one too different (and whether one existed anywhere)
+static unsigned g_nosig, g_far, g_sigfar;
 static void match_sets(void) {
+    g_nosig = g_far = g_sigfar = 0;
     SnapSet* a = &g_set[g_pa]; SnapSet* b = &g_set[g_pb];
+    for (int r = 0; r < 96; r++) {   // a frame-wide value: the same in 90% of A's draws, and of B's, and A's not B's
+        g_global[r] = 0;
+        if (a->n < 8 || b->n < 8) continue;
+        const Vec4 va = a->s[a->n / 2].f[r], vb = b->s[b->n / 2].f[r];
+        if (!memcmp(&va, &vb, sizeof va)) continue;
+        unsigned na = 0, nb = 0;
+        for (unsigned k = 0; k < a->n; k++) na += !memcmp(&a->s[k].f[r], &va, sizeof va);
+        for (unsigned k = 0; k < b->n; k++) nb += !memcmp(&b->s[k].f[r], &vb, sizeof vb);
+        g_global[r] = na * 10 >= a->n * 9 && nb * 10 >= b->n * 9;
+    }
     g_match = (int*)realloc(g_match, sizeof(int) * (b->n ? b->n : 1));
     unsigned j = 0;
     for (unsigned k = 0; k < b->n; k++) {
@@ -195,6 +264,21 @@ static void match_sets(void) {
             if (dd < 0.01f) break;   // as good as it gets
         }
         if (best >= 0 && bd <= FAR) { g_match[k] = best; j = (unsigned)best + 1; }
+        else if (best >= 0) {
+            g_far++;
+            // which uniforms make it far: each register's share of the distance
+            const float* x = &a->s[best].f[0].x; const float* y = &b->s[k].f[0].x;
+            float sm = 0;
+            const u32* um = b->s[k].used;
+#define USED(i) (!g_global[(i) >> 2] && (um[(i) >> 7] & (1u << (((i) >> 2) & 31))))
+            for (int i = 0; i < 96 * 4; i++) if (USED(i) && x[i] - x[i] == 0 && y[i] - y[i] == 0) sm += fabsf(y[i]);
+            for (int i = 0; i < 96 * 4; i++) if (USED(i) && x[i] - x[i] == 0 && y[i] - y[i] == 0) interp_far_reg[i / 4] += fabsf(x[i] - y[i]) / (sm + 1e-9f);
+#undef USED
+        }
+        else {
+            g_nosig++;
+            for (unsigned t = 0; t < a->n; t++) if (a->s[t].sig == b->s[k].sig) { g_sigfar++; break; }
+        }
     }
 }
 
@@ -267,7 +351,7 @@ static void run_pending(void) {
     {   // a scene change or camera cut: too little in common to blend; no in-between picture
         unsigned m = 0, n = g_set[g_pb].n;
         for (unsigned k = 0; k < n; k++) if (g_match[k] >= 0) m++;
-        if (m * 10 < n * 6) { interp_cuts++; return; }
+        if (m * 10 < n * 6) { interp_cuts++; interp_cut_draws += n; interp_cut_nosig += g_nosig; interp_cut_far += g_far; interp_cut_sigfar += g_sigfar; return; }
     }
     static Pica* live;
     static float (*live_lut)[256][2];
