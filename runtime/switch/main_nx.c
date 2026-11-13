@@ -1159,6 +1159,16 @@ static void input_poll(void) {
             msr_touch_down = 1; msr_touch_x = (u16)g_ptr_x; msr_touch_y = (u16)g_ptr_y;
         }
     }
+    {   // Right stick camera (port menu, Controls): the stick's x when the pointer is not showing
+        // (os/hle_hid_gsp.c msr_cam_target turns the course camera by it)
+        extern volatile float msr_cam_stick; extern volatile int msr_cam_mode;
+        HidAnalogStickState rs = padGetStickPos(&g_pad, 1);
+        float fx = rs.x / 32767.0f, a = fabsf(fx), v = 0;
+        int ptr = g_set.layout == LAYOUT_TOP_ONLY && msr_now_ns() < g_ptr_until;
+        if (!g_menu_open && !ptr && g_set.cam && a > 0.2f) { v = (a - 0.2f) / 0.8f; v *= v; if (v > 1) v = 1; if (fx < 0) v = -v; }
+        if (g_set.cam_inv) v = -v;
+        msr_cam_stick = v; msr_cam_mode = g_set.cam;
+    }
     // Item box (port menu, ZR by default): a tap on the bottom screen's item box, as a finger would,
     // so the stocked item can be used docked or with a layout that hides the bottom screen.
     static int ib_frames;

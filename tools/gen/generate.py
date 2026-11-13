@@ -235,10 +235,25 @@ PRE_PATCHES = {
     # before the matrices are built, so the extra width is really drawn and nothing at the new edges
     # is culled; the renderer leaves its draws unsqueezed (os/hle_hid_gsp.c msr_wide_world, dk_pica.c)
     0x2DC68C: ('add', ['{ extern void msr_wide_world(u32); msr_wide_world(r10); }']),
+    # Right stick camera: the course camera's sideways turn (F_00140408, a step of its camera
+    # (F_002776xx): s0 the angle it turns toward, from the D-pad, +-30 degrees; the camera eases to it
+    # and is turned about the player by it) gets the port's own angle added (os/hle_hid_gsp.c
+    # msr_cam_target); the camera's reset (F_00140558) starts it over.
+    0x140408: ('push', ['{ extern void msr_course_frame(Cpu*); SYNC_OUT; msr_course_frame(c); }']),
+    # the item box HUD just made (F_00158A00: r5, its vtable stored): the item box cheat refills it
+    0x158A38: ('str', ['{ extern u32 msr_item_hud; msr_item_hud = r5; }']),
+    0x140460: ('vcmp.f32', ['{ extern u32 msr_cam_target(u32); c->vfp.s[0] = msr_cam_target(c->vfp.s[0]); }']),
+    0x140558: ('mov', ['{ extern void msr_cam_reset(void); msr_cam_reset(); }']),
     0x1E44B4: ('vmul.f32', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[18]; a_.f *= msr_wide_aspect; c->vfp.s[18] = a_.u; }']),
     0x1E4614: ('vldr', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[21]; a_.f *= msr_wide_aspect; c->vfp.s[21] = a_.u; }']),
     0x2710B8: ('push', ['{ extern void msr_se_played(u32); msr_se_played(r1); }']),
     0x12CC84: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
+    # ... and its other show (F_0012CCB0, through F_002CF48C: a 3D mode change, D-pad up or down, and
+    # course starts) returns at once too
+    0x12CCB0: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
+    # ... and its update's 3D mode part (F_0012CD38, after F_0012CEA8 in the update F_0012CD20), which
+    # plays the mode-change animation itself when the D-pad changes the 3D mode
+    0x12CD38: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
     # The other 3D guide layout (Guide3D, made by F_0031095C, shown on courses' starts): its appear
     # (F_0031088C, vtable 0x3D35B8 [1]) returns at once too; users check its alive flag first.
     0x31088C: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),

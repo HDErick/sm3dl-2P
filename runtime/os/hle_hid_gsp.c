@@ -99,6 +99,43 @@ void msr_dbg_res(int kind, u32 a, u32 b) {
     else msr_log("res: holder push %08X (%08X)", a, b);
 #endif
 }
+// Item box cheat (port menu: msr_cheat_item, 0 off, else the item). The record's item (what a scene
+// starts with) is kept by port_menu.c; in a course, once the box has been used, the item goes back in
+// through the game's own path: the live value (F_0025BB58's copy, +8) and the box HUD's item
+// (F_0015897C: the item's model shown; the HUD recorded when F_00158A00 makes it, generate.py
+// 0x158A38). Run on the game's thread once a course frame (generate.py 0x140408, the camera's turn).
+volatile int msr_cheat_item;
+u32 msr_item_hud;
+void F_0015897C(Cpu* __restrict c);
+static int heap_ptr(u32 a) { return a >= 0x14000000u && a < 0x18000000u - 0x200u; }
+u32 msr_item_live(void) {   // the course's live copy: +0 coins, +4 power-up, +8 item box
+    u32 p = rd32(0x3E23C4u);
+    static const u16 path[4] = {0x14, 0x1C, 0x90, 0x1B0};
+    for (int k = 0; k < 4; k++) { if (!heap_ptr(p)) return 0; p = rd32(p + path[k]); }
+    if (!heap_ptr(p)) return 0;
+    u32 live = rd32(p + 0x24);
+    return heap_ptr(live) ? live : 0;
+}
+void msr_course_frame(Cpu* c) {
+    static int diff;
+    int want = msr_cheat_item;
+    if (!want) { diff = 0; return; }
+    u32 live = msr_item_live();
+    if (!live) return;
+    { static int last = -1; int v = rd8(live + 8); if (v != last) { last = v; msr_log("cheat: course item box %d", v); } }
+    if (rd8(live + 8) == (u8)want) { diff = 0; return; }
+    if (++diff < 36) return;   // about a second: the box's own use (or stock) animation first
+    diff = 0;
+    wr8(live + 8, (u8)want);
+    u32 h = msr_item_hud;
+    if (!heap_ptr(h) || rd32(h) != 0x3C9D48u) return;   // the box HUD (its vtable) of this course
+    u32 sv[16]; memcpy(sv, c->r, sizeof sv);
+    c->r[0] = h; c->r[1] = (u32)want; c->r[14] = 0x140408u;
+    F_0015897C(c);   // the box shows that item (its model from the HUD's table, its appear animation)
+    memcpy(c->r, sv, sizeof sv);
+    static unsigned n;
+    if (n++ < 8) msr_receipt("cheat: item box refilled with item %d", want);
+}
 volatile u32 msr_cheat_moonjump;   // port menu cheat: upward speed (float bits, 0 off), read by the patch at 0x258EA4 (tools/gen/generate.py)
 u32 msr_buttons;                 // set by the platform layer (Switch input, probe script)
 s16 msr_circle_x, msr_circle_y;
@@ -139,6 +176,42 @@ void msr_wide_world(u32 fr) {
     if (n++ < 3) msr_log("widescreen: world camera frustum l %g r %g b %g t %g n %g f %g (x scale %g)", v[0], v[1], v[2], v[3], v[4], v[5], msr_world_xs);
 }
 #ifdef MSR_RDWATCH
+u32 msr_wrw_lo, msr_wrw_n;
+extern u32 msr_rdw_lo, msr_rdw_n;
+static float g_wrval_lo = 1, g_wrval_hi = -1;
+static double g_wrnew_split = -1, g_wrnew_end;
+void msr_wrw_hit(u32 a, u32 v, const char* fn) {
+    if (g_wrnew_split >= 0) {   // functions that first write anything between the two times
+        extern u64 sched_now_ns(void); double t = sched_now_ns() / 1e9;
+        static const char* ef[16384]; static unsigned ne; static const char* lf[1024]; static unsigned nl;
+        if (t > g_wrnew_end) return;
+        for (unsigned i = 0; i < ne; i++) if (ef[i] == fn) return;
+        if (t < g_wrnew_split) { if (ne < 16384) ef[ne++] = fn; return; }
+        for (unsigned i = 0; i < nl; i++) if (lf[i] == fn) return;
+        if (nl < 1024) lf[nl++] = fn;
+        msr_log("wrnew: %s writes %08X = %08X (t %.3f)", fn, a, v, t);
+        return;
+    }
+    static struct { const char* fn; u32 a; } seen[256]; static unsigned n;
+    if (g_wrval_lo <= g_wrval_hi) { float f; memcpy(&f, &v, 4); if (!(f >= g_wrval_lo && f <= g_wrval_hi)) return;
+        extern u64 sched_now_ns(void); double t = sched_now_ns() / 1e9;
+        static const char* ef[4096]; static unsigned ne; static const char* lf[512]; static unsigned nl;
+        if (t < 28.5) { for (unsigned i = 0; i < ne; i++) if (ef[i] == fn) return; if (ne < 4096) ef[ne++] = fn; return; }
+        for (unsigned i = 0; i < ne; i++) if (ef[i] == fn) return;
+        for (unsigned i = 0; i < nl; i++) if (lf[i] == fn) return;
+        if (nl < 512) lf[nl++] = fn;
+        msr_log("wrwatch: LATE %s writes %08X = %g (t %.2f)", fn, a, f, t);
+        return; }
+    for (unsigned i = 0; i < n; i++) if (seen[i].fn == fn && seen[i].a == a) return;
+    float f; memcpy(&f, &v, 4);
+    if (n < 256) { seen[n].fn = fn; seen[n].a = a; n++; msr_log("wrwatch: %s writes %08X = %08X (%g)", fn, a, v, f); }
+}
+__attribute__((constructor)) static void wrw_init(void) {
+    const char* e = getenv("MSR_WRW"); if (e) sscanf(e, "%x,%x", &msr_wrw_lo, &msr_wrw_n);
+    e = getenv("MSR_RDW"); if (e) sscanf(e, "%x,%x", &msr_rdw_lo, &msr_rdw_n);
+    e = getenv("MSR_WRVAL"); if (e) sscanf(e, "%f,%f", &g_wrval_lo, &g_wrval_hi);
+    e = getenv("MSR_WRNEW"); if (e) sscanf(e, "%lf,%lf", &g_wrnew_split, &g_wrnew_end);
+}
 u32 msr_rdw_lo, msr_rdw_n;
 void msr_rdw_hit(u32 a, const char* fn) {
     static struct { const char* fn; u32 off; } seen[512]; static unsigned n;
@@ -155,6 +228,28 @@ void msr_main_proj_set(int slot, u32 addr) {
     for (int i = 0; i < 16; i++) { u32 w = rd32(addr + 4 * i); memcpy(&msr_main_proj[slot][i], &w, 4); }
     msr_main_proj_seq++;
 }   // widescreen: the top cameras' aspect factor (pre-patches at 0x1E44B4 / 0x1E4614; main_nx.c)
+// Right stick camera (generate.py 0x140460): main_nx.c sets the stick (-1..1, reversed already when
+// asked) and the mode (port menu: 0 off, 1 free, 2 springs back). Free: the stick turns the camera
+// up to 90 degrees a second, as far as 90 degrees either way, and it stays turned until the camera is
+// reset (a new course or area);
+// springs back: the stick's position is the angle, up to 60 degrees. The D-pad's own turn adds to it.
+volatile float msr_cam_stick;
+volatile int msr_cam_mode;
+static float g_cam_off;
+u32 msr_cam_target(u32 bits) {
+    float t; memcpy(&t, &bits, 4);
+    float st = msr_cam_stick;
+    if (msr_cam_mode == 1) {   // per game frame (30 a second); held within 90 degrees (the camera has no
+        g_cam_off -= st * 3.0f;  // collision of its own: further round, courses' walls come between)
+        if (g_cam_off > 90.f) g_cam_off = 90.f;
+        if (g_cam_off < -90.f) g_cam_off = -90.f;
+        t += g_cam_off;
+    }
+    else if (msr_cam_mode == 2) t -= st * 60.0f;
+    memcpy(&bits, &t, 4);
+    return bits;
+}
+void msr_cam_reset(void) { g_cam_off = 0; }
 volatile float msr_rumble_amp;
 volatile unsigned msr_rumble_ms, msr_rumble_seq;
 void msr_se_played(u32 nameref) {
@@ -237,6 +332,8 @@ static void probe_script(void) {
     double now = sched_now_ns() / 1e9;
     u32 b = 0;
     s16 cx = 0, cy = 0;
+    float rsx = 0;
+    int touch = 0;
     char buf[2048];
     snprintf(buf, sizeof buf, "%s", e);
     for (char* tok = strtok(buf, ","); tok; tok = strtok(0, ",")) {
@@ -249,10 +346,17 @@ static void probe_script(void) {
             if (!strcmp(name, "CLEFT")) cx = -150;
             if (!strcmp(name, "CUP")) cy = 150;
             if (!strcmp(name, "CDOWN")) cy = -150;
+            if (!strcmp(name, "TOUCHITEM")) { msr_touch_down = 1; msr_touch_x = 160; msr_touch_y = 125; touch = 1; }   // the item box
+            if (!strcmp(name, "RSLEFT")) rsx = -1.f;   // the right stick camera (Switch only otherwise)
+            if (!strcmp(name, "RSRIGHT")) rsx = 1.f;
         }
     }
     msr_circle_x = cx;
     msr_circle_y = cy;
+    msr_cam_stick = rsx;
+    if (getenv("MSR_CAM")) msr_cam_mode = atoi(getenv("MSR_CAM"));
+    if (getenv("MSR_ITEM")) msr_cheat_item = atoi(getenv("MSR_ITEM"));
+    if (!touch && getenv("MSR_INPUT") && strstr(getenv("MSR_INPUT"), "TOUCHITEM")) msr_touch_down = 0;
     {   // MSR_MEMDUMP="t1,t2,...": the game's data/bss and linear heap to <run>/mem_<t>.bin (cheat hunting)
         static double done_t = -1;
         const char* md = getenv("MSR_MEMDUMP");

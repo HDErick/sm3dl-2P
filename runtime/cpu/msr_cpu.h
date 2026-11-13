@@ -49,6 +49,16 @@ MSR_INLINE u32 rd8(u32 a) { return g_mem[a]; }
 MSR_INLINE void wr32(u32 a, u32 v) { memcpy(g_mem + a, &v, 4); }
 MSR_INLINE void wr16(u32 a, u32 v) { u16 h = (u16)v; memcpy(g_mem + a, &h, 2); }
 MSR_INLINE void wr8(u32 a, u32 v) { g_mem[a] = (u8)v; }
+#ifdef MSR_RDWATCH
+extern u32 msr_wrw_lo, msr_wrw_n;
+void msr_wrw_hit(u32 a, u32 v, const char* fn);
+MSR_INLINE void wr32_w(u32 a, u32 v, const char* fn) { if (a - msr_wrw_lo < msr_wrw_n) msr_wrw_hit(a, v, fn); wr32(a, v); }
+#define wr32(a, v) wr32_w((a), (v), __func__)
+MSR_INLINE void wr8_w(u32 a, u32 v, const char* fn) { if (a - msr_wrw_lo < msr_wrw_n) msr_wrw_hit(a, v | 0x80000000u, fn); wr8(a, v); }
+MSR_INLINE void wr16_w(u32 a, u32 v, const char* fn) { if (a - msr_wrw_lo < msr_wrw_n) msr_wrw_hit(a, v | 0x40000000u, fn); wr16(a, v); }
+#define wr8(a, v) wr8_w((a), (v), __func__)
+#define wr16(a, v) wr16_w((a), (v), __func__)
+#endif
 
 // Shifts with ARM semantics for amounts of any size (register-specified shifts use the low byte).
 MSR_INLINE u32 lsl_(u32 x, u32 n) { return n >= 32 ? 0 : x << n; }

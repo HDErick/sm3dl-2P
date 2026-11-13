@@ -53,13 +53,13 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_RUMBLE, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_BACK, NROWS };
+enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_RUMBLE, ROW_CAM, ROW_CAM_INV, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_BACK, NROWS };
 // Two pages: the main one, and Controls (motion, rumble, the button mapping). Each lists its rows in
 // order; a negative entry is a gap before the next row.
 #define GAP (-1)
 static const int k_page_main[] = {ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES,
                                   GAP, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, GAP, ROW_CONTROLS, ROW_CLOSE};
-static const int k_page_ctrl[] = {ROW_MOTION, ROW_RUMBLE, GAP, ROW_BIND0, ROW_BIND0 + 1, ROW_BIND0 + 2, ROW_BIND0 + 3, ROW_BIND0 + 4, ROW_BIND0 + 5,
+static const int k_page_ctrl[] = {ROW_CAM, ROW_CAM_INV, ROW_MOTION, ROW_RUMBLE, GAP, ROW_BIND0, ROW_BIND0 + 1, ROW_BIND0 + 2, ROW_BIND0 + 3, ROW_BIND0 + 4, ROW_BIND0 + 5,
                                   ROW_BIND0 + 6, ROW_BIND0 + 7, ROW_BIND0 + 8, GAP, ROW_RESET, ROW_BACK};
 static int g_page;   // 0 main, 1 controls
 static const int* page_rows(int* n) {
@@ -145,6 +145,7 @@ static void cheats_flags(void) {
 }
 static int heap_ptr(u32 a) { return a >= 0x14000000u && a < 0x18000000u - 0x200u; }
 void port_menu_cheats_apply(void) {
+    { extern volatile int msr_cheat_item; msr_cheat_item = g_set.cheat_item; }   // the course's live box: os/hle_hid_gsp.c msr_course_frame
     if (!g_set.cheat_lives && !g_set.cheat_coins && !g_set.cheat_item) return;
     u32 p = rd32(0x3E23C4u);
     static const u16 path[4] = {0x14, 0x1C, 0x90, 0x1B0};
@@ -166,9 +167,8 @@ void port_menu_cheats_apply(void) {
         u32 v = (heap_ptr(live) ? (rd8(live + 0x20) << 24) | (rd8(live + 8) << 16) : 0xFFFF0000u) | (rd8(rec + 7) << 8) | rd8(rec + 8);
         if (v != last) { last = v; msr_receipt("cheat: item box live+20 %02X live+8 %02X rec+7 %02X rec+8 %02X", v >> 24, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF); }
     }
-    if (g_set.cheat_item) {   // the record (what a new scene starts from) and the live value the item box polls
+    if (g_set.cheat_item) {   // the record (what a new scene starts from)
         if (rd8(rec + 7) != (u8)g_set.cheat_item) wr8(rec + 7, (u8)g_set.cheat_item);
-        if (heap_ptr(live) && rd8(live + 8) != (u8)g_set.cheat_item) wr8(live + 8, (u8)g_set.cheat_item);
     }
 }
 
@@ -177,7 +177,7 @@ static void save(void) {
     // written in place: the SD card cannot rename over an existing file (learned on MPH-nx)
     FILE* f = fopen(g_path, "w");
     if (!f) return;
-    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\nhd=%d\nmotion=%d\nwide=%d\naa=%d\nrumble=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.hd, g_set.motion, g_set.wide, g_set.aa, g_set.rumble, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
+    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\nhd=%d\nmotion=%d\nwide=%d\naa=%d\nrumble=%d\ncam=%d\ncam_inv=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.hd, g_set.motion, g_set.wide, g_set.aa, g_set.rumble, g_set.cam, g_set.cam_inv, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
     for (int k = 0; k < NBIND; k++) fprintf(f, "bind%d=%llu\n", k, (unsigned long long)g_set.bind[k]);
     fclose(f);
 }
@@ -193,6 +193,7 @@ void port_menu_init(const char* settings_path) {
     g_set.wide = 1;   // widescreen on (single-screen layout)
     g_set.aa = 1;     // smooth edges on
     g_set.rumble = 1; // rumble on
+    g_set.cam = 1;    // right stick camera, free
     g_set.sync = 1;   // Fewer waits: played on since MSR-nx test 13 without problems; also clean on SM3DL with the frame plan off
     memcpy(g_set.bind, k_bind_default, sizeof g_set.bind);
     FILE* f = fopen(g_path, "r");
@@ -216,6 +217,8 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "wide=%d", &v) == 1) g_set.wide = v != 0;
             else if (sscanf(line, "aa=%d", &v) == 1) g_set.aa = v != 0;
             else if (sscanf(line, "rumble=%d", &v) == 1) g_set.rumble = v != 0;
+            else if (sscanf(line, "cam=%d", &v) == 1 && v >= 0 && v < 3) g_set.cam = v;
+            else if (sscanf(line, "cam_inv=%d", &v) == 1) g_set.cam_inv = v != 0;
             else if (sscanf(line, "cheat_lives=%d", &v) == 1) g_set.cheat_lives = v != 0;
             else if (sscanf(line, "cheat_coins=%d", &v) == 1) g_set.cheat_coins = v != 0;
             else if (sscanf(line, "cheat_jump=%d", &v) == 1 && v >= 0 && v < 3) g_set.cheat_jump = v;
@@ -287,6 +290,8 @@ static void draw(void) {
         else if (r == ROW_WIDE) { label = "  Widescreen (single screen)"; snprintf(v, sizeof v, "< %s >", g_set.wide ? "On (16:9)" : "Off (5:3)"); }
         else if (r == ROW_AA) { label = "Smooth edges (FXAA)"; snprintf(v, sizeof v, "< %s >", g_set.aa ? "On" : "Off"); }
         else if (r == ROW_MOTION) { static const char* mn[3] = {"Off", "On", "On, inverted"}; label = "Motion controls (tilt)"; snprintf(v, sizeof v, "< %s >", mn[g_set.motion]); }
+        else if (r == ROW_CAM) { static const char* cn[3] = {"Off", "Free (stays turned)", "Springs back"}; label = "Camera on the right stick"; snprintf(v, sizeof v, "< %s >", cn[g_set.cam]); }
+        else if (r == ROW_CAM_INV) { label = "  Camera direction"; snprintf(v, sizeof v, "< %s >", g_set.cam_inv ? "Reversed" : "Normal"); }
         else if (r == ROW_RUMBLE) { label = "Rumble"; snprintf(v, sizeof v, "< %s >", g_set.rumble ? "On" : "Off"); }
         else if (r == ROW_CH_LIVES) { label = "Cheat: infinite lives"; snprintf(v, sizeof v, "< %s >", g_set.cheat_lives ? "On" : "Off"); }
         else if (r == ROW_CH_COINS) { label = "Cheat: infinite coins"; snprintf(v, sizeof v, "< %s >", g_set.cheat_coins ? "On" : "Off"); }
@@ -301,7 +306,7 @@ static void draw(void) {
             if (g_wait_bind == k) snprintf(v, sizeof v, "press a Switch button...");
             else snprintf(v, sizeof v, "%s", sw_name(g_set.bind[k]));
         } else if (r == ROW_RESET) label = "Reset button mapping";
-        else if (r == ROW_CONTROLS) { label = "Controls..."; snprintf(v, sizeof v, "motion, rumble, buttons"); }
+        else if (r == ROW_CONTROLS) { label = "Controls..."; snprintf(v, sizeof v, "camera, motion, rumble, buttons"); }
         else if (r == ROW_BACK) label = "Back";
         else label = "Back to the game";
         text(24, y, label, c);
@@ -385,6 +390,8 @@ u32 port_menu_input(u64 held) {
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_WIDE) { g_set.wide = !g_set.wide; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_AA) { g_set.aa = !g_set.aa; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_MOTION) { g_set.motion = (g_set.motion + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_CAM) { g_set.cam = (g_set.cam + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_CAM_INV) { g_set.cam_inv = !g_set.cam_inv; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_RUMBLE) { g_set.rumble = !g_set.rumble; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_CH_COINS) { g_set.cheat_coins = !g_set.cheat_coins; g_dirty = 1; }
