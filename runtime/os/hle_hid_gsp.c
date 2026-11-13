@@ -108,6 +108,34 @@ u16 msr_touch_x, msr_touch_y;
 // GetGyroscopeLowRawToDpsCoefficient, 9.2 here, = degrees a second) and the accelerometer's (512 = 1 g).
 s16 msr_gyro[3], msr_accel[3];
 
+// Rumble (a 3DS has none): the game's sound effects by name (F_002710B8, play by name; pre-patch in
+// tools/gen/generate.py) set a rumble the Switch layer plays (main_nx.c): strength 0..1 and length.
+// Landings, coins and other frequent sounds are left out.
+volatile float msr_rumble_amp;
+volatile unsigned msr_rumble_ms, msr_rumble_seq;
+void msr_se_played(u32 nameref) {
+    u32 np = rd32(nameref + 4);
+    if (np < 0x100000u || np >= 0x20000000u) return;
+    const char* n = (const char*)(g_mem + np);
+    if (n[0] != 'S' || n[1] != 'e') return;
+    static const struct { const char* part; float amp; unsigned ms; } k[] = {
+        {"LastDamage", 1.0f, 450},   // a life lost
+        {"Damage", 0.8f, 250},       // the player hurt (SePmDamageS, SePvDamageS)
+        {"HipDropLand", 0.6f, 120}, {"HipDropHit", 0.6f, 120},
+        {"Explo", 0.7f, 220}, {"Bomb", 0.6f, 180},
+        {"Break", 0.45f, 110},       // blocks, boards, boxes
+        {"BeatEnemy", 0.35f, 70}, {"Stamp", 0.35f, 70}, {"Tread", 0.35f, 70},
+        {"KickKoura", 0.3f, 60},     // a kicked shell
+    };
+    for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
+        if (strstr(n, k[i].part)) {
+            msr_rumble_amp = k[i].amp; msr_rumble_ms = k[i].ms; msr_rumble_seq++;
+            static unsigned logged;
+            if (logged++ < 20) msr_log("rumble: %s (%.2f, %u ms)", n, k[i].amp, k[i].ms);
+            return;
+        }
+}
+
 static void hid_section_header(u32 sec, u32 index, u64* ticks) {
     u64 now = sched_now_ns() / 1000 * 268111856ull / 1000000;
     if (index == 0) { ticks[1] = ticks[0]; ticks[0] = now; }

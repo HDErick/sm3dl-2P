@@ -997,6 +997,51 @@ static void input_poll(void) {
             msr_accel[0] = msr_accel[2] = 0; msr_accel[1] = -512;   // at rest, held upright
         }
     }
+    {   // rumble: started by the game's sounds (hle_hid_gsp.c msr_se_played), stopped after its length;
+        // both motors of the controller in use (the console's in handheld, a Pro Controller, a pair)
+        static int inited;
+        static HidVibrationDeviceHandle vh[2], vf[2], vd[2];
+        if (!inited) {
+            inited = 1;
+            hidInitializeVibrationDevices(vh, 2, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
+            hidInitializeVibrationDevices(vf, 2, HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey);
+            hidInitializeVibrationDevices(vd, 2, HidNpadIdType_No1, HidNpadStyleTag_NpadJoyDual);
+        }
+        extern volatile float msr_rumble_amp;
+        extern volatile unsigned msr_rumble_ms, msr_rumble_seq;
+        static unsigned seen;
+        static u64 until;
+        static int on;
+        u64 now = msr_now_ns();
+        // only while someone is playing (a button or stick used in the last 5 s): the title
+        // screen's demos play by themselves and make the same sounds
+        static u64 last_input;
+        {
+            HidAnalogStickState ls = padGetStickPos(&g_pad, 0);
+            if (padGetButtons(&g_pad) || ls.x > 6000 || ls.x < -6000 || ls.y > 6000 || ls.y < -6000) last_input = now;
+        }
+        if (msr_rumble_seq != seen) {
+            seen = msr_rumble_seq;
+            if (g_set.rumble && !g_menu_open && last_input && now - last_input < 5000000000ull) {
+                HidVibrationValue v[2];
+                for (int k = 0; k < 2; k++) {
+                    v[k].amp_low = msr_rumble_amp; v[k].freq_low = 160.0f;
+                    v[k].amp_high = msr_rumble_amp * 0.7f; v[k].freq_high = 320.0f;
+                }
+                u32 style = padGetStyleSet(&g_pad);
+                HidVibrationDeviceHandle* h = padIsHandheld(&g_pad) ? vh : (style & HidNpadStyleTag_NpadFullKey) ? vf : vd;
+                hidSendVibrationValues(h, v, 2);
+                until = now + msr_rumble_ms * 1000000ull;
+                on = 1;
+            }
+        }
+        if (on && now >= until) {
+            HidVibrationValue z[2];
+            for (int k = 0; k < 2; k++) { z[k].amp_low = 0; z[k].freq_low = 160.0f; z[k].amp_high = 0; z[k].freq_high = 320.0f; }
+            hidSendVibrationValues(vh, z, 2); hidSendVibrationValues(vf, z, 2); hidSendVibrationValues(vd, z, 2);
+            on = 0;
+        }
+    }
     // touch screen (handheld): wherever the layout puts the bottom screen
     HidTouchScreenState ts = {0};
     msr_touch_down = 0;

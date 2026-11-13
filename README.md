@@ -26,6 +26,11 @@ with deko3d. You need your own copy of the game.
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
 | Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen; file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
 | 3D | The 3D mode buttons a course shows at its start (touched on a 3DS) are left out |
+| Widescreen | Single-screen layout: 16:9, the 3D view 16/15 wider (port menu, on by default); objects right at the new edges can appear late, as the game culls with its own view |
+| Smooth edges | FXAA on the top screen's picture (port menu, on by default) |
+| Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted) |
+| Rumble | On damage, a life lost, ground pounds, breaking blocks, explosions, stomps and kicked shells, while you are playing (port menu) |
+| HOME menu | The game is suspended while away and continues as before |
 | Miis | Off unless the system Mii Data archive is supplied (see below); the "no Mii characters" notice is skipped |
 
 Known issues:
@@ -33,6 +38,8 @@ Known issues:
 - Every world's first two courses, every castle and airship and the final castle have been loaded
   and tried briefly (a test option), but only World 1 has been played through; the boss fights at
   the castles' ends are untried.
+- Motion controls follow the 3DS's axes as documented but were not tried in a motion section; if
+  tilting feels reversed, use "On, inverted".
 
 ## 60 pictures a second
 

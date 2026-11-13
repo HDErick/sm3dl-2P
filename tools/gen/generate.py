@@ -218,6 +218,8 @@ PRE_PATCHES = {
     # start of a course, touched on a 3DS to change the 3D camera mode; shown greyed with the 3D
     # slider down). Its appear function (F_0012CC84, called at course starts and after the pause
     # menu) returns at once: the guide stays in its hidden first state. A Switch has no 3D screen.
+    # sound effects by name (F_002710B8: player, name reference, ...): rumble on some (hle_hid_gsp.c)
+    0x2710B8: ('push', ['{ extern void msr_se_played(u32); msr_se_played(r1); }']),
     0x12CC84: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
     0x16A170: ('str', ['{ extern void msr_world_swap(void); msr_world_swap(); }']),
     0x154E78: ('bl', ['{ extern void msr_fc_warm(int); msr_fc_warm(1); }']),

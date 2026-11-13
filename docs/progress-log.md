@@ -4,6 +4,36 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+
+## 2026-11-13 (night 2): widescreen, smooth edges, motion, rumble, HOME
+
+- Motion: the game asks for the accelerometer and gyroscope (hid 0x11/0x13, now in the receipt) and
+  uses them (GyroLauncher, gyro camera, GuideGyro). Its hid library keeps pointers to the shared
+  memory's sections at 0x1F39B8: pad 0, touch 0xA8, accelerometer 0x108, gyroscope 0x158, debug
+  pad 0x238; samples are 6-byte x, y, z (s16). hid_update now writes both rings (8 and 32 entries
+  from +0x20, the newest also at +0x18) from msr_gyro/msr_accel, which main_nx.c fills from the
+  Switch motion sensor (handheld, Pro Controller, right Joy-Con; turns/s x 360 x 9.2 = the 3DS raw
+  with the coefficient we report; g x 512). Port menu: off, on, on inverted. Untested in a motion
+  section (sys-botbase cannot tilt).
+- Widescreen (single-screen layout, port menu, on by default): draws into the top screen's 240x400
+  target get the factor 15/16 in VertexState.base.x (dk_pica.c dkr_wide) and every vertex shader
+  (vsgen.c, pica2glsl.py, pica_vsh.glsl) scales clip y (the screen's horizontal) by it, except an
+  orthographic vertex at the screen's edge (|y| >= 0.999: full-screen quads, fades); the output
+  stretches the 400-wide picture to 1280x720. Nothing else changes (images, copies, in-between
+  frames). Pack's 8 vertex shaders rebuilt from their records. Console run148: full width, right
+  proportions, more of the course at the sides, the title card full width.
+- Smooth edges (port menu, on): FXAA (aa_fsh.glsl) instead of the copy of the top picture to the
+  output (main_nx.c aa_draw; linear sampler, descriptor per swap slot). Console run149: edges
+  visibly smoother; a faint line in 1-1's grass is in the game's picture without it too.
+- Rumble (port menu, on): the game's sound effects by name (F_002710B8, pre-patch) set a rumble
+  (hle_hid_gsp.c msr_se_played): damage, a life lost, hip drop landing, explosions, breaking,
+  stomps, kicked shells; only while a button or stick was used in the last 5 s (the title demos
+  make the same sounds). Probe: the title demo's kicks, breaks, stomps and damage matched.
+- HOME menu mid-course (console run150): the game is suspended while away (process suspension of
+  an application), back at 60 with sound, the pause menu works after. Sleep goes the same way;
+  not testable remotely.
+- Bosses: past what a scripted walk reaches (the P-Wing skips them); left to playing.
+
 ## 2026-11-13 (afternoon): every world, World 2-2's 30 fps
 
 - Test option world_swap.txt (Switch, in the game folder) / MSR_WORLD_SWAP (probe): World 1's
