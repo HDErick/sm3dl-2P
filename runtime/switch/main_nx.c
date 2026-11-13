@@ -125,7 +125,7 @@ static DkMemBlock g_fb_mem, g_cmd_mem, g_tex_mem, g_up_mem, g_panel_mem, g_fps_m
 static DkImage g_fb[2], g_scr[2], g_panel_img, g_fps_img;
 // single-screen HUD: its shaders, a uniform block, and the bottom screen's descriptors
 static DkMemBlock g_hud_code, g_hud_data;
-static DkShader g_hud_vsh, g_hud_fsh;
+static DkShader g_hud_vsh, g_hud_fsh, g_aa_fsh;
 static DkCmdBuf g_cmd;
 static u32* g_upload;   // CPU-visible staging: top 400x240 then bottom 320x240, RGBA8
 static Mutex g_qlock;   // the game's renderer and the presenter share the queue
@@ -216,17 +216,21 @@ static void display_init(void) {
 
     {   // the single-screen HUD's shaders and data
         u32 vsz = (sizeof hud_vsh_dksh + DK_SHADER_CODE_ALIGNMENT - 1) & ~(DK_SHADER_CODE_ALIGNMENT - 1);
-        dkMemBlockMakerDefaults(&mm, g_dev, (vsz + sizeof hud_fsh_dksh + DK_SHADER_CODE_UNUSABLE_SIZE + 0xFFFF) & ~0xFFFFu);
+        u32 fsz = (sizeof hud_fsh_dksh + DK_SHADER_CODE_ALIGNMENT - 1) & ~(DK_SHADER_CODE_ALIGNMENT - 1);
+        dkMemBlockMakerDefaults(&mm, g_dev, (vsz + fsz + sizeof aa_fsh_dksh + DK_SHADER_CODE_UNUSABLE_SIZE + 0xFFFF) & ~0xFFFFu);
         mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code;
         g_hud_code = dkMemBlockCreate(&mm);
         u8* code = (u8*)dkMemBlockGetCpuAddr(g_hud_code);
         memcpy(code, hud_vsh_dksh, sizeof hud_vsh_dksh);
         memcpy(code + vsz, hud_fsh_dksh, sizeof hud_fsh_dksh);
+        memcpy(code + vsz + fsz, aa_fsh_dksh, sizeof aa_fsh_dksh);
         DkShaderMaker sm2;
         dkShaderMakerDefaults(&sm2, g_hud_code, 0);
         dkShaderInitialize(&g_hud_vsh, &sm2);
         dkShaderMakerDefaults(&sm2, g_hud_code, vsz);
         dkShaderInitialize(&g_hud_fsh, &sm2);
+        dkShaderMakerDefaults(&sm2, g_hud_code, vsz + fsz);
+        dkShaderInitialize(&g_aa_fsh, &sm2);
         // 0x000 uniforms (32 bytes), 0x100 image descriptor, 0x200 sampler descriptor
         dkMemBlockMakerDefaults(&mm, g_dev, 0x1000);
         mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
@@ -238,6 +242,10 @@ static void display_init(void) {
         DkSampler smp;
         dkSamplerDefaults(&smp);   // nearest: the readouts stay as sharp as the game drew them
         dkSamplerDescriptorInitialize((DkSamplerDescriptor*)(d + 0x200), &smp);
+        // smooth edges: a linear sampler at 0x220; the top picture's descriptors at 0x140 + 0x20 * swap slot
+        smp.magFilter = DkFilter_Linear; smp.minFilter = DkFilter_Linear;
+        smp.wrapMode[0] = smp.wrapMode[1] = DkWrapMode_ClampToEdge;
+        dkSamplerDescriptorInitialize((DkSamplerDescriptor*)(d + 0x220), &smp);
     }
 
     dkMemBlockMakerDefaults(&mm, g_dev, 0x10000);
@@ -433,6 +441,47 @@ static void drs_tick(void) {
     dkr_drs_request(cur);
 }
 
+// Smooth edges: the top picture (img, w x h) drawn into the output rectangle with FXAA
+// (aa_fsh.glsl) instead of copied. dr: the rectangle in output pixels, row 0 at the bottom.
+static void aa_draw(const DkImage* img, const DkImageRect* dr, int slot) {
+    DkGpuAddr hd = dkMemBlockGetGpuAddr(g_hud_data);
+    u8* d = (u8*)dkMemBlockGetCpuAddr(g_hud_data);
+    DkImageView iv;
+    dkImageViewDefaults(&iv, img);
+    dkImageDescriptorInitialize((DkImageDescriptor*)(d + 0x140 + 0x20 * slot), &iv, false, false);
+    DkViewport vp = {0, 0, FB_W, FB_H, 0.0f, 1.0f};
+    dkCmdBufSetViewports(g_cmd, 0, &vp, 1);
+    DkRasterizerState rs;
+    dkRasterizerStateDefaults(&rs);
+    rs.cullMode = DkFace_None;
+    dkCmdBufBindRasterizerState(g_cmd, &rs);
+    DkColorState cs;
+    dkColorStateDefaults(&cs);
+    dkCmdBufBindColorState(g_cmd, &cs);
+    DkColorWriteState cw;
+    dkColorWriteStateDefaults(&cw);
+    dkCmdBufBindColorWriteState(g_cmd, &cw);
+    DkDepthStencilState dss;
+    dkDepthStencilStateDefaults(&dss);
+    dss.depthTestEnable = false;
+    dss.depthWriteEnable = false;
+    dkCmdBufBindDepthStencilState(g_cmd, &dss);
+    dkCmdBufBindImageDescriptorSet(g_cmd, hd + 0x100, 8);
+    dkCmdBufBindSamplerDescriptorSet(g_cmd, hd + 0x200, 2);
+    DkResHandle th = dkMakeTextureHandle(2 + slot, 1);
+    dkCmdBufBindTextures(g_cmd, DkStage_Fragment, 0, &th, 1);
+    DkShader const* hs[2] = {&g_hud_vsh, &g_aa_fsh};
+    dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, hs, 2);
+    dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+    float u[12] = {(float)dr->x, (float)dr->y, (float)dr->width, (float)dr->height, 0, 0, 320, 240, 0, 1, 0, 0};
+    dkCmdBufPushConstants(g_cmd, hd, 48, 0, 48, u);
+    DkBufExtents ub = {hd, 48};
+    dkCmdBufBindUniformBuffers(g_cmd, DkStage_Vertex, 0, &ub, 1);
+    dkCmdBufBindUniformBuffers(g_cmd, DkStage_Fragment, 0, &ub, 1);
+    dkCmdBufDraw(g_cmd, DkPrimitive_TriangleStrip, 4, 1, 0, 0);
+    dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);
+}
+
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     load_watch();
@@ -550,8 +599,12 @@ static void present(void) {
         dkImageViewDefaults(&hv, hi);
         DkImageRect hs = {0, 0, 0, hw, hh, 1};
         dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image);   // the renderer's kernel wrote it
-        dkCmdBufBlitImage(g_cmd, &hv, &hs, &fbv, &td, DkBlitFlag_FilterLinear, 0);
-    } else if (tr.w) dkCmdBufBlitImage(g_cmd, &sv[0], &ts, &fbv, &td, DkBlitFlag_FilterLinear, 0);
+        if (g_set.aa) aa_draw(hi, &td, slot);
+        else dkCmdBufBlitImage(g_cmd, &hv, &hs, &fbv, &td, DkBlitFlag_FilterLinear, 0);
+    } else if (tr.w) {
+        if (g_set.aa) { dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image); aa_draw(&g_scr[0], &td, slot); }
+        else dkCmdBufBlitImage(g_cmd, &sv[0], &ts, &fbv, &td, DkBlitFlag_FilterLinear, 0);
+    }
     if (br.w) dkCmdBufBlitImage(g_cmd, &sv[1], &bs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
     int hud = g_set.layout == LAYOUT_TOP_ONLY && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;
     if (hud || (br.w && g_ptr_view)) {
