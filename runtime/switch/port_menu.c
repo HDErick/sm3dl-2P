@@ -242,10 +242,10 @@ static void draw(void) {
     fill(0, PANEL_H - 4, PANEL_W, 4, RGBA(230, 120, 30));
     text(24, 16, "SM3DL-nx port menu", RGBA(255, 200, 120));
     int y = 56;
-    for (int r = 0; r < NROWS; r++, y += 22) {
-        if (r == ROW_CH_LIVES || r == ROW_BIND0 || r == ROW_RESET) y += 8;
+    for (int r = 0; r < NROWS; r++, y += 20) {
+        if (r == ROW_CH_LIVES || r == ROW_BIND0 || r == ROW_RESET) y += 6;
         int sel = r == g_row;
-        if (sel) fill(12, y - 3, PANEL_W - 24, 21, RGBA(50, 70, 110));
+        if (sel) fill(12, y - 2, PANEL_W - 24, 19, RGBA(50, 70, 110));
         u32 c = sel ? RGBA(255, 255, 255) : RGBA(190, 200, 215);
         char v[64] = "";
         const char* label = "";
@@ -277,7 +277,7 @@ static void draw(void) {
         text(24, y, label, c);
         text(PANEL_W - 24 - 16 * (int)strlen(v), y, v, sel ? RGBA(255, 210, 120) : c);
     }
-    text(24, PANEL_H - 30, "Up/Down: choose  Left/Right: change  A: set  B: back", RGBA(140, 150, 170));
+    text(24, PANEL_H - 30, "Up/Down choose  Left/Right change  A set  B back", RGBA(140, 150, 170));
 }
 
 const u32* port_menu_panel(void) {
