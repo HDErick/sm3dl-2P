@@ -25,14 +25,15 @@ with deko3d. You need your own copy of the game.
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
 | Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen; file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
-| 3D | The 3D mode buttons a course shows at its start (touched on a 3DS) are left out |
-| Widescreen | Single-screen layout: 16:9, every top-screen draw squeezed into the picture the output stretches (port menu, on by default); objects right at the new edges can appear late, as the game culls with its own view |
+| 3D | The 3D mode buttons (shown at course starts and when the D-pad changes the 3D mode; touched on a 3DS) are left out |
+| Widescreen | Single-screen layout: 16:9 (port menu, on by default). The game's world camera itself is made 16/15 wider, so the extra width is really drawn and nothing at the new edges is culled (the title screen's birds); the 2D interface and the other cameras' pictures are fitted in unstretched |
 | Smooth edges | FXAA on the top screen's picture (port menu, on by default); textures get mip levels (made on the GPU) where the game samples with them, against shimmer on distant floors |
 | Sharp menus | In single-screen mode the bottom screen (file select, pause menu, dialogs) is shown from the 3D screen's large picture |
 | Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted) |
 | Rumble | On damage, a life lost, ground pounds, breaking blocks, explosions, stomps and kicked shells, while you are playing (port menu) |
+| Camera | The right stick turns the course camera around Mario (port menu, Controls: Free keeps it turned, up to 90 degrees either way, until the next course or area; Springs back returns it when you let go; direction reversible); the D-pad's own turn still works |
 | HOME menu | The game is suspended while away and continues as before |
-| Miis | Off and the "no Mii characters" notice skipped. With the system Mii Data archive supplied (Install, step 4) the game sets up Miis, but it then crashes now and then at the pause menu's Return to course selection on the Switch (not on the PC probe): not recommended yet |
+| Miis | With the system Mii Data archive supplied (Install, step 4) the game sets up Miis (11 returns to course selection tried on the console without a problem; it crashed there before the 3D buttons fix). Without it Miis are off and the "no Mii characters" notice is skipped |
 
 Known issues:
 
@@ -78,7 +79,7 @@ In the port menu, all off by default and kept in settings.ini:
 - **Moon jump:** hold B to rise, as long as you hold it. Gentle climbs steadily and stays in view;
   Strong (the Action Replay code's speed) shoots Mario out of sight in a second.
 - **Item box:** Mushroom, Fire Flower, Super Leaf, Statue Leaf, Boomerang Flower or P-Wing. Every
-  level starts with it in the item box; once you use it, the box is filled again in the next level.
+  level starts with it in the item box, and about a second after you use it the box is filled again.
 
 Item numbers and the moon jump follow the community Action Replay codes for the USA game
 (jvhellraiser/CTRPF-AR-CHEAT-CODES); the addresses are this port's own (the code is the same, the
@@ -95,6 +96,8 @@ memory layout is not).
    its RomFS in the same folder as `sys_0004009B00010202.romfs`. If you only have that title's
    `CFL_Res.dat`, `python3 tools/mii_romfs.py CFL_Res.dat sys_0004009B00010202.romfs` makes the file.
 5. Hold **R** while opening any game to get the homebrew menu with full memory, and start SM3DL-nx.
+   SM3DL-nx needs a 512 MiB memory window inside that game's address space; if it says it could not
+   reserve it, open the homebrew menu through a different (full, 64-bit) game.
 
 Saves are kept in `sdmc:/switch/sm3dl/save/`, Mii files in `save_ext7/`, the StreetPass box in
 `save_cec/` (made when you choose Activate; nothing is ever exchanged with other consoles, it only
@@ -108,7 +111,8 @@ shown.
 
 | Switch | Does |
 | --- | --- |
-| Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x, smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: motion, rumble, button mapping) |
+| Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x (2.5x by default), smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: right stick camera, motion, rumble, button mapping) |
+| Right stick | Turns the camera (when the pointer is not showing) |
 | ZR | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
 | Right stick held in (half a second) | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it, ZL touches; it goes away 5 s after the last use |
 | ZL | Single screen: touches where the pointer is |

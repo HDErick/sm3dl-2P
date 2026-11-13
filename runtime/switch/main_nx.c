@@ -307,6 +307,7 @@ static int bottom_kind(void) {
 // The pointer (single-screen mode): the right stick moves it over the bottom screen, which is shown
 // while it is in use; ZL touches there. Bottom-screen coordinates.
 static float g_ptr_x = 160, g_ptr_y = 120;
+unsigned g_rumble_sent; u64 g_rumble_last_input;   // rumble diagnostics (the 5 s stats)
 static unsigned long long g_ptr_until;   // shown until then (3 s after the stick or ZL was last used)
 int g_ptr_view;                          // the pointer is up (port_menu_layout shows the bottom screen)
 volatile int g_ptr_toggle;               // a right stick click asked to show or hide it (port_menu.c)
@@ -1074,9 +1075,16 @@ static void input_poll(void) {
         // only while someone is playing (a button or stick used in the last 5 s): the title
         // screen's demos play by themselves and make the same sounds
         static u64 last_input;
+        extern unsigned g_rumble_sent; extern u64 g_rumble_last_input;
         {
             HidAnalogStickState ls = padGetStickPos(&g_pad, 0);
             if (padGetButtons(&g_pad) || ls.x > 6000 || ls.x < -6000 || ls.y > 6000 || ls.y < -6000) last_input = now;
+            g_rumble_last_input = last_input;
+        }
+        {   // test option: sdmc:/switch/sm3dl/rumble_test makes a rumble every 5 s (the sending checked)
+            static int test = -1; static u64 next;
+            if (test < 0) { struct stat st_; test = stat(DIR "/rumble_test", &st_) == 0; if (test) msr_receipt("test: a rumble every 5 s (rumble_test)"); }
+            if (test && now >= next) { next = now + 5000000000ull; msr_rumble_amp = 0.5f; msr_rumble_ms = 200; msr_rumble_seq++; last_input = now; }
         }
         if (msr_rumble_seq != seen) {
             seen = msr_rumble_seq;
@@ -1088,7 +1096,11 @@ static void input_poll(void) {
                 }
                 u32 style = padGetStyleSet(&g_pad);
                 HidVibrationDeviceHandle* h = padIsHandheld(&g_pad) ? vh : (style & HidNpadStyleTag_NpadFullKey) ? vf : vd;
-                hidSendVibrationValues(h, v, 2);
+                Result vr = hidSendVibrationValues(h, v, 2);
+                g_rumble_sent++;
+                static unsigned nlog;
+                if (nlog++ < 12) msr_receipt("rumble: sent %.2f for %u ms to the %s (result %X)", msr_rumble_amp, msr_rumble_ms,
+                                             padIsHandheld(&g_pad) ? "handheld" : (style & HidNpadStyleTag_NpadFullKey) ? "Pro Controller" : "Joy-Con", vr);
                 until = now + msr_rumble_ms * 1000000ull;
                 on = 1;
             }
@@ -1183,6 +1195,19 @@ static void input_poll(void) {
 
 int main(int argc, char** argv) {
     (void)argc; (void)argv;
+    {   // the game's 512 MiB window first, before any thread starts: it has to fit in the stack region
+        // of the game the homebrew menu was opened through, which is not always so
+        int msr_mem_init(void);
+        if (!msr_mem_init()) {
+            ErrorApplicationConfig ec;
+            errorApplicationCreate(&ec, "SM3DL-nx could not get the memory it needs.",
+                                   "SM3DL-nx could not reserve its 512 MiB game memory window.\n\n"
+                                   "Open the homebrew menu through a different game (hold R while starting a full game, "
+                                   "not an applet) and start SM3DL-nx again.");
+            errorApplicationShow(&ec);
+            return 1;
+        }
+    }
     appletLockExit();
     mkdir(DIR, 0777);
     struct stat st;
@@ -1410,6 +1435,13 @@ int main(int argc, char** argv) {
                     msr_receipt("  auto resolution: %s; %u changes", n ? t : "-", g_drs_changes);
                     memset(g_drs_ns, 0, sizeof g_drs_ns); g_drs_changes = 0;
                 }
+                { extern s16 msr_gyro[3], msr_accel[3];
+                  msr_receipt("  motion: accelerometer %d %d %d, gyroscope %d %d %d (%s)", msr_accel[0], msr_accel[1], msr_accel[2],
+                              msr_gyro[0], msr_gyro[1], msr_gyro[2], g_set.motion ? "the controller's sensor" : "off");
+                  extern volatile unsigned msr_rumble_seq;
+                  u64 nw = msr_now_ns();
+                  msr_receipt("  rumble: %u asked by the game's sounds, %u sent (%s), input %s", msr_rumble_seq, g_rumble_sent, g_set.rumble ? "on" : "off",
+                              g_rumble_last_input ? (nw - g_rumble_last_input < 5000000000ull ? "in the last 5 s" : "older") : "none yet"); }
                 extern unsigned eye_runs[2], eye_total[2];
                 static unsigned er0, er1, et0, et1;
                 msr_receipt("  eyes: left %u draws run of %u, right %u run of %u (the frame plan skips the rest)", eye_runs[0] - er0, eye_total[0] - et0,

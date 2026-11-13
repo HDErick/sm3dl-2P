@@ -26,6 +26,7 @@ static MsrRegion g_regions[MAX_REGIONS];
 static int g_region_count;
 
 int msr_mem_init(void) {
+    if (g_mem) return 1;   // the Switch build reserves it first thing (main_nx.c)
 #if defined(__SWITCH__)
     virtmemLock();
     g_mem = (u8*)virtmemFindStack(NX_WINDOW, 0x10000);
@@ -38,7 +39,15 @@ int msr_mem_init(void) {
     g_mem = p == MAP_FAILED ? 0 : (u8*)p;
 #endif
     if (!g_mem) {
+#if defined(__SWITCH__)
+        u64 sa = 0, ss = 0;
+        svcGetInfo(&sa, InfoType_StackRegionAddress, CUR_PROCESS_HANDLE, 0);
+        svcGetInfo(&ss, InfoType_StackRegionSize, CUR_PROCESS_HANDLE, 0);
+        msr_receipt("memory: could not reserve the 512 MiB guest window (stack region %llX, %llu MiB)",
+                    (unsigned long long)sa, (unsigned long long)(ss >> 20));
+#else
         msr_receipt("memory: could not reserve the 4 GiB guest window");
+#endif
         return 0;
     }
     msr_log("memory: guest window at %p", (void*)g_mem);

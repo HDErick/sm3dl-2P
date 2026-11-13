@@ -201,6 +201,8 @@ void msr_wrw_hit(u32 a, u32 v, const char* fn) {
         for (unsigned i = 0; i < nl; i++) if (lf[i] == fn) return;
         if (nl < 512) lf[nl++] = fn;
         msr_log("wrwatch: LATE %s writes %08X = %g (t %.2f)", fn, a, f, t);
+        { extern const char* msr_trace_ring[64]; extern unsigned msr_trace_pos;
+          for (int k = 1; k <= 63; k++) msr_log("wrwatch:   entered before: %s", msr_trace_ring[(msr_trace_pos - k) & 63]); }
         return; }
     for (unsigned i = 0; i < n; i++) if (seen[i].fn == fn && seen[i].a == a) return;
     float f; memcpy(&f, &v, 4);
@@ -256,6 +258,9 @@ void msr_se_played(u32 nameref) {
     u32 np = rd32(nameref + 4);
     if (np < 0x100000u || np >= 0x20000000u) return;
     const char* n = (const char*)(g_mem + np);
+#ifndef __SWITCH__
+    if (getenv("MSR_SELOG")) { static unsigned k; if (k++ < 400) msr_log("se: %.40s", n); }
+#endif
     if (n[0] != 'S' || n[1] != 'e') return;
     static const struct { const char* part; float amp; unsigned ms; } k[] = {
         {"LastDamage", 1.0f, 450},   // a life lost

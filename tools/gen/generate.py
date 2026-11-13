@@ -254,6 +254,10 @@ PRE_PATCHES = {
     # ... and its update's 3D mode part (F_0012CD38, after F_0012CEA8 in the update F_0012CD20), which
     # plays the mode-change animation itself when the D-pad changes the 3D mode
     0x12CD38: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
+    # ... and the D-pad's 3D mode change (the function at 0x12CF80: the camera's mode changed, then
+    # the guide shown from 0x12CFFC): straight to its end, the mode change itself kept
+    0x12CFFC: ('ldr', ['{ goto L_0012D06C; }']),
+    0x12CF30: ('ldr', ['{ goto L_0012D06C; }']),   # its other branch's show (0x12CF30-0x12CF78)
     # The other 3D guide layout (Guide3D, made by F_0031095C, shown on courses' starts): its appear
     # (F_0031088C, vtable 0x3D35B8 [1]) returns at once too; users check its alive flag first.
     0x31088C: ('push', ['{ SYNC_OUT; c->pc = r14; return; }']),
