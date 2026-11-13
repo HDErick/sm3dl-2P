@@ -53,7 +53,7 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_SCALE, ROW_DRS, ROW_HD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
+enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_HD, ROW_MOTION, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, NROWS };
 
 // ---- clocks -----------------------------------------------------------------------------------------
 // The clocks the system had when the port first changed one, put back when the port exits.
@@ -152,7 +152,7 @@ static void save(void) {
     // written in place: the SD card cannot rename over an existing file (learned on MPH-nx)
     FILE* f = fopen(g_path, "w");
     if (!f) return;
-    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\nhd=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.hd, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
+    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\nhd=%d\nmotion=%d\nwide=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.hd, g_set.motion, g_set.wide, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
     for (int k = 0; k < NBIND; k++) fprintf(f, "bind%d=%llu\n", k, (unsigned long long)g_set.bind[k]);
     fclose(f);
 }
@@ -163,6 +163,8 @@ void port_menu_init(const char* settings_path) {
     g_set.clock = CLOCK_STOCK;
     g_set.drs = 1;    // automatic resolution on unless the file says otherwise
     g_set.hd = 1;     // HD textures on when there is a pack
+    g_set.motion = 1; // motion controls on
+    g_set.wide = 1;   // widescreen on (single-screen layout)
     g_set.sync = 1;   // Fewer waits: played on since MSR-nx test 13 without problems; also clean on SM3DL with the frame plan off
     memcpy(g_set.bind, k_bind_default, sizeof g_set.bind);
     FILE* f = fopen(g_path, "r");
@@ -182,6 +184,8 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "fps60=%d", &v) == 1) g_set.fps60 = v != 0;
             else if (sscanf(line, "drs=%d", &v) == 1) g_set.drs = v != 0;
             else if (sscanf(line, "hd=%d", &v) == 1) g_set.hd = v != 0;
+            else if (sscanf(line, "motion=%d", &v) == 1 && v >= 0 && v < 3) g_set.motion = v;
+            else if (sscanf(line, "wide=%d", &v) == 1) g_set.wide = v != 0;
             else if (sscanf(line, "cheat_lives=%d", &v) == 1) g_set.cheat_lives = v != 0;
             else if (sscanf(line, "cheat_coins=%d", &v) == 1) g_set.cheat_coins = v != 0;
             else if (sscanf(line, "cheat_jump=%d", &v) == 1 && v >= 0 && v < 3) g_set.cheat_jump = v;
@@ -234,10 +238,10 @@ static void draw(void) {
     fill(0, PANEL_H - 4, PANEL_W, 4, RGBA(230, 120, 30));
     text(24, 16, "SM3DL-nx port menu", RGBA(255, 200, 120));
     int y = 56;
-    for (int r = 0; r < NROWS; r++, y += 24) {
+    for (int r = 0; r < NROWS; r++, y += 22) {
         if (r == ROW_CH_LIVES || r == ROW_BIND0 || r == ROW_RESET) y += 8;
         int sel = r == g_row;
-        if (sel) fill(12, y - 3, PANEL_W - 24, 22, RGBA(50, 70, 110));
+        if (sel) fill(12, y - 3, PANEL_W - 24, 21, RGBA(50, 70, 110));
         u32 c = sel ? RGBA(255, 255, 255) : RGBA(190, 200, 215);
         char v[64] = "";
         const char* label = "";
@@ -248,6 +252,8 @@ static void draw(void) {
         else if (r == ROW_SCALE) { label = "3D screen resolution"; snprintf(v, sizeof v, "< %s%s >", k_scale_name[g_set.scale], g_set.scale == 0 ? " (native)" : ""); }
         else if (r == ROW_DRS) { label = "  Lower it when the GPU is busy"; snprintf(v, sizeof v, "< %s >", g_set.drs ? "On" : "Off"); }
         else if (r == ROW_HD) { extern int texpack_loaded(void); label = "HD textures"; snprintf(v, sizeof v, "< %s >", !texpack_loaded() ? "no pack" : g_set.hd ? "On" : "Off"); }
+        else if (r == ROW_WIDE) { label = "  Widescreen (single screen)"; snprintf(v, sizeof v, "< %s >", g_set.wide ? "On (16:9)" : "Off (5:3)"); }
+        else if (r == ROW_MOTION) { static const char* mn[3] = {"Off", "On", "On, inverted"}; label = "Motion controls (tilt)"; snprintf(v, sizeof v, "< %s >", mn[g_set.motion]); }
         else if (r == ROW_CH_LIVES) { label = "Cheat: infinite lives"; snprintf(v, sizeof v, "< %s >", g_set.cheat_lives ? "On" : "Off"); }
         else if (r == ROW_CH_COINS) { label = "Cheat: infinite coins"; snprintf(v, sizeof v, "< %s >", g_set.cheat_coins ? "On" : "Off"); }
         else if (r == ROW_CH_JUMP) { label = "Cheat: moon jump (hold B)"; snprintf(v, sizeof v, "< %s >", k_jump_names[g_set.cheat_jump]); }
@@ -336,6 +342,8 @@ u32 port_menu_input(u64 held) {
             g_set.hd = !g_set.hd; dkr_hd_on = g_set.hd; g_dirty = 1;
             msr_receipt("menu: HD textures %s", g_set.hd ? "on" : "off");
         }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_WIDE) { g_set.wide = !g_set.wide; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && g_row == ROW_MOTION) { g_set.motion = (g_set.motion + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_COINS) { g_set.cheat_coins = !g_set.cheat_coins; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && g_row == ROW_CH_JUMP) { g_set.cheat_jump = (g_set.cheat_jump + 3 + (dx ? dx : 1)) % 3; cheats_flags(); g_dirty = 1; }
@@ -420,6 +428,7 @@ void port_menu_layout(Rect* t, Rect* b) {
     case LAYOUT_STACKED: *t = (Rect){340, 0, 600, 360}; *b = (Rect){400, 360, 480, 360}; break;    // both 1.5x
     case LAYOUT_TOP_ONLY:   // 3x, the top screen or (map view) the bottom one
         if (g_map_view || g_auto_bottom || g_ptr_view) { *t = (Rect){0, 0, 0, 0}; *b = (Rect){160, 0, 960, 720}; }
+        else if (g_set.wide) { *t = (Rect){0, 0, 1280, 720}; *b = (Rect){0, 0, 0, 0}; }   // widescreen: the picture is 16/15 wider than it looks (dk_pica.c dkr_wide)
         else { *t = (Rect){40, 0, 1200, 720}; *b = (Rect){0, 0, 0, 0}; }
         break;
     }

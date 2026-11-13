@@ -104,6 +104,9 @@ u32 msr_buttons;                 // set by the platform layer (Switch input, pro
 s16 msr_circle_x, msr_circle_y;
 int msr_touch_down;
 u16 msr_touch_x, msr_touch_y;
+// Motion (Switch: the controller's motion sensor, main_nx.c): the 3DS gyroscope's raw values (raw /
+// GetGyroscopeLowRawToDpsCoefficient, 9.2 here, = degrees a second) and the accelerometer's (512 = 1 g).
+s16 msr_gyro[3], msr_accel[3];
 
 static void hid_section_header(u32 sec, u32 index, u64* ticks) {
     u64 now = sched_now_ns() / 1000 * 268111856ull / 1000000;
@@ -137,8 +140,21 @@ static void hid_update(void) {
     u32 t = base + 0xA8 + 0x20 + 8 * touch_i;
     wr16(t, msr_touch_down ? msr_touch_x : 0); wr16(t + 2, msr_touch_down ? msr_touch_y : 0);
     wr32(t + 4, msr_touch_down ? 1 : 0);
+    // accelerometer (0x108: eight 6-byte x, y, z entries from +0x20) and gyroscope (0x158: 32 from
+    // +0x20), the layout the game's hid library reads (pointers to 0x108 and 0x158 at 0x1F39B8);
+    // +0x18 holds the newest raw sample too
+    static u32 acc_i, gyr_i;
+    static u64 acc_ticks[2], gyr_ticks[2];
+    acc_i = (acc_i + 1) % 8;
+    hid_section_header(base + 0x108, acc_i, acc_ticks);
+    for (int k = 0; k < 3; k++) { wr16(base + 0x108 + 0x18 + 2 * k, (u16)msr_accel[k]); wr16(base + 0x108 + 0x20 + 6 * acc_i + 2 * k, (u16)msr_accel[k]); }
+    gyr_i = (gyr_i + 1) % 32;
+    hid_section_header(base + 0x158, gyr_i, gyr_ticks);
+    for (int k = 0; k < 3; k++) { wr16(base + 0x158 + 0x18 + 2 * k, (u16)msr_gyro[k]); wr16(base + 0x158 + 0x20 + 6 * gyr_i + 2 * k, (u16)msr_gyro[k]); }
     sched_wake(g_hid_events[0]);
     sched_wake(g_hid_events[1]);
+    sched_wake(g_hid_events[2]);
+    sched_wake(g_hid_events[3]);
 }
 
 // Probe input script, MSR_INPUT="START@6.0-6.3,A@9-9.2": buttons held over game-time ranges.
@@ -229,9 +245,13 @@ int svc_hid(Ipc* q) {
         msr_receipt("hid: GetIPCHandles -> shared memory %X", g_hid_mem);
         return 1;
     }
-    case 0x0011: case 0x0012: case 0x0013: case 0x0014:  // sensors on/off
+    case 0x0011: case 0x0012: case 0x0013: case 0x0014: {  // sensors on/off
+        static const char* nm[4] = {"accelerometer on", "accelerometer off", "gyroscope on", "gyroscope off"};
+        static unsigned n;
+        if (n++ < 16) msr_receipt("hid: %s", nm[(q->cmd & 0xFFFF) - 0x11]);
         ipc_reply(q, 0, 0);
         return 1;
+    }
     case 0x0015: {  // GetGyroscopeLowRawToDpsCoefficient -> float
         u32 w[1] = {0x41136666u};  // 9.2f
         ipc_reply(q, w, 1);

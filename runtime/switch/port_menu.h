@@ -24,6 +24,8 @@ typedef struct {
     int cheat_coins;   // coins kept at 99 (each coin then gives a 1-up)
     int cheat_jump;    // moon jump: 0 off, 1 gentle, 2 strong; hold B to rise (the patch at 0x258EA4)
     int cheat_item;    // item box: 0 the game's own, 1-6 that item, refilled after use
+    int wide;          // widescreen (single-screen layout): the top screen 16:9 (dk_pica.c dkr_wide)
+    int motion;        // motion controls: 0 off, 1 on, 2 on with pitch and yaw the other way (the controller's motion sensor as the 3DS gyroscope and accelerometer)
     int copies;        // GX copies and transfers: 0 from render target images, 1 through VRAM (dk_pica.c img_source)
     u64 bind[NBIND];   // Switch button (HidNpadButton_*) for A, B, X, Y, L, R, Start, Select, Item box
 } PortSettings;

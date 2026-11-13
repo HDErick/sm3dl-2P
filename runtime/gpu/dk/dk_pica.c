@@ -339,6 +339,7 @@ void dkr_gpu_times(unsigned* draw_ms, unsigned* vram_ms, unsigned* other_ms) {
 // sum larger than normal; the shares are what counts.
 #define PROF_MAX 20000
 float dkr_aniso = 4.0f;   // HD replacements' anisotropic filtering (gpu_aniso.txt for tests)
+volatile int dkr_wide;    // widescreen on (main_nx.c: the single-screen layout and the port menu's Widescreen)
 extern int interp_replaying;
 static DkMemBlock g_prof_mem;
 static struct { u64 fs; u32 w, h, n, inter; } g_prof_e[PROF_MAX];
@@ -1384,6 +1385,10 @@ phase_c:
     vs.cfg[0] = r[0x2B0] & 0xFFFF; vs.cfg[1] = r[0x2BA] & 0xFFFF; vs.cfg[2] = r[0x2BD]; vs.cfg[3] = r[0x4F] & 7;
     for (int k = 0; k < 7; k++) { vs.outmap[k][0] = r[0x50 + k]; vs.outmap[k][1] = vs.outmap[k][2] = vs.outmap[k][3] = 0; }
     vs.base[0] = vs.base[1] = vs.base[2] = vs.base[3] = 0;
+    // widescreen: the top screen's draws (its 240x400 target) see 16/15 wider, squeezed into the
+    // same picture, which the output stretches to 16:9 (main_nx.c); the vertex shaders scale clip y
+    // (the screen's horizontal) by this factor
+    if (dkr_wide && cs->w == 240 && cs->h == 400) { float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); }
     for (int k = 0; k < 16; k++) {
         vs.attr[k][0] = vsrc[k].mode;
         vs.attr[k][1] = vsrc[k].offset;

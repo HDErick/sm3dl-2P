@@ -11,7 +11,7 @@ layout (std140, binding = 0) uniform VertexState {
     uvec4 ints[4];       // i0..i3: x count, y start, z step
     uvec4 cfg;           // x bools, y entry point, z output mask, w output total
     uvec4 outmap[7];     // GPUREG_SH_OUTMAP_O0..6 (x)
-    uvec4 base;          // unused (was the old vertex buffer layout)
+    uvec4 base;          // x: widescreen factor (float bits, 0 off; dk_pica.c)
     uvec4 attr[16];      // per input: x 0 default, 1 fixed, 2 loaded; y byte offset; z stride; w type | comps << 4
     vec4 fixd[16];       // fixed values
 };
@@ -238,5 +238,6 @@ void main() {
     v_quat = quat;
     v_view = view;
     // PICA clip space keeps -w <= z <= 0; the Switch takes 0 <= z <= w.
+    { float wk = uintBitsToFloat(base.x); if (wk != 0.0 && (abs(pos.w - 1.0) > 0.0001 || abs(pos.y) < 0.999)) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider; an orthographic vertex at the screen's edge stays there
     gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);
 }

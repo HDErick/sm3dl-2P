@@ -436,6 +436,7 @@ static void drs_tick(void) {
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     load_watch();
+    { extern volatile int dkr_wide; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; }
     if (g_gpu_render) drs_tick();
     port_menu_cheats_apply();   // the cheats, once per refresh
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
@@ -912,6 +913,37 @@ static void input_poll(void) {
     HidAnalogStickState s = padGetStickPos(&g_pad, 0);
     msr_circle_x = g_menu_open ? 0 : (s16)(s.x * 156 / 32767);
     msr_circle_y = g_menu_open ? 0 : (s16)(s.y * 156 / 32767);
+    {   // motion: the controller in use (the console in handheld, a Pro Controller, the right
+        // Joy-Con of a pair) as the 3DS gyroscope and accelerometer. Switch: angular velocity in
+        // turns a second, acceleration in g; x to the right, y to the top, z out of the screen, as
+        // the 3DS's when held the same way. Port menu: off, on, on with pitch and yaw inverted.
+        static int started;
+        static HidSixAxisSensorHandle hh, full, dual[2];
+        if (!started) {
+            started = 1;
+            hidGetSixAxisSensorHandles(&hh, 1, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
+            hidGetSixAxisSensorHandles(&full, 1, HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey);
+            hidGetSixAxisSensorHandles(dual, 2, HidNpadIdType_No1, HidNpadStyleTag_NpadJoyDual);
+            hidStartSixAxisSensor(hh); hidStartSixAxisSensor(full); hidStartSixAxisSensor(dual[0]); hidStartSixAxisSensor(dual[1]);
+        }
+        extern s16 msr_gyro[3], msr_accel[3];
+        HidSixAxisSensorState st = {0};
+        u32 style = padGetStyleSet(&g_pad);
+        HidSixAxisSensorHandle h = padIsHandheld(&g_pad) ? hh : (style & HidNpadStyleTag_NpadFullKey) ? full : dual[1];
+        if (g_set.motion && !g_menu_open && hidGetSixAxisSensorStates(h, &st, 1)) {
+            float inv = g_set.motion == 2 ? -1.f : 1.f;
+            float dps[3] = {st.angular_velocity.x * 360.f * inv, st.angular_velocity.y * 360.f * inv, st.angular_velocity.z * 360.f};
+            float g[3] = {st.acceleration.x, st.acceleration.y, st.acceleration.z};
+            for (int k = 0; k < 3; k++) {
+                float r = dps[k] * 9.2f, a = g[k] * 512.f;
+                msr_gyro[k] = (s16)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
+                msr_accel[k] = (s16)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
+            }
+        } else {
+            msr_gyro[0] = msr_gyro[1] = msr_gyro[2] = 0;
+            msr_accel[0] = msr_accel[2] = 0; msr_accel[1] = -512;   // at rest, held upright
+        }
+    }
     // touch screen (handheld): wherever the layout puts the bottom screen
     HidTouchScreenState ts = {0};
     msr_touch_down = 0;

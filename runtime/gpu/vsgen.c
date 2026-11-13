@@ -343,7 +343,7 @@ static const char k_head[] =
     "    uvec4 ints[4];\n"
     "    uvec4 cfg;\n"
     "    uvec4 outmap[7];\n"
-    "    uvec4 base;\n"
+    "    uvec4 base;          // x: widescreen factor (float bits, 0 off)\n"
     "    uvec4 attr[16];\n"
     "    vec4 fixd[16];\n"
     "};\n"
@@ -437,6 +437,7 @@ char* vsgen_glsl(const VsConfig* cfg, const char** why) {
         oi++;
     }
     put(&o, "    v_color = col; v_uv01 = uv01; v_uv2w = uv2w; v_quat = quat; v_view = view;\n");
+    put(&o, "    { float wk = uintBitsToFloat(base.x); if (wk != 0.0 && (abs(pos.w - 1.0) > 0.0001 || abs(pos.y) < 0.999)) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider; an orthographic vertex at the screen's edge stays there\n");
     put(&o, "    gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);\n");
     put(&o, "}\n");
     free(t.body.s);
