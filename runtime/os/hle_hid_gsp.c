@@ -116,6 +116,37 @@ void msr_bad_node(u32 node, u32 owner) {
     if (n++ < 8) msr_receipt("layout: animation list of %08X reached a bad node %08X; stopped there", owner, node);
 }
 float msr_wide_aspect = 1.0f;
+// Widescreen (generate.py 0x2DC68C): the world camera's frustum (left, right, bottom, top, near, far,
+// just set from the camera) gets msr_wide_cull_k (16/15 with widescreen on, main_nx.c; probe:
+// MSR_WIDE_CULL) the width before its matrices are built. msr_world_xs is the projection's x scale
+// that results (2 near / (right - left)): the renderer finds it among a draw's vertex constants to
+// tell the world camera's draws (already wider) from the rest (squeezed).
+float msr_wide_cull_k = 1.0f;
+volatile float msr_world_xs;
+void msr_wide_world(u32 fr) {
+#ifndef __SWITCH__
+    static int init;
+    if (!init) { init = 1; const char* e = getenv("MSR_WIDE_CULL"); if (e) msr_wide_cull_k = (float)atof(e); }
+#endif
+    float v[6];
+    for (int i = 0; i < 6; i++) { u32 w = rd32(fr + 4u * i); memcpy(&v[i], &w, 4); }
+    if (msr_wide_cull_k != 1.0f) {
+        v[0] *= msr_wide_cull_k; v[1] *= msr_wide_cull_k;
+        for (int i = 0; i < 2; i++) { u32 w; memcpy(&w, &v[i], 4); wr32(fr + 4u * i, w); }
+    }
+    msr_world_xs = v[1] != v[0] ? 2.f * v[4] / (v[1] - v[0]) : 0.f;
+    static unsigned n;
+    if (n++ < 3) msr_log("widescreen: world camera frustum l %g r %g b %g t %g n %g f %g (x scale %g)", v[0], v[1], v[2], v[3], v[4], v[5], msr_world_xs);
+}
+#ifdef MSR_RDWATCH
+u32 msr_rdw_lo, msr_rdw_n;
+void msr_rdw_hit(u32 a, const char* fn) {
+    static struct { const char* fn; u32 off; } seen[512]; static unsigned n;
+    u32 off = a - msr_rdw_lo;
+    for (unsigned i = 0; i < n; i++) if (seen[i].fn == fn && seen[i].off == off) return;
+    if (n < 512) { seen[n].fn = fn; seen[n].off = off; n++; msr_log("rdwatch: %s reads +%X", fn, off); }
+}
+#endif
 // The top cameras' latest projections (rows of 4 floats, as the game built them): dk_pica.c compares
 // a draw's vertex uniforms with them to tell the main cameras' draws from other 3D draws.
 float msr_main_proj[2][16];

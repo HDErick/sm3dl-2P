@@ -85,17 +85,25 @@ static u64 draw_sig(void) {
 // The float uniforms the vertex shader can read from its entry point (bit per register; all from a
 // register on when it is read with an address register). Leftovers from earlier draws in the others
 // would make a draw look moved when only what was drawn before it changed.
+static int g_direct_only;   // vs_used for pica_vs_reads: registers read without an address register
 static void mark(u32* m, unsigned reg, unsigned rel) {
     if (reg < 32) return;
     unsigned i = reg - 32;
     if (i >= 96) return;
+    if (rel && g_direct_only) return;
     if (rel) { for (unsigned k = i; k < 96; k++) m[k >> 5] |= 1u << (k & 31); }
     else m[i >> 5] |= 1u << (i & 31);
 }
 static void vs_used(u32* m) {
-    static u64 keys[64];
-    static u32 masks[64][3];
-    static unsigned nk, next;
+    static u64 keys[2][64];
+    static u32 masks[2][64][3];
+    static unsigned nks[2], nexts[2];
+    u64 (*kk) = keys[g_direct_only]; u32 (*mm)[3] = masks[g_direct_only];
+    unsigned* nkp = &nks[g_direct_only]; unsigned* nxp = &nexts[g_direct_only];
+#define keys kk
+#define masks mm
+#define nk (*nkp)
+#define next (*nxp)
     u64 key = pica_vs_key();
     for (unsigned k = 0; k < nk; k++) if (keys[k] == key) { memcpy(m, masks[k], 12); return; }
     m[0] = m[1] = m[2] = 0;
@@ -129,6 +137,17 @@ static void vs_used(u32* m) {
     }
     if (nk < 64) nk++;
     keys[next] = key; memcpy(masks[next], m, 12); next = (next + 1) % 64;
+#undef keys
+#undef masks
+#undef nk
+#undef next
+}
+// Whether the current vertex program reads float uniform c<reg> directly (widescreen: pica_cmd.c).
+int pica_vs_reads_any(unsigned reg) { u32 m[3]; vs_used(m); return reg < 96 && ((m[reg >> 5] >> (reg & 31)) & 1); }
+int pica_vs_reads(unsigned reg) {
+    u32 m[3];
+    g_direct_only = 1; vs_used(m); g_direct_only = 0;
+    return reg < 96 && ((m[reg >> 5] >> (reg & 31)) & 1);
 }
 
 int interp_enabled(void) {

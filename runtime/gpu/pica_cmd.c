@@ -584,9 +584,42 @@ static void tex_dump(const u32* r) {
         fflush(f);
     }
 }
+// Widescreen: a draw made with the world camera (its projection's x scale, os/hle_hid_gsp.c
+// msr_wide_world, among the vertex shader's constants); its picture is already 16/15 wider.
+int pica_world_draw(void) {
+    extern volatile float msr_world_xs;
+    int pica_vs_reads(unsigned reg);
+    float xs = msr_world_xs, v = g_pica.vs.f[87].x;   // the game keeps the projection in c86-c89 (c87: clip y)
+    if (xs <= 0.f) return 0;
+    float d = (v < 0 ? -v : v) - xs;
+    if (!(d < xs * 1e-4f && d > -xs * 1e-4f)) return 0;
+    return pica_vs_reads(87);
+}
 static void draw_inner(int indexed) {
     const u32* r = g_pica.reg;
     tex_dump(r);
+#ifndef __SWITCH__
+    if (getenv("MSR_WORLDLOG")) {   // probe: how many draws the widescreen rule takes for the world camera's
+        static unsigned w, o, last; extern u64 sched_now_ns(void);
+        if (pica_world_draw()) w++; else {
+            o++;
+            static u64 ks[64]; static unsigned nk;
+            u64 k = pica_vs_key(); int seen = 0;
+            for (unsigned i = 0; i < nk; i++) if (ks[i] == k) seen = 1;
+            { extern volatile float msr_world_xs; int pica_vs_reads(unsigned); static unsigned na, nb, nl; float v = g_pica.vs.f[87].x, xs = msr_world_xs;
+              float d = (v < 0 ? -v : v) - xs; int m = xs > 0 && d < xs * 1e-4f && d > -xs * 1e-4f;
+              if (m) { nb++; static u64 kb[32]; static unsigned nkb; int sn = 0; for (unsigned i = 0; i < nkb; i++) if (kb[i] == k) sn = 1;
+                  if (!sn && nkb < 32) { kb[nkb++] = k; int pica_vs_reads_any(unsigned); msr_log("worldlog: matched-unread vs %016llX entry %03X any87 %d direct86-89 %d%d%d%d verts %u", (unsigned long long)k, r[0x2BA] & 0xFFF, pica_vs_reads_any(87), pica_vs_reads(86), pica_vs_reads(87), pica_vs_reads(88), pica_vs_reads(89), r[0x228]); } }
+              else { na++; if (nl < 40 && xs > 0) { nl++; msr_log("worldlog: nomatch c86 %g %g %g %g c87 %g %g %g %g c88 %g %g %g %g vs %016llX tgt %08X vp %08X", g_pica.vs.f[86].x, g_pica.vs.f[86].y, g_pica.vs.f[86].z, g_pica.vs.f[86].w, v, g_pica.vs.f[87].y, g_pica.vs.f[87].z, g_pica.vs.f[87].w, g_pica.vs.f[88].x, g_pica.vs.f[88].y, g_pica.vs.f[88].z, g_pica.vs.f[88].w, (unsigned long long)k, r[0x11D] << 3, r[0x41]); } }
+              if ((na + nb) % 3000 == 0) msr_log("worldlog: others: c87 differs %u, matches but not read %u", na, nb); }
+            if (!seen && nk < 64) { ks[nk++] = k; extern volatile float msr_world_xs; int pica_vs_reads(unsigned);
+                msr_log("worldlog: other vs %016llX entry %03X c87 %g %g %g %g (xs %g) direct87 %d tgt %08X", (unsigned long long)k, r[0x2BA] & 0xFFF,
+                        g_pica.vs.f[87].x, g_pica.vs.f[87].y, g_pica.vs.f[87].z, g_pica.vs.f[87].w, msr_world_xs, pica_vs_reads(87), r[0x11D] << 3); }
+        }
+        unsigned s = (unsigned)(sched_now_ns() / 1000000000ull);
+        if (s != last) { last = s; msr_log("worldlog: %us world %u other %u", s, w, o); w = o = 0; }
+    }
+#endif
     u32 n = r[0x228], first = r[0x22A];
     if (n > MAX_DRAW) n = MAX_DRAW;
     g_pica.draws++;

@@ -38,6 +38,12 @@ extern u8* g_mem;
 #define MSR_INLINE static inline __attribute__((always_inline))
 
 MSR_INLINE u32 rd32(u32 a) { u32 v; memcpy(&v, g_mem + a, 4); return v; }
+#ifdef MSR_RDWATCH   // probe-only build: every 32-bit read in a watched range, by reading function
+extern u32 msr_rdw_lo, msr_rdw_n;
+void msr_rdw_hit(u32 a, const char* fn);
+MSR_INLINE u32 rd32_w(u32 a, const char* fn) { if (a - msr_rdw_lo < msr_rdw_n) msr_rdw_hit(a, fn); return rd32(a); }
+#define rd32(a) rd32_w((a), __func__)
+#endif
 MSR_INLINE u32 rd16(u32 a) { u16 v; memcpy(&v, g_mem + a, 2); return v; }
 MSR_INLINE u32 rd8(u32 a) { return g_mem[a]; }
 MSR_INLINE void wr32(u32 a, u32 v) { memcpy(g_mem + a, &v, 4); }

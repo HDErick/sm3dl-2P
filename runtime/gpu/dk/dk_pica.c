@@ -1442,10 +1442,14 @@ phase_c:
         if (pvy == 0 && 2 * pvh > 319.5f && 2 * pvh < 320.5f) wide_top = 0;   // the bottom screen
         wide_part = wide_top && (pvy != 0 || 2 * pvh < 399.5f);
     }
-    // every other draw into the top screen is squeezed in its vertex shader (the game's own view is
-    // not widened: widening the cameras left icons drawn with them, the map's item box Mushroom, and
-    // other cameras' draws out of place)
-    if (wide_top && !wide_part) { float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); vs.base[1] = (r[0x107] & 1) ? 0 : 1; }
+    // The world camera is widened in the game (os/hle_hid_gsp.c msr_wide_world): its draws already
+    // fill the wider picture and are culled with it. Every other draw into the top screen (2D, the
+    // layouts' own cameras, icons) is squeezed in its vertex shader.
+    if (wide_top && !wide_part) {
+        int pica_world_draw(void);
+        if (pica_world_draw()) g_main_cam_draws++;
+        else { g_other_draws++; float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); vs.base[1] = (r[0x107] & 1) ? 0 : 1; }
+    }
     for (int k = 0; k < 16; k++) {
         vs.attr[k][0] = vsrc[k].mode;
         vs.attr[k][1] = vsrc[k].offset;

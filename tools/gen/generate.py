@@ -230,6 +230,11 @@ PRE_PATCHES = {
     # the renderer tells the main cameras' draws from other 3D draws by it (widescreen)
     0x1E450C: ('add', ['{ extern void msr_main_proj_set(int, u32); msr_main_proj_set(0, r13 + 8u); }']),
     0x1E4704: ('add', ['{ extern void msr_main_proj_set(int, u32); msr_main_proj_set(1, r13 + 0x60u); }']),
+    # widescreen: the world camera (F_002DC614: frustum bounds left, right, bottom, top, near, far set
+    # by F_002958F8 at every update, then its eye matrices built from them) gets 16/15 the width
+    # before the matrices are built, so the extra width is really drawn and nothing at the new edges
+    # is culled; the renderer leaves its draws unsqueezed (os/hle_hid_gsp.c msr_wide_world, dk_pica.c)
+    0x2DC68C: ('add', ['{ extern void msr_wide_world(u32); msr_wide_world(r10); }']),
     0x1E44B4: ('vmul.f32', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[18]; a_.f *= msr_wide_aspect; c->vfp.s[18] = a_.u; }']),
     0x1E4614: ('vldr', ['{ extern float msr_wide_aspect; union { u32 u; float f; } a_; a_.u = c->vfp.s[21]; a_.f *= msr_wide_aspect; c->vfp.s[21] = a_.u; }']),
     0x2710B8: ('push', ['{ extern void msr_se_played(u32); msr_se_played(r1); }']),

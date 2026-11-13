@@ -502,7 +502,7 @@ static int bottom_hires(u32 addr, DkImage** img, u32* w, u32* h) {
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     load_watch();
-    { extern volatile int dkr_wide; extern float msr_wide_aspect; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; static int noasp = -1; if (noasp < 0) { struct stat st_; noasp = stat(DIR "/no_wide_aspect", &st_) == 0; if (noasp) msr_receipt("test: widescreen camera aspect off (no_wide_aspect)"); } msr_wide_aspect = 1.f; (void)noasp; }   // the camera aspect patch stays off (see dk_pica.c)
+    { extern volatile int dkr_wide; extern float msr_wide_cull_k; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; msr_wide_cull_k = dkr_wide ? 16.f / 15.f : 1.f; }   // widescreen: the world camera 16/15 wider (os/hle_hid_gsp.c), other top draws squeezed (dk_pica.c)
     if (g_gpu_render) drs_tick();
     port_menu_cheats_apply();   // the cheats, once per refresh
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
@@ -1412,7 +1412,7 @@ int main(int argc, char** argv) {
                             g_set.sync == 0 ? "Safe" : g_set.sync == 1 ? "Fewer waits" : "Lean");
                 unsigned dkr_ez_stats(void);
                 msr_receipt("  early depth: %u draws", dkr_ez_stats());
-                { void dkr_wide_stats(unsigned*, unsigned*); unsigned wm, wo; dkr_wide_stats(&wm, &wo); if (wm || wo) msr_receipt("  widescreen: %u top 3D/2D draws from the main cameras, %u others (squeezed)", wm, wo); }
+                { void dkr_wide_stats(unsigned*, unsigned*); unsigned wm, wo; dkr_wide_stats(&wm, &wo); if (wm || wo) msr_receipt("  widescreen: %u top draws from the world camera, %u others (squeezed)", wm, wo); }
                 void dkr_vram_stats(unsigned* out);
                 unsigned vo[9];
                 dkr_vram_stats(vo);
