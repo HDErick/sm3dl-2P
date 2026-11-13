@@ -161,6 +161,11 @@ void port_menu_cheats_apply(void) {
     u32 rec = base + idx * 0x60u;
     if (g_set.cheat_lives && (s16)rd16(rec + 0x3E) < 99) wr16(rec + 0x3E, 99);
     if (g_set.cheat_coins && rd8(rec + 4) != 99) wr8(rec + 4, 99);
+    {   // item box values (test log, on change): live +0x20, live +8, record +7, record +8
+        static u32 last = ~0u;
+        u32 v = (heap_ptr(live) ? (rd8(live + 0x20) << 24) | (rd8(live + 8) << 16) : 0xFFFF0000u) | (rd8(rec + 7) << 8) | rd8(rec + 8);
+        if (v != last) { last = v; msr_receipt("cheat: item box live+20 %02X live+8 %02X rec+7 %02X rec+8 %02X", v >> 24, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF); }
+    }
     if (g_set.cheat_item) {   // the record (what a new scene starts from) and the live value the item box polls
         if (rd8(rec + 7) != (u8)g_set.cheat_item) wr8(rec + 7, (u8)g_set.cheat_item);
         if (heap_ptr(live) && rd8(live + 8) != (u8)g_set.cheat_item) wr8(live + 8, (u8)g_set.cheat_item);

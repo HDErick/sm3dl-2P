@@ -433,7 +433,7 @@ def glsl(cfg):
     out.append('    vec4 uv01 = vec4(0.0), uv2w = vec4(0.0), view = vec4(0.0);')
     out += ['    ' + l for l in t.outputs()]
     out.append('    v_color = col; v_uv01 = uv01; v_uv2w = uv2w; v_quat = quat; v_view = view;')
-    out.append('    { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001, e_ = abs(pos.y) >= 0.97 * abs(pos.w); if (wk != 0.0 && !(e_ && (o_ || base.y != 0u))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen\'s draws see wider, squeezed into the same picture; an orthographic vertex at the screen\'s edge stays there, a 3D one too without the depth test (base.y: letterbox bars)')
+    out.append('    { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001; if (wk != 0.0 && !(o_ ? abs(pos.y) >= 0.999 : (base.y != 0u && abs(pos.y) >= 0.999 * abs(pos.w)))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen\'s draws see wider, squeezed into the same picture; an orthographic vertex at the screen\'s edge stays there, a 3D one too without the depth test (base.y: letterbox bars)')
     out.append('    gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);')
     out.append('}')
     return '\n'.join(out) + '\n'

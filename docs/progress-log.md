@@ -28,6 +28,15 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 - Second 3D guide (Guide3D, F_0031095C; appear F_0031088C) also returns at once.
 - Pointer: holding the right stick in 0.4 s toggles it (a quick click while moving the stick did);
   logged ("pointer toggled").
+- Map item box drawn as two rings (user): its outer ring is a depthless 3D draw near the right edge
+  and the 0.97 edge rule left its right side unsqueezed. Edge rule now 0.999 for both orthographic
+  and depthless 3D vertices; the letterbox bars still full width (console r3n), one ring.
+- Single-screen HUD pieces (course bar, item box) drawn from the bottom screen's large picture with
+  a linear sampler when there is one (were the native picture, nearest, scaled 1.5x: shimmer).
+- Item box cheat: the item box HUD (F_00158A00) reads the item (F_002748EC: live +8, or the record's
+  +8 when live +0x20 is 0) only when it is made, at a course start; writing the value back after a
+  use leaves "NO ITEM" shown (console run178: live +8 rewritten at once). Refilling needs the HUD
+  object's own item show path; open.
 - Item box cheat: refilled only at the next course (the box's display follows the game's stocking
   routine, F_0018AD6C, not the value); open.
 

@@ -238,6 +238,6 @@ void main() {
     v_quat = quat;
     v_view = view;
     // PICA clip space keeps -w <= z <= 0; the Switch takes 0 <= z <= w.
-    { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001, e_ = abs(pos.y) >= 0.97 * abs(pos.w); if (wk != 0.0 && !(e_ && (o_ || base.y != 0u))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider, squeezed into the same picture; an orthographic vertex at the screen's edge stays there, a 3D one too without the depth test (base.y: letterbox bars)
+    { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001; if (wk != 0.0 && !(o_ ? abs(pos.y) >= 0.999 : (base.y != 0u && abs(pos.y) >= 0.999 * abs(pos.w)))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider, squeezed into the same picture; an orthographic vertex at the screen's edge stays there, a 3D one too without the depth test (base.y: letterbox bars)
     gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);
 }

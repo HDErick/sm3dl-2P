@@ -674,13 +674,27 @@ static void present(void) {
         dss.depthTestEnable = false;
         dss.depthWriteEnable = false;
         dkCmdBufBindDepthStencilState(g_cmd, &dss);
-        dkCmdBufBindImageDescriptorSet(g_cmd, hd + 0x100, 1);
-        dkCmdBufBindSamplerDescriptorSet(g_cmd, hd + 0x200, 1);
-        DkResHandle th = dkMakeTextureHandle(0, 0);
+        // the bottom screen's pieces from its large picture when there is one (linear filtering: no
+        // shimmer when they animate), else from the native one
+        int hud_img = 0, hud_smp = 0;
+        {
+            DkImage* hb = 0;
+            u32 hbw = 0, hbh = 0;
+            int dkr_hires_bottom(u32 addr, DkImage** img, u32* w, u32* h);
+            if (g_gpu_render && dkr_hires_bottom(bot_addr, &hb, &hbw, &hbh)) {
+                DkImageView hv;
+                dkImageViewDefaults(&hv, hb);
+                dkImageDescriptorInitialize((DkImageDescriptor*)((u8*)dkMemBlockGetCpuAddr(g_hud_data) + 0x1A0 + 0x20 * slot), &hv, false, false);
+                hud_img = 5 + slot; hud_smp = 1;
+            }
+        }
+        dkCmdBufBindImageDescriptorSet(g_cmd, hd + 0x100, 8);
+        dkCmdBufBindSamplerDescriptorSet(g_cmd, hd + 0x200, 2);
+        DkResHandle th = dkMakeTextureHandle(hud_img, hud_smp);
         dkCmdBufBindTextures(g_cmd, DkStage_Fragment, 0, &th, 1);
         DkShader const* hs[2] = {&g_hud_vsh, &g_hud_fsh};
         dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, hs, 2);
-        dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image);   // the blits and uploads into the images are done
+        dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);   // the blits and uploads into the images are done
         for (int k = 0; k < np; k++) {
             struct Piece* q = &pc[k];
             float u[12] = {q->dx, (float)FB_H - q->dy - q->dh, q->dw, q->dh,
