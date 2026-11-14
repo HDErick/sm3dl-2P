@@ -7,6 +7,41 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-14 (night): birds, right stick camera, item box, Miis, 3D guide, rumble and motion
+
+- Title birds popping in and out (user screenshots): they sit at the widescreen edges, which the game
+  culled with its own 5:3 view. The world camera (F_002DC614: frustum set by F_002958F8, then the eye
+  matrices) now gets 16/15 the width before its matrices are built (pre-patch 0x2DC68C), so it draws
+  and culls the wider view. Its draws are told apart by their projection in vertex constant c87
+  (x scale 2n/(r-l)) read directly by the shader (interp.c pica_vs_reads); all other top draws are
+  squeezed as before. Probe: 8.4k world vs 3.2k other draws per second on the title; console runs
+  189-191: logo, HUD, map item box and letterbox unchanged, the edge bird drawn.
+- Right stick camera: the course camera's sideways turn (F_00140408: eases its angle toward a target,
+  +-30 degrees from the D-pad, and turns the camera about the player) gets the port's own angle added
+  (pre-patch 0x140460); reset with the camera (0x140558). Port menu Controls: Off / Free (stays, up to
+  90 degrees, 90 degrees a second) / Springs back (60 degrees); reversible; a quick right stick click
+  straightens it. Found by memory diffs on the probe (+30 / -30 with the D-pad held) and a value watch
+  (MSR_WRVAL, the probe's write watch build). Console runs 193, 205.
+- Item box cheat: the box HUD (vtable 0x3C9D48, recorded when F_00158A00 makes it, 0x158A38) is
+  refilled on the game's thread (from the camera step, 0x140408) about a second after the item is
+  used: live +8 written and F_0015897C(hud, item) shows it with its own animation. Probe and console
+  run195 (1-2: Fire Flower used twice, back each time).
+- 3D guide: besides its appear (0x12CC84), the GuideView3D layout was shown by F_0012CCB0 (course
+  starts), its update F_0012CD38 and the D-pad 3D mode change in F_0012CEA8 (0x12CF30, 0x12CFFC): all
+  skipped now (found with a first-writer trace, MSR_WRNEW). The 3D mode change itself is kept.
+- Miis: with the Mii Data archive on, 11 returns to course selection on the console (runs 196, 197)
+  without the crash that hit 5 of 6 runs before; the crash was in layout animation, most likely the
+  guide layout half started by the earlier appear patch. The archive goes back in the personal zip.
+- Launch: the 512 MiB guest window is reserved first thing in main(); when the game the homebrew menu
+  came through has no room for it, an error message says so (it used to crash on exit). Test scripts
+  check the run's receipt and retry.
+- Rumble: the game's sounds match on the probe (SeOjBoardBreak, SePmDamageS, SeOjKickKouraKicked, ...);
+  on the console a test rumble (rumble_test file) is sent with result 0. Motion: the accelerometer
+  reads 0, 0, -512 (console lying flat) and the game turns both sensors on (receipts).
+- Performance: 2.5x with 60 fps in 1-1 keeps the GPU about 79% busy (draws 70%, VRAM work 9%) with
+  8-77 of 295 pictures late per 5 s; the automatic resolution then holds 2.0x. The GPU profile spreads
+  the cost over many fragment configurations (the largest 12%).
+
 ## 2026-11-13 (late night): 2.5x default, steadier pictures, title birds
 
 - Default resolution 2.5x (port menu scale 4): the user found 3x dropping frames and lowering the
