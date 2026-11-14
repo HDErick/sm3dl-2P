@@ -24,7 +24,7 @@ with deko3d. You need your own copy of the game.
 | Stability | 10 minutes of the title demos on the console at 3x and 60 fps: steady, no errors |
 | Sound | Native DSP voices and mixer (inherited); recorded on the console and confirmed by ear |
 | StreetPass | Activate works once and the game stops asking; nothing is exchanged |
-| Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen; file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
+| Single screen | Layout "Single screen": the course name, star medals, lives and item box drawn on the top screen (port menu: Corner HUD on or off); file select, dialogs and the pause menu shown by themselves; a pointer for anything else touch-only (below) |
 | 3D | The 3D mode buttons (shown at course starts and when the D-pad changes the 3D mode; touched on a 3DS) are left out |
 | Widescreen | Single-screen layout: 16:9 (port menu, on by default). The game's world camera itself is made 16/15 wider, so the extra width is really drawn and nothing at the new edges is culled (the title screen's birds); the 2D interface and the other cameras' pictures are fitted in unstretched |
 | Smooth edges | FXAA on the top screen's picture (port menu, on by default); textures get mip levels (made on the GPU) where the game samples with them, against shimmer on distant floors |
@@ -99,7 +99,7 @@ memory layout is not).
    SM3DL-nx needs a 512 MiB memory window inside that game's address space; if it says it could not
    reserve it, open the homebrew menu through a different (full, 64-bit) game.
 
-Saves are kept in `sdmc:/switch/sm3dl/save/`, Mii files in `save_ext7/`, the StreetPass box in
+Saves are kept in `sdmc:/switch/sm3dl/save/` (a copy goes to `save_backups/` at every start, the last five kept), Mii files in `save_ext7/`, the StreetPass box in
 `save_cec/` (made when you choose Activate; nothing is ever exchanged with other consoles, it only
 keeps the game from asking again at every start).
 

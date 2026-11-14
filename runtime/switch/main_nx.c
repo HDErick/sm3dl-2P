@@ -1225,9 +1225,13 @@ int main(int argc, char** argv) {
         FILE* in = fopen(DIR "/save/GameData.bin", "rb");
         if (in) {
             mkdir(DIR "/save_backups", 0777);
-            time_t tt = time(0); struct tm* lt = localtime(&tt);
+            u64 ts = 0; TimeCalendarTime cal = {0}; TimeCalendarAdditionalInfo ci;   // the console's own date and time zone
+            if (R_FAILED(timeGetCurrentTime(TimeType_Default, &ts)) || R_FAILED(timeToCalendarTimeWithMyRule(ts, &cal, &ci))) {
+                time_t tt = time(0); struct tm* lt = gmtime(&tt);
+                cal.year = lt->tm_year + 1900; cal.month = lt->tm_mon + 1; cal.day = lt->tm_mday; cal.hour = lt->tm_hour; cal.minute = lt->tm_min; cal.second = lt->tm_sec;
+            }
             char name[200];
-            snprintf(name, sizeof name, DIR "/save_backups/GameData-%04d%02d%02d-%02d%02d%02d.bin", lt->tm_year + 1900, lt->tm_mon + 1, lt->tm_mday, lt->tm_hour, lt->tm_min, lt->tm_sec);
+            snprintf(name, sizeof name, DIR "/save_backups/GameData-%04d%02d%02d-%02d%02d%02d.bin", cal.year, cal.month, cal.day, cal.hour, cal.minute, cal.second);
             FILE* out = fopen(name, "wb");
             if (out) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) fwrite(b, 1, n, out); fclose(out); }
             fclose(in);
