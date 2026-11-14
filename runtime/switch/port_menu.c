@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <switch.h>
 #include "port_menu.h"
 #include "msr_log.h"
@@ -28,6 +29,25 @@ int g_auto_bottom;
 static int g_beam_request;
 int port_menu_beam_request(void) { int r = g_beam_request; g_beam_request = 0; return r; }
 static char g_path[256];
+// Save backups (main_nx.c copies the save into save_backups/ at every start): the port menu lists
+// them, newest first; A twice puts the chosen one back. That happens once the game has stopped:
+// SM3DL-nx closes (main_nx.c, quit), so the game cannot write over it, and loads it at the next start.
+#define BK_DIR "sdmc:/switch/sm3dl/save_backups"
+static char g_bk[8][48];
+static int g_bk_n, g_bk_i, g_bk_armed;
+static void backups_scan(void) {
+    g_bk_n = 0; g_bk_i = 0; g_bk_armed = 0;
+    DIR* d = opendir(BK_DIR);
+    if (!d) return;
+    char all[64][48]; int n = 0; struct dirent* e;
+    while ((e = readdir(d)) && n < 64) if (!strncmp(e->d_name, "GameData-", 9) && strlen(e->d_name) < 48) snprintf(all[n++], 48, "%s", e->d_name);
+    closedir(d);
+    for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (strcmp(all[a], all[b]) < 0) { char t[48]; memcpy(t, all[a], 48); memcpy(all[a], all[b], 48); memcpy(all[b], t, 48); }
+    for (int a = 0; a < n && a < 8; a++) memcpy(g_bk[g_bk_n++], all[a], 48);
+}
+char port_menu_restore_path[300];   // main_nx.c: copied over the save at quit
+volatile int port_menu_quit_request;
+
 static int g_row, g_wait_bind = -1, g_dirty = 1;
 static u32 g_panel[PANEL_W * PANEL_H];
 
@@ -53,12 +73,12 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_RUMBLE, ROW_CAM, ROW_CAM_INV, ROW_HUD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_BACK, NROWS };
+enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_RUMBLE, ROW_CAM, ROW_CAM_INV, ROW_HUD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_RESTORE, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_BACK, NROWS };
 // Two pages: the main one, and Controls (motion, rumble, the button mapping). Each lists its rows in
 // order; a negative entry is a gap before the next row.
 #define GAP (-1)
 static const int k_page_main[] = {ROW_LAYOUT, ROW_WIDE, ROW_HUD, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES,
-                                  GAP, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, GAP, ROW_CONTROLS, ROW_CLOSE};
+                                  GAP, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, GAP, ROW_RESTORE, ROW_CONTROLS, ROW_CLOSE};
 static const int k_page_ctrl[] = {ROW_CAM, ROW_CAM_INV, ROW_MOTION, ROW_RUMBLE, GAP, ROW_BIND0, ROW_BIND0 + 1, ROW_BIND0 + 2, ROW_BIND0 + 3, ROW_BIND0 + 4, ROW_BIND0 + 5,
                                   ROW_BIND0 + 6, ROW_BIND0 + 7, ROW_BIND0 + 8, GAP, ROW_RESET, ROW_BACK};
 static int g_page;   // 0 main, 1 controls
@@ -303,6 +323,13 @@ static void draw(void) {
         else if (r == ROW_COPIES) { label = "Copies"; snprintf(v, sizeof v, "< %s >", g_set.copies ? "Through VRAM" : "From images"); }
         else if (r == ROW_RATE) { label = "Frame rate"; snprintf(v, sizeof v, "< %s >", g_set.fps60 ? "60 (in-between frames)" : "30 (the game's own)"); }
         else if (r == ROW_FPS) { label = "Frame counter"; snprintf(v, sizeof v, "< %s >", g_set.show_fps ? "On" : "Off"); }
+        else if (r == ROW_RESTORE) {
+            label = "Restore save backup";
+            if (!g_bk_n) snprintf(v, sizeof v, "none yet");
+            else if (g_bk_armed) snprintf(v, sizeof v, "A again: restore and close");
+            else { const char* q = g_bk[g_bk_i] + 9;   // YYYYMMDD-HHMMSS
+                   snprintf(v, sizeof v, "< %.4s-%.2s-%.2s %.2s:%.2s >", q, q + 4, q + 6, q + 9, q + 11); }
+        }
         else if (r < ROW_RESET) {
             int k = r - ROW_BIND0;
             label = k_bind_names[k];
@@ -330,7 +357,7 @@ const u32* port_menu_panel(void) {
 static void open_menu(int open) {
     g_menu_open = open;
     sched_pause_request = open;
-    if (open) { g_page = 0; if (g_row >= page_count()) g_row = 0; }
+    if (open) { g_page = 0; if (g_row >= page_count()) g_row = 0; backups_scan(); }
     g_wait_bind = -1;
     g_dirty = 1;
     msr_receipt("menu: %s", open ? "opened (game paused)" : "closed");
@@ -394,6 +421,19 @@ u32 port_menu_input(u64 held) {
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_AA) { g_set.aa = !g_set.aa; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_MOTION) { g_set.motion = (g_set.motion + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_CAM) { g_set.cam = !g_set.cam; g_dirty = 1; }
+        if (cur != ROW_RESTORE) g_bk_armed = 0;
+        if (cur == ROW_RESTORE && g_bk_n) {
+            if (dx) { g_bk_i = (g_bk_i + g_bk_n + dx) % g_bk_n; g_bk_armed = 0; g_dirty = 1; }
+            else if (down & HidNpadButton_A) {
+                if (!g_bk_armed) { g_bk_armed = 1; g_dirty = 1; }
+                else {
+                    snprintf(port_menu_restore_path, sizeof port_menu_restore_path, BK_DIR "/%s", g_bk[g_bk_i]);
+                    msr_receipt("menu: restore save backup %s; closing", g_bk[g_bk_i]);
+                    port_menu_quit_request = 1;
+                    g_bk_armed = 0; g_dirty = 1;
+                }
+            }
+        }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_HUD) { g_set.hud = !g_set.hud; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_CAM_INV) { g_set.cam_inv = !g_set.cam_inv; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_RUMBLE) { g_set.rumble = !g_set.rumble; g_dirty = 1; }

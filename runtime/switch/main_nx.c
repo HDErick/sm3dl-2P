@@ -726,6 +726,19 @@ static void present(void) {
         }
         dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);   // before the blits that follow
     }
+    if (g_out_shot == 1) {   // the output into memory the CPU reads after the wait below, before the frame counter and the port menu go on it
+        if (!g_out_mem) {
+            DkMemBlockMaker mm;
+            dkMemBlockMakerDefaults(&mm, g_dev, (FB_W * FB_H * 4 + 0xFFF) & ~0xFFFu);
+            mm.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
+            g_out_mem = dkMemBlockCreate(&mm);
+        }
+        dkCmdBufBarrier(g_cmd, DkBarrier_Full, 0);
+        DkCopyBuf ob = {dkMemBlockGetGpuAddr(g_out_mem), 0, 0};
+        DkImageRect orr = {0, 0, 0, FB_W, FB_H, 1};
+        dkCmdBufCopyImageToBuffer(g_cmd, &fbv, &orr, &ob, 0);
+        g_out_shot = 2;
+    }
     if (g_set.show_fps) {   // pictures the game showed on the top screen in the last half second or so
         static unsigned long long t0;
         static unsigned s0;
@@ -766,19 +779,6 @@ static void present(void) {
         DkImageRect ps = {0, 0, 0, PANEL_W, PANEL_H, 1}, pd = {(FB_W - PANEL_W) / 2, (FB_H - PANEL_H) / 2, 0, PANEL_W, PANEL_H, 1};
         dkCmdBufBlitImage(g_cmd, &pv, &ps, &fbv, &pd, 0, 0);
     }
-    if (g_out_shot == 1) {   // the finished output into memory the CPU reads after the wait below
-        if (!g_out_mem) {
-            DkMemBlockMaker mm;
-            dkMemBlockMakerDefaults(&mm, g_dev, (FB_W * FB_H * 4 + 0xFFF) & ~0xFFFu);
-            mm.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
-            g_out_mem = dkMemBlockCreate(&mm);
-        }
-        dkCmdBufBarrier(g_cmd, DkBarrier_Full, 0);
-        DkCopyBuf ob = {dkMemBlockGetGpuAddr(g_out_mem), 0, 0};
-        DkImageRect orr = {0, 0, 0, FB_W, FB_H, 1};
-        dkCmdBufCopyImageToBuffer(g_cmd, &fbv, &orr, &ob, 0);
-        g_out_shot = 2;
-    }
     // Submit and present, then wait for this list alone, outside the queue lock: waiting for the
     // whole queue under the lock made the game thread stop until the GPU was idle (test 6c).
     DkFence done;
@@ -803,12 +803,28 @@ static void present(void) {
                     u8* o = rgb + (y * FB_W + x) * 3;
                     o[0] = c & 0xFF; o[1] = (c >> 8) & 0xFF; o[2] = (c >> 16) & 0xFF;
                 }
-            char path[300];
-            snprintf(path, sizeof path, "%s/%s_screen.png", g_run_dir, g_out_shot_tag);
-            int msr_write_png(const char* path, const u8* rgb, u32 w, u32 h);
-            msr_write_png(path, rgb, FB_W, FB_H);
+            // into the Switch's Album (caps:su: RGBA, 1280 x 720, rows top to bottom), else a PNG in the run folder
+            static int caps = -1;
+            if (caps < 0) caps = R_SUCCEEDED(capssuInitialize()) ? 1 : 0;
+            Result cr = (Result)-1;
+            if (caps && FB_W == 1280 && FB_H == 720) {
+                u32* rgba = (u32*)malloc(FB_W * FB_H * 4);
+                if (rgba) {
+                    for (u32 y = 0; y < FB_H; y++)
+                        for (u32 x = 0; x < FB_W; x++) rgba[y * FB_W + x] = src[(FB_H - 1 - y) * FB_W + x] | 0xFF000000u;
+                    cr = capssuSaveScreenShot(rgba, FB_W * FB_H * 4, AlbumReportOption_Enable, AlbumImageOrientation_Unknown0, NULL);
+                    free(rgba);
+                }
+            }
+            if (R_SUCCEEDED(cr)) msr_receipt("  picture saved to the Album");
+            else {
+                char path[300];
+                snprintf(path, sizeof path, "%s/%s_screen.png", g_run_dir, g_out_shot_tag);
+                int msr_write_png(const char* path, const u8* rgb, u32 w, u32 h);
+                msr_write_png(path, rgb, FB_W, FB_H);
+                msr_receipt("  picture of the Switch output saved: %s_screen.png (Album: %X)", g_out_shot_tag, cr);
+            }
             free(rgb);
-            msr_receipt("  picture of the Switch output saved: %s_screen.png", g_out_shot_tag);
         }
     }
     MSR_PERF_END(PERF_PRESENT);
@@ -1588,6 +1604,7 @@ int main(int argc, char** argv) {
         if ((padGetButtons(&g_pad) & (HidNpadButton_Plus | HidNpadButton_Minus | HidNpadButton_L | HidNpadButton_R)) ==
             (HidNpadButton_Plus | HidNpadButton_Minus | HidNpadButton_L | HidNpadButton_R))
             break;   // L + R + plus + minus: quit
+        { extern volatile int port_menu_quit_request; if (port_menu_quit_request) break; }   // a save backup to restore
         // wait for the game's next picture (its VBlank latched one), so each is shown as soon as it
         // is made; 16 ms at most so input and the menu keep going while the game is not drawing.
         // (MSR-nx slept 4 or 16.7 ms here; at 16.7 the pictures came out unevenly.)
@@ -1609,6 +1626,14 @@ int main(int argc, char** argv) {
             sched_shutdown();
             pthread_join(g_game_th, 0);
             msr_receipt("quit: game threads ended");
+        }
+        extern char port_menu_restore_path[300];
+        if (port_menu_restore_path[0]) {   // the chosen save backup back in place, the game stopped
+            FILE* in = fopen(port_menu_restore_path, "rb");
+            FILE* out = in && sched_parked ? fopen(DIR "/save/GameData.bin", "wb") : 0;
+            if (out) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) fwrite(b, 1, n, out); fclose(out); }
+            if (in) fclose(in);
+            msr_receipt("quit: save backup %s %s", port_menu_restore_path, out ? "restored" : "NOT restored (the game did not stop)");
         }
     }
     port_menu_clocks_restore();

@@ -99,7 +99,7 @@ memory layout is not).
    SM3DL-nx needs a 512 MiB memory window inside that game's address space; if it says it could not
    reserve it, open the homebrew menu through a different (full, 64-bit) game.
 
-Saves are kept in `sdmc:/switch/sm3dl/save/` (a copy goes to `save_backups/` at every start, the last five kept), Mii files in `save_ext7/`, the StreetPass box in
+Saves are kept in `sdmc:/switch/sm3dl/save/` (a copy goes to `save_backups/` at every start, the last five kept; the port menu's "Restore save backup" puts one back and closes SM3DL-nx), Mii files in `save_ext7/`, the StreetPass box in
 `save_cec/` (made when you choose Activate; nothing is ever exchanged with other consoles, it only
 keeps the game from asking again at every start).
 
@@ -118,7 +118,7 @@ shown.
 | ZL | Single screen: touches where the pointer is |
 | Minus (tap) | Single screen: pauses (the game's Start); otherwise Select |
 | Right stick click | Other layouts with the stick camera off: the next screen layout (when no 3DS button is mapped to it) |
-| Both sticks pressed in | Picture of the screen, saved to the run's log folder |
+| Both sticks pressed in | Picture of the screen into the Switch's Album (without the frame counter or the port menu) |
 | L + R + plus + minus | Quit (back to the homebrew menu) |
 
 ## Building
