@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <time.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <switch.h>
@@ -652,7 +653,7 @@ static void present(void) {
             dkCmdBufBlitImage(g_cmd, &hbv, &hbs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
         } else dkCmdBufBlitImage(g_cmd, &sv[1], &bs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
     }
-    int hud = g_set.layout == LAYOUT_TOP_ONLY && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;
+    int hud = g_set.layout == LAYOUT_TOP_ONLY && g_set.hud && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;   // the corner HUD (port menu)
     if (hud || (br.w && g_ptr_view)) {
         // single-screen mode: the course HUD's pieces of the bottom screen over the top one: the bar
         // (course name, star medals, lives) at 1.5x in the middle of the top edge, between the top
@@ -1201,18 +1202,45 @@ int main(int argc, char** argv) {
     {   // the game's 512 MiB window first, before any thread starts: it has to fit in the stack region
         // of the game the homebrew menu was opened through, which is not always so
         int msr_mem_init(void);
-        if (!msr_mem_init()) {
-            ErrorApplicationConfig ec;
-            errorApplicationCreate(&ec, "SM3DL-nx could not get the memory it needs.",
-                                   "SM3DL-nx could not reserve its 512 MiB game memory window.\n\n"
-                                   "Open the homebrew menu through a different game (hold R while starting a full game, "
-                                   "not an applet) and start SM3DL-nx again.");
-            errorApplicationShow(&ec);
+        if (!msr_mem_init()) {   // a plain text screen (no system dialog), + to go back
+            consoleInit(NULL);
+            printf("\n  SM3DL-nx could not reserve its 512 MiB game memory window.\n\n"
+                   "  Open the homebrew menu through a different game (hold R while\n"
+                   "  starting a full game) and start SM3DL-nx again.\n\n"
+                   "  Press + to go back to the homebrew menu.\n");
+            consoleUpdate(NULL);
+            PadState p; padConfigureInput(8, HidNpadStyleSet_NpadStandard); padInitializeAny(&p);
+            for (int i = 0; i < 60 * 60 && appletMainLoop(); i++) {
+                padUpdate(&p);
+                if (padGetButtonsDown(&p) & HidNpadButton_Plus) break;
+                consoleUpdate(NULL);
+            }
+            consoleExit(NULL);
             return 1;
         }
     }
     appletLockExit();
     mkdir(DIR, 0777);
+    {   // a copy of the save at every start (save_backups/, the last five kept)
+        FILE* in = fopen(DIR "/save/GameData.bin", "rb");
+        if (in) {
+            mkdir(DIR "/save_backups", 0777);
+            time_t tt = time(0); struct tm* lt = localtime(&tt);
+            char name[200];
+            snprintf(name, sizeof name, DIR "/save_backups/GameData-%04d%02d%02d-%02d%02d%02d.bin", lt->tm_year + 1900, lt->tm_mon + 1, lt->tm_mday, lt->tm_hour, lt->tm_min, lt->tm_sec);
+            FILE* out = fopen(name, "wb");
+            if (out) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) fwrite(b, 1, n, out); fclose(out); }
+            fclose(in);
+            DirHandle* d = opendir(DIR "/save_backups");   // the oldest beyond five go
+            if (d) {
+                char names[64][64]; int nn = 0; struct dirent* e;
+                while ((e = readdir(d)) && nn < 64) if (!strncmp(e->d_name, "GameData-", 9)) snprintf(names[nn++], 64, "%s", e->d_name);
+                closedir(d);
+                for (int a = 0; a < nn; a++) for (int b2 = a + 1; b2 < nn; b2++) if (strcmp(names[a], names[b2]) > 0) { char t[64]; memcpy(t, names[a], 64); memcpy(names[a], names[b2], 64); memcpy(names[b2], t, 64); }
+                for (int a = 0; a + 5 < nn; a++) { char p2[200]; snprintf(p2, sizeof p2, DIR "/save_backups/%s", names[a]); remove(p2); }
+            }
+        }
+    }
     struct stat st;
     msr_full_log = stat(DIR "/fulllog", &st) == 0;   // create this file to get the detailed msr.log
     g_debug = stat(DIR "/debug", &st) == 0;          // create this file for test runs: pictures every 30 s, renderer dumps
