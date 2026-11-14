@@ -1061,7 +1061,16 @@ static void input_poll(void) {
         HidSixAxisSensorHandle h = padIsHandheld(&g_pad) ? hh : (style & HidNpadStyleTag_NpadFullKey) ? full : dual[1];
         if (g_set.motion && !g_menu_open && hidGetSixAxisSensorStates(h, &st, 1)) {
             float inv = g_set.motion == 2 ? -1.f : 1.f;
+            // sensitivity (port menu: Low 0.3, Medium 0.6, High 1.0, the 3DS's own scale) and a dead
+            // zone of 2 degrees a second: a Switch moves in the hands far more than a 3DS (user: "far
+            // too sensitive" at 1.0)
+            static const float k_sens[3] = {0.3f, 0.6f, 1.0f};
+            float sens = k_sens[g_set.motion_sens < 3 ? g_set.motion_sens : 0];
             float dps[3] = {st.angular_velocity.x * 360.f * inv, st.angular_velocity.y * 360.f * inv, st.angular_velocity.z * 360.f};
+            for (int k = 0; k < 3; k++) {
+                float a = fabsf(dps[k]);
+                dps[k] = a < 2.f ? 0.f : (dps[k] > 0 ? a - 2.f : 2.f - a) * sens;
+            }
             float g[3] = {st.acceleration.x, st.acceleration.y, st.acceleration.z};
             for (int k = 0; k < 3; k++) {
                 float r = dps[k] * 9.2f, a = g[k] * 512.f;

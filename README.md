@@ -29,11 +29,11 @@ with deko3d. You need your own copy of the game.
 | Widescreen | Single-screen layout: 16:9 (port menu, on by default). The game's world camera itself is made 16/15 wider, so the extra width is really drawn and nothing at the new edges is culled (the title screen's birds); the 2D interface and the other cameras' pictures are fitted in unstretched |
 | Smooth edges | FXAA on the top screen's picture (port menu, on by default); textures get mip levels (made on the GPU) where the game samples with them, against shimmer on distant floors |
 | Sharp menus | In single-screen mode the bottom screen (file select, pause menu, dialogs) is shown from the 3D screen's large picture |
-| Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted) |
-| Rumble | On damage, a life lost, ground pounds, breaking blocks, explosions, stomps and kicked shells, while you are playing (port menu) |
+| Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted; sensitivity Low by default, Medium, High = the 3DS's own scale; small turns under 2 degrees a second are ignored) |
+| Rumble | From the game's sounds, while you are playing (port menu): damage, a life lost, ground pounds, breaking blocks and boards, explosions, stomping several enemies in a row, kicked shells. A single stomp does not rumble (enemies' sounds are played another way) |
 | Camera | The right stick turns the course camera: left and right like the D-pad does, as far as the stick is tilted; up and down raise or lower it around Mario (up to 40 degrees). Let go and it eases back to the game's own view (port menu, Controls: on or off, direction reversible) |
 | HOME menu | The game is suspended while away and continues as before |
-| Miis | With the system Mii Data archive supplied (Install, step 4) the game sets up Miis (11 returns to course selection tried on the console without a problem; it crashed there before the 3D buttons fix). Without it Miis are off and the "no Mii characters" notice is skipped |
+| Miis | With the system Mii Data archive supplied (Install, step 4) the game sets up Miis (no crash in 11 returns to course selection), but the file select's Mii head is drawn wrong (dark, striped): open. Without the archive Miis are off and the "no Mii characters" notice is skipped |
 
 Known issues:
 

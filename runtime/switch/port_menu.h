@@ -29,6 +29,7 @@ typedef struct {
     int rumble;        // rumble on some sound effects (hle_hid_gsp.c msr_se_played, main_nx.c)
     int cam;           // right stick camera: 0 off, else on (an analog D-pad turn)
     int cam_inv;       // right stick camera reversed
+    int motion_sens;   // motion controls: 0 low, 1 medium, 2 high (the 3DS's own scale)
     int hud;           // single screen: the corner HUD (course name, medals, lives, item box)
     int motion;        // motion controls: 0 off, 1 on, 2 on with pitch and yaw the other way (the controller's motion sensor as the 3DS gyroscope and accelerometer)
     int copies;        // GX copies and transfers: 0 from render target images, 1 through VRAM (dk_pica.c img_source)
