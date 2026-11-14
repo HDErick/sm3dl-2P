@@ -230,6 +230,41 @@ void msr_main_proj_set(int slot, u32 addr) {
     for (int i = 0; i < 16; i++) { u32 w = rd32(addr + 4 * i); memcpy(&msr_main_proj[slot][i], &w, 4); }
     msr_main_proj_seq++;
 }   // widescreen: the top cameras' aspect factor (pre-patches at 0x1E44B4 / 0x1E4614; main_nx.c)
+// Right stick camera, up and down (generate.py 0x140408, once a course frame, r1 the camera's data
+// for this frame, a struct on the game's stack: +0x34 its position, +0x40 the point it looks at,
+// rebuilt every frame): the position is turned about the look-at point around the sideways axis by
+// an angle that grows while the stick is held (up to 60 degrees a second, 40 degrees at most) and
+// eases back to nothing when it is let go, as the game's own sideways turn does. The camera stays
+// between 5 and 80 degrees above the look-at point.
+volatile float msr_cam_stick_y;
+static float g_cam_pitch;   // degrees, + raises the camera
+#include <math.h>
+static float rdf(u32 a) { u32 w = rd32(a); float f; memcpy(&f, &w, 4); return f; }
+static void wrf(u32 a, float f) { u32 w; memcpy(&w, &f, 4); wr32(a, w); }
+void msr_cam_pitch(u32 cam) {
+    extern volatile int msr_cam_mode;
+    float sy = msr_cam_mode ? msr_cam_stick_y : 0.f;
+    if (sy != 0.f) {
+        g_cam_pitch += sy * 2.0f;
+        if (g_cam_pitch > 40.f) g_cam_pitch = 40.f;
+        if (g_cam_pitch < -40.f) g_cam_pitch = -40.f;
+    } else {
+        g_cam_pitch *= 0.85f;
+        if (fabsf(g_cam_pitch) < 0.05f) g_cam_pitch = 0.f;
+    }
+    if (g_cam_pitch == 0.f || cam < 0x08000000u || cam >= 0x18000000u - 0x60u) return;
+    float px = rdf(cam + 0x34), py = rdf(cam + 0x38), pz = rdf(cam + 0x3C);
+    float tx = rdf(cam + 0x40), ty = rdf(cam + 0x44), tz = rdf(cam + 0x48);
+    float dx = px - tx, dy = py - ty, dz = pz - tz;
+    float hor = sqrtf(dx * dx + dz * dz), dist = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (!(dist > 1.f) || !(hor > 0.01f)) return;
+    const float rad = 3.14159265f / 180.f;
+    float elev = atan2f(dy, hor), ne = elev + g_cam_pitch * rad;
+    if (ne < 5.f * rad) ne = elev < 5.f * rad ? elev : 5.f * rad;
+    if (ne > 80.f * rad) ne = elev > 80.f * rad ? elev : 80.f * rad;
+    float k = dist * cosf(ne) / hor;
+    wrf(cam + 0x34, tx + dx * k); wrf(cam + 0x38, ty + dist * sinf(ne)); wrf(cam + 0x3C, tz + dz * k);
+}
 // Right stick camera (generate.py 0x140460): main_nx.c sets the stick (-1..1, reversed already when
 // asked) and the mode (port menu: 0 off, else on). The value F_00140408 eases toward is the turn the
 // camera makes each frame (the D-pad holds it at 30 while pressed; let go, the game's camera swings
@@ -336,7 +371,7 @@ static void probe_script(void) {
     double now = sched_now_ns() / 1e9;
     u32 b = 0;
     s16 cx = 0, cy = 0;
-    float rsx = 0;
+    float rsx = 0, rsy = 0;
     int touch = 0;
     char buf[2048];
     snprintf(buf, sizeof buf, "%s", e);
@@ -353,11 +388,14 @@ static void probe_script(void) {
             if (!strcmp(name, "TOUCHITEM")) { msr_touch_down = 1; msr_touch_x = 160; msr_touch_y = 125; touch = 1; }   // the item box
             if (!strcmp(name, "RSLEFT")) rsx = -1.f;   // the right stick camera (Switch only otherwise)
             if (!strcmp(name, "RSRIGHT")) rsx = 1.f;
+            if (!strcmp(name, "RSUP")) rsy = 1.f;
+            if (!strcmp(name, "RSDOWN")) rsy = -1.f;
         }
     }
     msr_circle_x = cx;
     msr_circle_y = cy;
     msr_cam_stick = rsx;
+    { extern volatile float msr_cam_stick_y; msr_cam_stick_y = rsy; }
     if (getenv("MSR_CAM")) msr_cam_mode = atoi(getenv("MSR_CAM"));
     if (getenv("MSR_ITEM")) msr_cheat_item = atoi(getenv("MSR_ITEM"));
     if (!touch && getenv("MSR_INPUT") && strstr(getenv("MSR_INPUT"), "TOUCHITEM")) msr_touch_down = 0;

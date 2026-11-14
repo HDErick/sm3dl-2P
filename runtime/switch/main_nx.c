@@ -1173,13 +1173,16 @@ static void input_poll(void) {
     }
     {   // Right stick camera (port menu, Controls): the stick's x when the pointer is not showing
         // (os/hle_hid_gsp.c msr_cam_target turns the course camera by it)
-        extern volatile float msr_cam_stick; extern volatile int msr_cam_mode;
+        extern volatile float msr_cam_stick, msr_cam_stick_y; extern volatile int msr_cam_mode;
         HidAnalogStickState rs = padGetStickPos(&g_pad, 1);
-        float fx = rs.x / 32767.0f, a = fabsf(fx), v = 0;
         int ptr = g_set.layout == LAYOUT_TOP_ONLY && msr_now_ns() < g_ptr_until;
-        if (!g_menu_open && !ptr && g_set.cam && a > 0.2f) { v = (a - 0.2f) / 0.8f; v *= v; if (v > 1) v = 1; if (fx < 0) v = -v; }
-        if (g_set.cam_inv) v = -v;
-        msr_cam_stick = v; msr_cam_mode = g_set.cam;
+        float ax[2] = {rs.x / 32767.0f, rs.y / 32767.0f}, v[2] = {0, 0};
+        for (int k = 0; k < 2; k++) {   // x turns, y raises (up) or lowers the camera
+            float a = fabsf(ax[k]);
+            if (!g_menu_open && !ptr && g_set.cam && a > 0.2f) { v[k] = (a - 0.2f) / 0.8f; v[k] *= v[k]; if (v[k] > 1) v[k] = 1; if (ax[k] < 0) v[k] = -v[k]; }
+            if (g_set.cam_inv) v[k] = -v[k];
+        }
+        msr_cam_stick = v[0]; msr_cam_stick_y = v[1]; msr_cam_mode = g_set.cam;
     }
     // Item box (port menu, ZR by default): a tap on the bottom screen's item box, as a finger would,
     // so the stocked item can be used docked or with a layout that hides the bottom screen.

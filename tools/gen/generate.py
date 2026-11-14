@@ -239,7 +239,7 @@ PRE_PATCHES = {
     # (F_002776xx): s0 the angle it turns toward, from the D-pad, +-30 degrees; the camera eases to it
     # and is turned about the player by it) gets the port's own angle added (os/hle_hid_gsp.c
     # msr_cam_target); the camera's reset (F_00140558) starts it over.
-    0x140408: ('push', ['{ extern void msr_course_frame(Cpu*); SYNC_OUT; msr_course_frame(c); }']),
+    0x140408: ('push', ['{ extern void msr_course_frame(Cpu*); extern void msr_cam_pitch(u32); SYNC_OUT; msr_course_frame(c); msr_cam_pitch(r1); }']),
     # the item box HUD just made (F_00158A00: r5, its vtable stored): the item box cheat refills it
     0x158A38: ('str', ['{ extern u32 msr_item_hud; msr_item_hud = r5; }']),
     0x140460: ('vcmp.f32', ['{ extern u32 msr_cam_target(u32); c->vfp.s[0] = msr_cam_target(c->vfp.s[0]); }']),
