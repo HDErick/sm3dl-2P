@@ -42,6 +42,12 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 - RomFS cache: up to the whole RomFS (286 MB of 2343 MB free heap) and, on the Switch, read ahead by a
   low-priority thread from the first read (6.6 s for all of it, console run208); course loads after
   that read nothing from the SD card (file reads 0-1 ms per load window, were 0.5-1.1 s).
+- Performance, measured (runs 211-218, 1-1, automatic resolution off): GPU draw time per 5 s is 2.5 s
+  at 1x, 3.0 s at 2x, 3.5 s at 2.5x: hardly the pixels. At 2.5x and 30 fps: 1.8 s and about 1 late
+  picture per 5 s, against 30-77 at 60 fps: the in-between pictures double the work and run late.
+  Tried without gain: the draws' uniforms through the ring memory instead of inline (no change), GPU
+  sync Lean (no change), and showing every picture one refresh later from a queue (worse: the
+  in-between pictures were still being drawn at their turn, the user saw heavy lag). All reverted.
 - Performance: 2.5x with 60 fps in 1-1 keeps the GPU about 79% busy (draws 70%, VRAM work 9%) with
   8-77 of 295 pictures late per 5 s; the automatic resolution then holds 2.0x. The GPU profile spreads
   the cost over many fragment configurations (the largest 12%).
