@@ -16,11 +16,12 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
   (x scale 2n/(r-l)) read directly by the shader (interp.c pica_vs_reads); all other top draws are
   squeezed as before. Probe: 8.4k world vs 3.2k other draws per second on the title; console runs
   189-191: logo, HUD, map item box and letterbox unchanged, the edge bird drawn.
-- Right stick camera: the course camera's sideways turn (F_00140408: eases its angle toward a target,
-  +-30 degrees from the D-pad, and turns the camera about the player) gets the port's own angle added
-  (pre-patch 0x140460); reset with the camera (0x140558). Port menu Controls: Off / Free (stays, up to
-  90 degrees, 90 degrees a second) / Springs back (60 degrees); reversible; a quick right stick click
-  straightens it. Found by memory diffs on the probe (+30 / -30 with the D-pad held) and a value watch
+- Right stick camera: the course camera's sideways turn (F_00140408 eases a value toward a target,
+  +-30 from the D-pad, and turns the camera by it every frame: a turning speed; let go, the game's
+  camera swings back behind Mario) gets the stick's tilt added (pre-patch 0x140460), together held to
+  the D-pad's 30: an analog D-pad. A first version kept a fixed angle there (Free mode): the camera
+  kept turning and Mario left the picture (user; console runs 205-209). Port menu Controls: on/off,
+  reversible. Found by memory diffs on the probe (+30 / -30 with the D-pad held) and a value watch
   (MSR_WRVAL, the probe's write watch build). Console runs 193, 205.
 - Item box cheat: the box HUD (vtable 0x3C9D48, recorded when F_00158A00 makes it, 0x158A38) is
   refilled on the game's thread (from the camera step, 0x140408) about a second after the item is
@@ -38,6 +39,9 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 - Rumble: the game's sounds match on the probe (SeOjBoardBreak, SePmDamageS, SeOjKickKouraKicked, ...);
   on the console a test rumble (rumble_test file) is sent with result 0. Motion: the accelerometer
   reads 0, 0, -512 (console lying flat) and the game turns both sensors on (receipts).
+- RomFS cache: up to the whole RomFS (286 MB of 2343 MB free heap) and, on the Switch, read ahead by a
+  low-priority thread from the first read (6.6 s for all of it, console run208); course loads after
+  that read nothing from the SD card (file reads 0-1 ms per load window, were 0.5-1.1 s).
 - Performance: 2.5x with 60 fps in 1-1 keeps the GPU about 79% busy (draws 70%, VRAM work 9%) with
   8-77 of 295 pictures late per 5 s; the automatic resolution then holds 2.0x. The GPU profile spreads
   the cost over many fragment configurations (the largest 12%).

@@ -15,6 +15,10 @@
 #endif
 #include "hle.h"
 #include "msr_log.h"
+#ifdef __SWITCH__
+#include <switch.h>
+#include <malloc.h>
+#endif
 
 #define ARCHIVE_SELF_NCCH 0x3u
 #define ARCHIVE_SAVEDATA  0x4u
@@ -256,37 +260,88 @@ static int open_romfs(void) {
 
 // RomFS chunk cache: the game reads its archives in many small pieces (about 16 KB on average),
 // and on the Switch each seek and read on the SD card costs about a millisecond while every game
-// thread waits. The RomFS is read in 256 KB chunks, kept (up to 128 MB) for later reads; the boot-
-// time archives the game loads a second time come from memory then.
+// thread waits. The RomFS is read in 256 KB chunks and kept for later reads, up to the whole RomFS
+// when there is memory for it (on the Switch: what the system says is free, less 384 MB; 128 MB at
+// least). On the Switch a low-priority host thread also reads the rest of the RomFS into it from the
+// first read on (its own file handle; a lock around the table), so even a course's first load comes
+// from memory once it has caught up (about 300 MB, a few seconds of the title screen).
+#include <pthread.h>
 #define RC_SHIFT 18
 #define RC_SIZE (1u << RC_SHIFT)
-#define RC_MAX_BYTES (128u << 20)
 static u8** g_rc;
-static u32 g_rc_chunks, g_rc_bytes;
+static u32 g_rc_chunks, g_rc_bytes, g_rc_max;
 static int g_rc_full;
-static u32 romfs_read(HostFile* f, u64 off, u8* dst, u32 want) {
-    if (!g_rc && !g_rc_full) {
-        g_rc_chunks = (u32)((f->size + RC_SIZE - 1) >> RC_SHIFT);
-        g_rc = (u8**)calloc(g_rc_chunks, sizeof(u8*));
-        if (!g_rc) g_rc_full = 1;
+static pthread_mutex_t g_rc_lock = PTHREAD_MUTEX_INITIALIZER;
+static u64 g_rc_base, g_rc_size;
+// a chunk read into the cache (the lock held by the caller); 0 when it cannot be (cache full)
+static u8* rc_fill(FILE* fp, u32 c) {
+    u64 cstart = (u64)c << RC_SHIFT;
+    u32 clen = g_rc_size - cstart < RC_SIZE ? (u32)(g_rc_size - cstart) : RC_SIZE;
+    if (g_rc_bytes + clen > g_rc_max) { g_rc_full = 1; return 0; }
+    u8* chunk = (u8*)malloc(clen);
+    if (!chunk) { g_rc_full = 1; return 0; }
+    seek64(fp, g_rc_base + cstart);
+    if (fread(chunk, 1, clen, fp) != clen) { free(chunk); return 0; }
+    g_rc[c] = chunk; g_rc_bytes += clen;
+    return chunk;
+}
+#ifdef __SWITCH__
+static void* rc_prefetch(void* arg) {
+    FILE* fp = (FILE*)arg;
+    u64 t0 = msr_now_ns();
+    u32 done = 0;
+    for (u32 c = 0; c < g_rc_chunks && !g_rc_full; c++) {
+        pthread_mutex_lock(&g_rc_lock);
+        if (!g_rc[c] && rc_fill(fp, c)) done++;
+        pthread_mutex_unlock(&g_rc_lock);
+        svcSleepThread(500000);   // half a millisecond between chunks: the game's own reads go first
     }
+    fclose(fp);
+    msr_receipt("fs: RomFS read ahead into memory: %u chunks in %.1f s, cache %u MB%s", done, (msr_now_ns() - t0) / 1e9,
+                g_rc_bytes >> 20, g_rc_full ? " (full)" : "");
+    return 0;
+}
+#endif
+static void rc_init(HostFile* f) {
+    g_rc_base = f->base; g_rc_size = f->size;
+    g_rc_chunks = (u32)((f->size + RC_SIZE - 1) >> RC_SHIFT);
+    g_rc = (u8**)calloc(g_rc_chunks, sizeof(u8*));
+    if (!g_rc) { g_rc_full = 1; return; }
+    u64 want = (u64)g_rc_chunks << RC_SHIFT;
+    g_rc_max = (u32)(want < (512ull << 20) ? want : (512ull << 20));
+#ifdef __SWITCH__
+    // the heap libnx set up at start (all of the application's memory): what malloc has not taken yet
+    extern char* fake_heap_end;
+    struct mallinfo mi = mallinfo();
+    char* brk = (char*)sbrk(0);
+    u64 avail = (u64)(fake_heap_end > brk ? fake_heap_end - brk : 0) + (u64)mi.fordblks;
+    u64 room = avail > (384ull << 20) ? avail - (384ull << 20) : 0;
+    if (room < (128ull << 20)) room = 128ull << 20;
+    if (g_rc_max > room) g_rc_max = (u32)room;
+    msr_receipt("fs: RomFS cache up to %u MB (%llu MB of the heap free)", g_rc_max >> 20, (unsigned long long)(avail >> 20));
+    char path[600];
+    snprintf(path, sizeof path, "%s/romfs.bin", msr_extract_dir);
+    FILE* fp = fopen(path, "rb");
+    if (fp && g_rc_max >= want) {   // all of it fits: read it ahead
+        pthread_t th; pthread_attr_t at;
+        pthread_attr_init(&at);
+        if (pthread_create(&th, &at, rc_prefetch, fp) == 0) pthread_detach(th); else fclose(fp);
+    } else if (fp) fclose(fp);
+#endif
+}
+static u32 romfs_read(HostFile* f, u64 off, u8* dst, u32 want) {
+    if (!g_rc && !g_rc_full) rc_init(f);
     u32 got = 0;
     while (got < want) {
         u64 pos = off + got;
         u32 c = (u32)(pos >> RC_SHIFT), in = (u32)(pos & (RC_SIZE - 1));
         u32 n = RC_SIZE - in < want - got ? RC_SIZE - in : want - got;
+        pthread_mutex_lock(&g_rc_lock);
         u8* chunk = g_rc && c < g_rc_chunks ? g_rc[c] : 0;
-        if (!chunk && g_rc && c < g_rc_chunks && !g_rc_full) {
-            u64 cstart = (u64)c << RC_SHIFT;
-            u32 clen = f->size - cstart < RC_SIZE ? (u32)(f->size - cstart) : RC_SIZE;
-            if (g_rc_bytes + clen <= RC_MAX_BYTES && (chunk = (u8*)malloc(clen))) {
-                seek64(f->fp, f->base + cstart);
-                if (fread(chunk, 1, clen, f->fp) == clen) { g_rc[c] = chunk; g_rc_bytes += clen; }
-                else { free(chunk); chunk = 0; }
-            } else g_rc_full = 1;
-        }
+        if (!chunk && g_rc && c < g_rc_chunks && !g_rc_full) chunk = rc_fill(f->fp, c);
         if (chunk) memcpy(dst + got, chunk + in, n);
-        else {   // not cached (cache full): straight from the file
+        pthread_mutex_unlock(&g_rc_lock);
+        if (!chunk) {   // not cached (cache full): straight from the file
             seek64(f->fp, f->base + pos);
             u32 r = (u32)fread(dst + got, 1, n, f->fp);
             got += r;

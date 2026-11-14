@@ -31,7 +31,7 @@ with deko3d. You need your own copy of the game.
 | Sharp menus | In single-screen mode the bottom screen (file select, pause menu, dialogs) is shown from the 3D screen's large picture |
 | Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted) |
 | Rumble | On damage, a life lost, ground pounds, breaking blocks, explosions, stomps and kicked shells, while you are playing (port menu) |
-| Camera | The right stick turns the course camera around Mario (port menu, Controls: Free keeps it turned, up to 90 degrees either way, until the next course or area; Springs back returns it when you let go; direction reversible); the D-pad's own turn still works |
+| Camera | The right stick turns the course camera like the D-pad does, at a speed that follows the stick's tilt; let go and the game swings it back behind Mario as after the D-pad (port menu, Controls: on or off, direction reversible) |
 | HOME menu | The game is suspended while away and continues as before |
 | Miis | With the system Mii Data archive supplied (Install, step 4) the game sets up Miis (11 returns to course selection tried on the console without a problem; it crashed there before the 3D buttons fix). Without it Miis are off and the "no Mii characters" notice is skipped |
 
@@ -112,12 +112,12 @@ shown.
 | Switch | Does |
 | --- | --- |
 | Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x (2.5x by default), smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: right stick camera, motion, rumble, button mapping) |
-| Right stick | Turns the camera (when the pointer is not showing); a quick click straightens it again |
+| Right stick | Turns the camera (when the pointer is not showing) |
 | ZR | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
 | Right stick held in (half a second) | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it, ZL touches; it goes away 5 s after the last use |
 | ZL | Single screen: touches where the pointer is |
 | Minus (tap) | Single screen: pauses (the game's Start); otherwise Select |
-| Right stick click | With the stick camera on: the camera straight again; otherwise, other layouts: the next screen layout (when no 3DS button is mapped to it) |
+| Right stick click | Other layouts with the stick camera off: the next screen layout (when no 3DS button is mapped to it) |
 | Both sticks pressed in | Picture of the screen, saved to the run's log folder |
 | L + R + plus + minus | Quit (back to the homebrew menu) |
 

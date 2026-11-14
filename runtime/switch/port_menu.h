@@ -27,7 +27,7 @@ typedef struct {
     int wide;          // widescreen (single-screen layout): the top screen 16:9 (dk_pica.c dkr_wide)
     int aa;            // smooth edges: FXAA on the top screen's picture (main_nx.c aa_draw)
     int rumble;        // rumble on some sound effects (hle_hid_gsp.c msr_se_played, main_nx.c)
-    int cam;           // right stick camera: 0 off, 1 free (stays where it is turned), 2 springs back
+    int cam;           // right stick camera: 0 off, else on (an analog D-pad turn)
     int cam_inv;       // right stick camera reversed
     int motion;        // motion controls: 0 off, 1 on, 2 on with pitch and yaw the other way (the controller's motion sensor as the 3DS gyroscope and accelerometer)
     int copies;        // GX copies and transfers: 0 from render target images, 1 through VRAM (dk_pica.c img_source)

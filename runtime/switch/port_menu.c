@@ -290,7 +290,7 @@ static void draw(void) {
         else if (r == ROW_WIDE) { label = "  Widescreen (single screen)"; snprintf(v, sizeof v, "< %s >", g_set.wide ? "On (16:9)" : "Off (5:3)"); }
         else if (r == ROW_AA) { label = "Smooth edges (FXAA)"; snprintf(v, sizeof v, "< %s >", g_set.aa ? "On" : "Off"); }
         else if (r == ROW_MOTION) { static const char* mn[3] = {"Off", "On", "On, inverted"}; label = "Motion controls (tilt)"; snprintf(v, sizeof v, "< %s >", mn[g_set.motion]); }
-        else if (r == ROW_CAM) { static const char* cn[3] = {"Off", "Free (stays turned)", "Springs back"}; label = "Camera on the right stick"; snprintf(v, sizeof v, "< %s >", cn[g_set.cam]); }
+        else if (r == ROW_CAM) { static const char* cn[3] = {"Off", "On", "On"}; label = "Camera on the right stick"; snprintf(v, sizeof v, "< %s >", cn[g_set.cam]); }
         else if (r == ROW_CAM_INV) { label = "  Camera direction"; snprintf(v, sizeof v, "< %s >", g_set.cam_inv ? "Reversed" : "Normal"); }
         else if (r == ROW_RUMBLE) { label = "Rumble"; snprintf(v, sizeof v, "< %s >", g_set.rumble ? "On" : "Off"); }
         else if (r == ROW_CH_LIVES) { label = "Cheat: infinite lives"; snprintf(v, sizeof v, "< %s >", g_set.cheat_lives ? "On" : "Off"); }
@@ -390,7 +390,7 @@ u32 port_menu_input(u64 held) {
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_WIDE) { g_set.wide = !g_set.wide; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_AA) { g_set.aa = !g_set.aa; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_MOTION) { g_set.motion = (g_set.motion + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
-        if ((dx || (down & HidNpadButton_A)) && cur == ROW_CAM) { g_set.cam = (g_set.cam + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_CAM) { g_set.cam = !g_set.cam; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_CAM_INV) { g_set.cam_inv = !g_set.cam_inv; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_RUMBLE) { g_set.rumble = !g_set.rumble; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }

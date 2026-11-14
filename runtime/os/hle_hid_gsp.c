@@ -231,25 +231,22 @@ void msr_main_proj_set(int slot, u32 addr) {
     msr_main_proj_seq++;
 }   // widescreen: the top cameras' aspect factor (pre-patches at 0x1E44B4 / 0x1E4614; main_nx.c)
 // Right stick camera (generate.py 0x140460): main_nx.c sets the stick (-1..1, reversed already when
-// asked) and the mode (port menu: 0 off, 1 free, 2 springs back). Free: the stick turns the camera
-// up to 90 degrees a second, as far as 90 degrees either way, and it stays turned until the camera is
-// reset (a new course or area);
-// springs back: the stick's position is the angle, up to 60 degrees. The D-pad's own turn adds to it.
+// asked) and the mode (port menu: 0 off, else on). The value F_00140408 eases toward is the turn the
+// camera makes each frame (the D-pad holds it at 30 while pressed; let go, the game's camera swings
+// back behind Mario by itself), so the stick works as an analog D-pad: its tilt is the turning
+// speed, up to the D-pad's, and the D-pad and the stick together never turn faster than that.
 volatile float msr_cam_stick;
 volatile int msr_cam_mode;
 static float g_cam_off;
-volatile int msr_cam_recentre;   // a right stick click (port_menu.c): the free camera straight again
+volatile int msr_cam_recentre;   // (kept for the right stick click; the camera recentres by itself)
 u32 msr_cam_target(u32 bits) {
     float t; memcpy(&t, &bits, 4);
-    if (msr_cam_recentre) { msr_cam_recentre = 0; g_cam_off = 0; }
-    float st = msr_cam_stick;
-    if (msr_cam_mode == 1) {   // per game frame (30 a second); held within 90 degrees (the camera has no
-        g_cam_off -= st * 3.0f;  // collision of its own: further round, courses' walls come between)
-        if (g_cam_off > 90.f) g_cam_off = 90.f;
-        if (g_cam_off < -90.f) g_cam_off = -90.f;
-        t += g_cam_off;
+    msr_cam_recentre = 0;
+    if (msr_cam_mode && msr_cam_stick != 0.f) {
+        t -= msr_cam_stick * 30.0f;
+        if (t > 30.f) t = 30.f;
+        if (t < -30.f) t = -30.f;
     }
-    else if (msr_cam_mode == 2) t -= st * 60.0f;
     memcpy(&bits, &t, 4);
     return bits;
 }
