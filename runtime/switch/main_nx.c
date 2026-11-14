@@ -361,7 +361,7 @@ static char g_run_dir[128];
 static DkMemBlock g_out_mem;   // top-screen pictures shown from the scaler's picture, and not
 // ---- automatic resolution (port menu: "Lower it when the GPU is busy") --------------------------
 // Every half second: the share of time the GPU spent on the game's draws and VRAM work (dk_pica.c
-// dkr_busy_ns; in-between frames included). Over 80%, or over 75% with pictures shown late, it
+// dkr_busy_ns; in-between frames included). Over 92%, or over 75% with 3 pictures shown late, it
 // goes down half a step (3x, 2.5x, 2x, 1.5x); it goes back up when the next size up, priced by its
 // pixels, would stay under 65%, and not sooner than 3 s after a change. A step up undone within
 // 5 s doubles that wait (up to 60 s). Never above the menu's resolution. The change itself is
@@ -399,7 +399,7 @@ static void drs_tick(void) {
     static int cur, maxh_was, on_was = -1, over;
     // late pictures with the GPU under 75% busy came from elsewhere (shader compiles, loads): a lower
     // resolution did not help them (runs 107-141), so that rule needs 75% (was 65%)
-    static float k_down = 0.80f, k_late = 0.75f, k_up = 0.65f;
+    static float k_down = 0.92f, k_late = 0.75f, k_up = 0.65f;   // (down was 0.80 before the draws went to the GPU as they come)
     static int read_test;
     if (!read_test) {   // sdmc:/switch/sm3dl/drs_test "down late up" thresholds, for testing the switching
         read_test = 1;
@@ -427,7 +427,7 @@ static void drs_tick(void) {
     unsigned late = g_late_total - late0;
     t0 = now; b0 = dkr_busy_ns; late0 = g_late_total;
     int want = cur;
-    if (busy > k_down || (busy > k_late && late >= 2)) {
+    if (busy > k_down || (busy > k_late && late >= 3)) {
         if (++over >= 1 && cur > 3) want = cur - 1;
     } else {
         over = 0;

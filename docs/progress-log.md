@@ -42,6 +42,12 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 - RomFS cache: up to the whole RomFS (286 MB of 2343 MB free heap) and, on the Switch, read ahead by a
   low-priority thread from the first read (6.6 s for all of it, console run208); course loads after
   that read nothing from the SD card (file reads 0-1 ms per load window, were 0.5-1.1 s).
+- Performance, the cause and the fix (runs 219-222): the renderer handed its recorded draws to the
+  GPU every 256 draws, more than a whole frame (about 120), so the GPU sat idle while the game ran
+  and got the frame and its in-between picture at once at the end: the in-between was late. Now every
+  32 draws or 2 ms. 1-1 at 60 fps, automatic resolution off: 2.5x 1-8 late per 5 s (was 30-77), 3x
+  1-11 (GPU about 90% busy). The automatic resolution now goes down over 92% busy (was 80%) or over
+  75% with 3 late in half a second (was 2); 3x with it on stays at 3x but for a moment.
 - Performance, measured (runs 211-218, 1-1, automatic resolution off): GPU draw time per 5 s is 2.5 s
   at 1x, 3.0 s at 2x, 3.5 s at 2.5x: hardly the pixels. At 2.5x and 30 fps: 1.8 s and about 1 late
   picture per 5 s, against 30-77 at 60 fps: the in-between pictures double the work and run late.

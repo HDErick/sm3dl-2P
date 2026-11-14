@@ -54,6 +54,7 @@ static u8* g_dyn_cpu;
 static DkGpuAddr g_dyn_gpu;
 static u32 g_dyn_pos, g_img_pos, g_tex_pos = SURF_REGION;
 static unsigned g_draws_since_flush;
+static unsigned g_flush_every = 32;   // draws between hand-overs to the GPU (flush_every.txt for tests)
 
 // ---- memory -------------------------------------------------------------------------------------
 
@@ -1568,7 +1569,14 @@ phase_c:
     GPU_WORK();
     if (profd) prof_end(pica_fs_key() ^ (ez ? (1ull << 63) : 0), cs->sw, cs->sh, n);
     if (r[0x113] && ((dm >> 8) & 0xF)) cs->gpu_dirty = 1;
-    if (++g_draws_since_flush >= 256) flush(0);
+    // Hand the recorded draws to the GPU as the game goes (every 32 draws, or 2 ms after the last
+    // hand-over): with 256 a whole frame (about 120 draws) and its in-between picture reached the GPU
+    // in one go at the frame's end, the GPU idle meanwhile, and the in-between picture was late.
+    {
+        static u64 last_flush_ns;
+        u64 now = msr_now_ns();
+        if (++g_draws_since_flush >= g_flush_every || (g_draws_since_flush >= 4 && now - last_flush_ns > 2000000ull)) { flush(0); last_flush_ns = now; }
+    }
     return 1;
 }
 
