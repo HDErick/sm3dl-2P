@@ -644,6 +644,9 @@ void gx_execute(u32 id, u32* d) {
         break;
     case 0x01:  // ProcessCommandList(address, size, flags)
         msr_log("gx: command list %08X size %X", d[0], d[1]);
+#ifndef __SWITCH__
+        { extern u64 sched_now_ns(void); } if (getenv("MSR_CLDUMP") && (d[1] == (u32)strtoul(getenv("MSR_CLDUMP"), 0, 16) || (getenv("MSR_CLDUMP")[0] == 'a' && sched_now_ns() / 1000000000ull >= 30))) { static int n; char nm[32]; snprintf(nm, sizeof nm, "cl_%d.bin", n++); FILE* f = fopen(nm, "wb"); if (f) { fwrite(g_mem + d[0], 1, d[1], f); fclose(f); } }
+#endif
         pica_run_list(d[0], d[1]);
         gsp_interrupt(IRQ_P3D);
         break;

@@ -599,6 +599,7 @@ int pica_world_draw(void) {
 // one draw; 5: part of the way, pica_wide_weight). 0: the rest, fitted in around
 // the centre. (Both rules are TriAevum-Switch's ideas for its 16:9 menus and HUD.)
 float pica_wide_weight;   // class 5: -1 (the clip -y edge) to 1 (the +y edge), 0 the middle
+static u32 msr_tgt_pending_a, msr_tgt_pending_dim;
 int pica_draw_wide_class(int indexed) {
     const u32* r = g_pica.reg;
     u32 n = r[0x228], first = r[0x22A], ib = r[0x227], mode = (r[0x25E] >> 8) & 3;
@@ -706,6 +707,42 @@ static void draw_inner(int indexed) {
         if (s != last) { last = s; msr_log("worldlog: %us world %u other %u", s, w, o); w = o = 0; }
     }
 #endif
+#ifndef __SWITCH__
+    {   // probe (MSR_TGTLOG): each render target as it is first drawn into, and how many draws it got
+        static int tl = -1; if (tl < 0) tl = getenv("MSR_TGTLOG") != 0;
+        if (tl) {
+            static struct { u32 a, dim; unsigned n, planned; } t[48]; static unsigned nt, tick; unsigned i;
+            u32 a2 = r[0x11D] << 3, dim = r[0x11E];
+            for (i = 0; i < nt; i++) if (t[i].a == a2 && t[i].dim == dim) break;
+            if (i == nt && nt < 48) { nt++; t[i].a = a2; t[i].dim = dim; extern u64 sched_now_ns(void);
+                msr_log("tgtlog: new target %08X %ux%u fmt %u depth %08X at %us (%u verts, tex0 %08X %ux%u)", a2, dim & 0x7FF, ((dim >> 12) & 0x3FF) + 1, (r[0x117] >> 16) & 7, r[0x11C] << 3,
+                        (unsigned)(sched_now_ns() / 1000000000ull), r[0x228], r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF); }
+            if (i < nt) t[i].n++;
+            if ((dim & 0x7FF) < 200) {   // a small target (the Mii icons): every draw, and the picture after it
+                static unsigned nd;
+                if (!nd) { void* bt[48]; extern int backtrace(void**, int); int nb = backtrace(bt, 48); extern int main(int, char**);
+                    for (int q = 0; q < nb; q++) msr_log("tgtlog: bt %d: main%+ld", q, (long)((char*)bt[q] - (char*)main)); }
+                if (nd < 60) { nd++;
+                    msr_log("tgtlog: draw %u into %08X: %u verts prim %X idx %d, tex on %X: %08X %ux%u fmt %u | %08X %ux%u fmt %u | %08X fmt %u; blend %08X logic %X alphatest %08X depth %08X mask(0x107) %08X stencil %08X cull %X vp %g %g; fb fmt %08X; tev0 %08X %08X %08X %08X tev1 %08X %08X %08X tev5 %08X %08X %08X",
+                        nd, a2, r[0x228], r[0x25E], indexed, r[0x80] & 7, r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x8E] & 15, r[0x95] << 3, r[0x92] >> 16, r[0x92] & 0x7FF, r[0x96] & 15, r[0x9D] << 3, r[0x9E] & 15,
+                        r[0x101], r[0x102], r[0x104], r[0x107], r[0x107], r[0x105], r[0x40], pica_f24(r[0x41]), pica_f24(r[0x43]), r[0x117],
+                        r[0xC0], r[0xC1], r[0xC2], r[0xC3], r[0xC8], r[0xC9], r[0xCA], r[0xF8], r[0xF9], r[0xFA]); }
+                if ((r[0x80] & 1) && nd <= 60) { char nm[64]; snprintf(nm, sizeof nm, "tex_%02u_%08X_%ux%u_f%u.bin", nd, r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x8E] & 15);
+                    u8* m = pica_ptr(r[0x85] << 3); FILE* f = m ? fopen(nm, "wb") : 0; if (f) { fwrite(m, 1, 16384, f); fclose(f); }
+                    msr_log("tgtlog:   tex0 params %08X lod %08X border %08X; texenv buffer %08X; first uv %g %g", r[0x83], r[0x84], r[0x81], r[0xE0], 0.0, 0.0); }
+                msr_tgt_pending_a = a2; msr_tgt_pending_dim = dim;
+            }
+            else if (msr_tgt_pending_a) {   // the next draw elsewhere: the small target is finished for now
+                static unsigned dumps;
+                if (dumps < 12) { char nm[64]; snprintf(nm, sizeof nm, "tgt_%02u_%08X.bin", dumps++, msr_tgt_pending_a);
+                    u8* m = pica_ptr(msr_tgt_pending_a); FILE* f = m ? fopen(nm, "wb") : 0;
+                    if (f) { fwrite(m, 1, (msr_tgt_pending_dim & 0x7FF) * (((msr_tgt_pending_dim >> 12) & 0x3FF) + 1) * 4, f); fclose(f); msr_log("tgtlog: wrote %s", nm); } }
+                msr_tgt_pending_a = 0;
+            }
+            if (++tick % 50000 == 0) for (i = 0; i < nt; i++) msr_log("tgtlog: target %08X %ux%u: %u draws, %u drawn", t[i].a, t[i].dim & 0x7FF, ((t[i].dim >> 12) & 0x3FF) + 1, t[i].n, t[i].planned);
+        }
+    }
+#endif
     u32 n = r[0x228], first = r[0x22A];
     if (n > MAX_DRAW) n = MAX_DRAW;
     g_pica.draws++;
@@ -730,7 +767,7 @@ static void draw_inner(int indexed) {
     if (indexed) g_pica.draws_indexed++;
     g_pica.vertices += n;
     if ((r[0x229] & 3) == 2) g_pica.gs_draws++;
-    { extern int msr_draw_this_frame; if (!msr_draw_this_frame) return; }   // frame not saved: skip the vertex work too
+    { extern int msr_draw_this_frame; if (!msr_draw_this_frame && (r[0x11E] & 0x7FF) == 240) return; }   // frame not saved: skip the vertex work too
     u32 ib = r[0x227];
     u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
     int wide = (ib >> 31) & 1;
@@ -804,12 +841,56 @@ static void draw_inner(int indexed) {
 
 // Immediate mode: attributes written through GPUREG_FIXEDATTRIB_DATA with index 0xF.
 static unsigned g_imm_n;
+#define IMM_KEEP 512
+int pica_draw_no_rec;
+static Vec4 g_imm_in[IMM_KEEP][12];   // the vertices as given, for the GPU renderer (imm_as_arrays)
+// Immediate-mode vertices drawn by the GPU renderer (pica_draw_hook): they are written out as an
+// ordinary vertex buffer of floats, outside the game's memory, the vertex registers point at it for
+// one DRAWARRAYS and are put back. (SM3DL's Mii library draws a Mii's face textures this way; only
+// the reference renderer drew immediate mode, and on the Switch those textures stayed unfilled.)
+#define IMM_VADDR 0x1BFE0000u   // guest window, past the linear heap: physical 0x27FE0000
+static int imm_as_arrays(void) {
+    if (!pica_draw_hook || !g_imm_n || g_imm_n > IMM_KEEP) return 0;
+    static int mapped;
+    if (!mapped) { extern int msr_mem_commit(u32, u32); mapped = msr_mem_commit(IMM_VADDR, 0x20000) ? 1 : -1; }
+    if (mapped < 0) return 0;
+    u32* r = g_pica.reg;
+    u32 count = (r[0x242] & 0xF) + 1;
+    if (count > 12) count = 12;
+    u32 stride = 16 * count;
+    if (g_imm_n * stride > 0x20000) return 0;
+    for (u32 v = 0; v < g_imm_n; v++) memcpy(g_mem + IMM_VADDR + v * stride, g_imm_in[v], stride);
+    static const u16 regs[] = {0x200, 0x201, 0x202, 0x203, 0x204, 0x205, 0x208, 0x20B, 0x20E, 0x211, 0x214, 0x217, 0x21A, 0x21D, 0x220, 0x223, 0x226, 0x228, 0x22A};
+    u32 keep[sizeof regs / sizeof regs[0]];
+    for (unsigned k = 0; k < sizeof regs / sizeof regs[0]; k++) keep[k] = r[regs[k]];
+    r[0x200] = (IMM_VADDR - 0x14000000u + 0x20000000u) >> 3;
+    r[0x201] = 0xFFFFFFFFu;                              // every attribute: 4 floats
+    r[0x202] = 0xFFFFu | ((count - 1) << 28);            // none fixed
+    r[0x203] = 0;
+    r[0x204] = 0x76543210u;
+    r[0x205] = (count << 28) | (stride << 16) | 0xBA98u;
+    for (int l = 1; l < 12; l++) r[0x205 + 3 * l] = 0;
+    r[0x228] = g_imm_n;
+    r[0x22A] = 0;
+    pica_draw_no_rec = 1;
+    int done = pica_draw_hook(0);
+    pica_draw_no_rec = 0;
+    for (unsigned k = 0; k < sizeof regs / sizeof regs[0]; k++) r[regs[k]] = keep[k];
+    if (done) { g_pica.draws++; g_pica.vertices += g_imm_n; }
+    { static unsigned nl; if (nl < 2) { nl++; msr_receipt("gpu: immediate-mode draw, %u vertices of %u attributes into %08X %ux%u fmt %u, tex0 %08X on %X: %s", g_imm_n, count, r[0x11D] << 3, r[0x11E] & 0x7FF, ((r[0x11E] >> 12) & 0x3FF) + 1, (r[0x117] >> 16) & 7, r[0x85] << 3, r[0x80] & 7, done ? "drawn" : "left to the reference renderer"); } }
+    return done;
+}
 static void immediate_vertex(void) {
     Vec4 in[16], o[16];
     memset(in, 0, sizeof in);
     memset(o, 0, sizeof o);
     u32 count = (g_pica.reg[0x242] & 0xF) + 1;
-    for (u32 a = 0; a < count; a++) in[a] = g_pica.immediate[a];
+    {   // attribute a goes to the shader input register the permutation names, as for vertex arrays
+        // (SM3DL's Mii face textures: positions to v0, texture coordinates to v2)
+        u64 perm = (u64)g_pica.reg[0x2BB] | ((u64)g_pica.reg[0x2BC] << 32);
+        for (u32 a = 0; a < count && a < 12; a++) in[(perm >> (4 * a)) & 0xF] = g_pica.immediate[a];
+    }
+    if (g_imm_n < IMM_KEEP) for (u32 a = 0; a < count && a < 12; a++) g_imm_in[g_imm_n][a] = g_pica.immediate[a];
     pica_shader_run(&g_pica.vs, g_pica.reg + 0x2B0, in, o);
     if (g_imm_n < MAX_DRAW) pica_map_outputs(o, &g_verts[g_imm_n++]);
     g_pica.immediate_vertices++;
@@ -818,8 +899,13 @@ static void immediate_vertex(void) {
 static void flush_immediate(void) {
     if (!g_imm_n) return;
     { extern int eye_draw_kind; eye_draw_kind = 2; }
-    if (!pica_plan_draw(g_imm_n)) { g_imm_n = 0; return; }
-    assemble_and_draw(g_verts, g_imm_n);
+    int run_ = pica_plan_draw(g_imm_n);
+    { static unsigned nl; if (nl < 30 && (g_pica.reg[0x11E] & 0x7FF) < 200) { nl++;
+        msr_log("immediate: %u vertices into %08X %ux%u fmt %u, prim %X, run %d; v0 %g %g %g %g v1 %g %g v2 %g %g v3 %g %g color %g %g %g %g", g_imm_n, g_pica.reg[0x11D] << 3, g_pica.reg[0x11E] & 0x7FF, ((g_pica.reg[0x11E] >> 12) & 0x3FF) + 1, (g_pica.reg[0x117] >> 16) & 7, g_pica.reg[0x25E], run_,
+                g_verts[0].pos.x, g_verts[0].pos.y, g_verts[0].pos.z, g_verts[0].pos.w, g_verts[1].pos.x, g_verts[1].pos.y, g_verts[2].pos.x, g_verts[2].pos.y, g_verts[3].pos.x, g_verts[3].pos.y,
+                g_verts[0].color.x, g_verts[0].color.y, g_verts[0].color.z, g_verts[0].color.w); } }
+    if (!run_) { g_imm_n = 0; return; }
+    if (!imm_as_arrays()) assemble_and_draw(g_verts, g_imm_n);
     eye_draw_done();
     g_imm_n = 0;
 }

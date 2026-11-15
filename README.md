@@ -33,7 +33,7 @@ with deko3d. You need your own copy of the game.
 | Rumble | From the game's sounds, while you are playing (port menu): damage, a life lost, ground pounds, breaking blocks and boards, explosions, stomping several enemies in a row, kicked shells. A single stomp does not rumble (enemies' sounds are played another way) |
 | Camera | The right stick turns the course camera: left and right like the D-pad does, as far as the stick is tilted; up and down raise or lower it around Mario (up to 40 degrees). Let go and it eases back to the game's own view (port menu, Controls: on or off, direction reversible) |
 | HOME menu | The game is suspended while away and continues as before |
-| Miis | With the system Mii Data archive supplied (Install, step 4) the game sets up Miis (no crash in 11 returns to course selection), but the file select's Mii head is drawn wrong (dark, striped): open. Without the archive Miis are off and the "no Mii characters" notice is skipped |
+| Miis | With the system Mii Data archive supplied (Install, step 4) the game sets up Miis and the file select shows each file's Mii head (a file made without Mii data gets one of the game's premade Miis). The Mii library draws a Mii's face textures in the GPU's immediate mode, which the Switch renderer now draws too. Without the archive Miis are off and the "no Mii characters" notice is skipped |
 
 Known issues:
 

@@ -1276,7 +1276,8 @@ static int dk_draw_inner(int indexed) {
     extern unsigned interp_win_id, interp_replay_win;
     extern volatile int interp_on;
     int di = interp_draw_index;
-    DrawRec* rec = (interp_on > 0 && di >= 0 && di < NREC) ? &g_drec[di] : 0;
+    extern int pica_draw_no_rec;   // an immediate-mode draw (pica_cmd.c): no draw number of its own, so no record to reuse in an in-between picture
+    DrawRec* rec = (!pica_draw_no_rec && interp_on > 0 && di >= 0 && di < NREC) ? &g_drec[di] : 0;
     u32 key = draw_key(r);
     int reuse = interp_replaying && rec && rec->ok && rec->key == key && rec->n == n && rec->win == interp_replay_win && g_dyn_epoch - rec->epoch < DYN_SEGS - 1;
     if (interp_replaying) { if (reuse) dkr_rec_hits++; else dkr_rec_miss++; }

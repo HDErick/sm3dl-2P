@@ -493,7 +493,7 @@ int msr_draw_this_frame = 1;
 unsigned msr_skipped_triangles;
 
 void pica_draw_triangles(const PicaVertex* v, unsigned count) {
-    if (!msr_draw_this_frame) { msr_skipped_triangles += count / 3; return; }
+    if (!msr_draw_this_frame && (g_pica.reg[0x11E] & 0x7FF) == 240) { msr_skipped_triangles += count / 3; return; }   // (a picture drawn once into a texture, the Mii icons, is drawn in any frame)
     static unsigned logged;
     unsigned f0 = g_st_frag, a0 = g_st_alpha, d0 = g_st_depth, w0 = g_st_written;
     void draw_body(const PicaVertex* v, unsigned count);
@@ -507,7 +507,7 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
             msr_log("pixwatch:   v%u pos %g %g %g %g uv %g %g col %g %g %g %g", k, v[k].pos.x, v[k].pos.y, v[k].pos.z, v[k].pos.w, v[k].uv0[0], v[k].uv0[1], v[k].color.x, v[k].color.y, v[k].color.z, v[k].color.w);
     }
     extern u64 sched_now_ns(void);
-    if (getenv("MSR_DRAWLOG") && logged < 4000 && sched_now_ns() / 1000000000ull >= (u64)atoi(getenv("MSR_DRAWLOG"))) {
+    if (getenv("MSR_DRAWLOG") && logged < 4000 && sched_now_ns() / 1000000000ull >= (u64)atoi(getenv("MSR_DRAWLOG")) && (!getenv("MSR_DRAWSMALL") || (g_pica.reg[0x11E] & 0x7FF) < 200)) {
         logged++;
         const u32* r = g_pica.reg;
         msr_log("raster: target %08X %ux%u fmt %u, %u tris, frags %u alpha-fail %u depth-fail %u written %u, tex %X fmts %X/%X/%X, light %u",
