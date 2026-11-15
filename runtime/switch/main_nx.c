@@ -352,6 +352,9 @@ static unsigned g_hires_shown, g_native_shown, g_interp_shown, g_interp_late;
 
 static unsigned g_distinct;   // different top-screen pictures shown (the frame counter)
 static unsigned g_pace_n, g_pace_late;
+static unsigned long long g_start_ns;
+static int g_last_kind;
+unsigned msr_frame_ms[4];
 static double g_pace_sum, g_pace_sq;
 // A picture of the whole Switch output (scaler, HUD and all) as tNNN_screen.png: with each automatic
 // pair of pictures, and on both sticks pressed in together.
@@ -528,6 +531,11 @@ static void present(void) {
     // right after a new picture is latched, so the GPU has a whole frame for both.
     u32 top_addr = msr_fb[0].left, bot_addr = msr_fb[1].left;
     int back = 0;
+    g_last_kind = 0;
+    {   // how long each of the game's frames took (top-screen swap to swap), the last four
+        static unsigned sw; static unsigned long long at; extern unsigned msr_frame_ms[4];
+        if (msr_fb[0].swaps != sw) { unsigned long long t = msr_now_ns(); if (at) { msr_frame_ms[3] = msr_frame_ms[2]; msr_frame_ms[2] = msr_frame_ms[1]; msr_frame_ms[1] = msr_frame_ms[0]; msr_frame_ms[0] = (unsigned)((t - at) / 1000000ull); } at = t; sw = msr_fb[0].swaps; }
+    }
     if (fresh && msr_fb[0].swaps != seen_top_swaps && g_gpu_render && g_set.fps60) {
         static u32 cur_left;
         int is_new = msr_fb[0].left != cur_left;
@@ -537,6 +545,7 @@ static void present(void) {
         if (is_new) {
             u32 ia = dkr_interp_take(cur_left, &ready);
             if (ia) { top_addr = ia; g_interp_shown++; if (!ready) g_interp_late++; }
+            g_last_kind = ia ? 1 : 2;   // 1 an in-between picture is shown now, 2 a new frame with none
         }
     }
     if (fresh) {   // a different top-screen picture than the last one shown: the frame counter and pacing
@@ -548,7 +557,15 @@ static void present(void) {
             if (prev) {
                 double ms = (now - prev) / 1e6;
                 g_pace_n++; g_pace_sum += ms; g_pace_sq += ms * ms;
-                if (ms > (g_set.fps60 ? 22.0 : 38.0)) { g_pace_late++; g_late_total++; }
+                if (ms > (g_set.fps60 ? 22.0 : 38.0)) {
+                    g_pace_late++; g_late_total++;
+                    // each late picture, for the stutter hunt: what was shown late, and the game's last frame times
+                    static unsigned nl;
+                    if (nl < 150) { nl++; extern unsigned msr_frame_ms[4];
+                        msr_receipt("late: %.1f ms since the last picture, at %.1f s: %s; the game's last frames took %u %u %u %u ms", ms, (now - g_start_ns) / 1e9,
+                                    g_last_kind == 1 ? "an in-between picture" : g_last_kind == 2 ? "a frame without its in-between picture" : "a frame after its in-between picture",
+                                    msr_frame_ms[0], msr_frame_ms[1], msr_frame_ms[2], msr_frame_ms[3]); }
+                }
             }
             prev = now;
             last_top = top_addr;
@@ -996,7 +1013,6 @@ static void clocks(u32* cpu, u32* gpu, u32* mem) {
         pcvGetClockRate(PcvModule_EMC, mem);
     }
 }
-static unsigned long long g_start_ns;
 static UEvent g_shown_ev;
 // The display's refreshes, for the VBlank lock (hle_hid_gsp.c): a thread waits on the display's
 // vsync event and notes the time. vsync_lock_off.txt in the game folder turns the lock off.

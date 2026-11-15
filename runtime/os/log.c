@@ -31,6 +31,59 @@ void msr_log(const char* fmt, ...) {
     va_end(ap);
 }
 
+#ifdef __SWITCH__
+// The Switch: receipt lines are written by a thread of their own. Each line was written and flushed
+// to the SD card by whoever logged it, and the report every 5 s (some 30 lines) held the game up for
+// 100 to 125 ms each time: a freeze every 5 seconds in play (user, 11-15: "significant stuttering").
+#include <pthread.h>
+#include <unistd.h>
+static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
+static char* q_buf;
+static size_t q_len, q_cap;
+static pthread_t q_th;
+static int q_started;
+static volatile int q_stop;
+static void q_write(void) {
+    pthread_mutex_lock(&q_lock);
+    char* b = q_buf; size_t n = q_len;
+    q_buf = 0; q_len = q_cap = 0;
+    pthread_mutex_unlock(&q_lock);
+    if (!b) return;
+    if (g_receipt) { fwrite(b, 1, n, g_receipt); fflush(g_receipt); }
+    fwrite(b, 1, n, stdout); fflush(stdout);
+    if (g_log) { fwrite(b, 1, n, g_log); fflush(g_log); }
+    free(b);
+}
+static void* q_main(void* arg) {
+    (void)arg;
+    while (!q_stop) { usleep(200000); q_write(); }
+    return 0;
+}
+static void q_finish(void) {
+    if (q_started) { q_stop = 1; pthread_join(q_th, 0); q_started = 0; q_stop = 0; }
+    q_write();
+}
+void msr_receipt(const char* fmt, ...) {
+    char line[1536];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    if (n > (int)sizeof line - 2) n = (int)sizeof line - 2;
+    line[n++] = '\n';
+    pthread_mutex_lock(&q_lock);
+    if (q_len + (size_t)n > q_cap && q_cap < (4u << 20)) {
+        size_t nc = q_cap ? q_cap * 2 : 16384;
+        while (nc < q_len + (size_t)n) nc *= 2;
+        char* nb = (char*)realloc(q_buf, nc);
+        if (nb) { q_buf = nb; q_cap = nc; }
+    }
+    if (q_len + (size_t)n <= q_cap) { memcpy(q_buf + q_len, line, (size_t)n); q_len += (size_t)n; }
+    if (!q_started) q_started = pthread_create(&q_th, 0, q_main, 0) == 0;
+    pthread_mutex_unlock(&q_lock);
+}
+#else
 void msr_receipt(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -43,6 +96,7 @@ void msr_receipt(const char* fmt, ...) {
     vlog(g_log, fmt, ap);
     va_end(ap);
 }
+#endif
 
 void msr_dump_state(Cpu* c);
 void msr_dump_trace(void);
@@ -56,6 +110,9 @@ void msr_fatal(Cpu* c, const char* why) {
 }
 
 void msr_log_close(void) {
+#ifdef __SWITCH__
+    q_finish();
+#endif
     if (g_log) fclose(g_log);
     if (g_receipt) fclose(g_receipt);
     g_log = g_receipt = 0;
