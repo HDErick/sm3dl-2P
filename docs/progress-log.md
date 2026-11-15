@@ -7,6 +7,27 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-16 (night): the hunt for "shimmer while scrolling" (World 1-2)
+
+- User: noticeable shimmer only while the picture scrolls, easiest to see in 1-2; 30 fps, FXAA off and
+  2x/3x did not change it. Not reproduced yet. What was measured on the console, from lossless bursts
+  of consecutive output pictures (new: burst.txt, below) at the start of 1-2 and further in:
+  the scroll is even from picture to picture (6.2 6.1 6.2 6.2 6.4 ... px, in-between pictures at the
+  halfway place), brightness and detail do not alternate between real and in-between pictures, walls
+  and floor laid over each other after the scroll differ by under 1 level (no texture crawl; the HD
+  textures are magnified there, so "Smooth textures" changes nothing in those places), no draw stays
+  behind unblended, and every picture is on screen for exactly one refresh, handed over 3.3 ms after
+  it (new "display:" line in the report). The yellow floor marks in 1-2 are the texture, the same in
+  every picture; the game uses no depth offset (scale -1, offset 0 everywhere).
+- Found on the way: in-between pictures were left out in ordinary play when many new things came
+  into view at once (92 draws, 48 blending, 40 new: under the 60% rule), a 33 ms hitch every few
+  seconds of running. Draws without a partner are only drawn as in B, so the rule is 35% now; the
+  left-out frames that remain are pipes, course starts and loads. Each one is in the receipt.
+- burst.txt "T N" in the game folder: N consecutive output pictures (rows 120-599, raw BGRA rows
+  bottom to top) from T s, or with T < 0 at each press of the right stick alone (four a run).
+- Port menu: Smooth textures (mip levels and anisotropy for the 3D scene's textures the game samples
+  without mips), on by default; same GPU time in the runs compared.
+
 ## 2026-11-14 (night): birds, right stick camera, item box, Miis, 3D guide, rumble and motion
 
 - Title birds popping in and out (user screenshots): they sit at the widescreen edges, which the game

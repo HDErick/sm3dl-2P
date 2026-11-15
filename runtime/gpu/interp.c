@@ -454,7 +454,15 @@ static void run_pending(void) {
         // order each frame, World 2-2's fireflies) are drawn as in B and still count as present: the
         // frame is left out when draws with no partner at all dominate (a scene change) or under a
         // fifth blend. At a camera cut every pair is far, nothing blends, and the picture is B's.
-        if ((m + g_far) * 10 < n * 6 || m * 10 < n * 2) { interp_cuts++; interp_cut_draws += n; interp_cut_nosig += g_nosig; interp_cut_far += g_far; interp_cut_sigfar += g_sigfar; return; }
+        if ((m + g_far) * 100 < n * 35 || m * 10 < n * 2) {
+            static unsigned nlog;
+            if (nlog++ < 60) msr_receipt("in-between left out: %u draws (the frame before: %u), %u with a partner, %u too different, %u with no same draw in reach (%u with one further away)", n, g_set[g_pa].n, m, g_far, g_nosig, g_sigfar);
+        }
+        // (Was 60% present: in play, a frame where many new things come into view at once, a new
+        // area's objects or a burst of effects, was left out with half its draws blending fine, and
+        // the picture stood for two refreshes: a hitch every few seconds while running, 1-2. Draws
+        // with no partner are only drawn as in B; 35% now.)
+        if ((m + g_far) * 100 < n * 35 || m * 10 < n * 2) { interp_cuts++; interp_cut_draws += n; interp_cut_nosig += g_nosig; interp_cut_far += g_far; interp_cut_sigfar += g_sigfar; return; }
     }
     static Pica* live;
     static float (*live_lut)[256][2];

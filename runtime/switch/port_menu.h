@@ -30,6 +30,7 @@ typedef struct {
     int cam;           // right stick camera: 0 off, else on (an analog D-pad turn)
     int cam_inv;       // right stick camera reversed
     int motion_sens;   // motion controls: 0 low, 1 medium, 2 high (the 3DS's own scale)
+    int smooth_tex;    // smooth textures: mip levels and anisotropic filtering for the 3D scene at more than 1x
     int scheme;        // control scheme: 0 the 3DS's own (and the button mapping below), 1 Nintendo Switch style
     int hud;           // single screen: the corner HUD (course name, medals, lives, item box)
     int motion;        // motion controls: 0 off, 1 on, 2 on with pitch and yaw the other way (the controller's motion sensor as the 3DS gyroscope and accelerometer)

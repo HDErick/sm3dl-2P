@@ -340,6 +340,7 @@ void dkr_gpu_times(unsigned* draw_ms, unsigned* vram_ms, unsigned* other_ms) {
 // receipt gets the costliest fragment configurations and render target sizes. The barriers make the
 // sum larger than normal; the shares are what counts.
 #define PROF_MAX 20000
+volatile int dkr_smooth_tex = 1;   // main_nx.c: the port menu's Smooth textures
 float dkr_aniso = 4.0f;   // HD replacements' anisotropic filtering (gpu_aniso.txt for tests)
 unsigned g_main_cam_draws, g_other_draws, g_full_draws, g_corner_draws;
 volatile int dkr_wide_corners = 1;   // widescreen: the game's corner HUD kept at the wider picture's edges (port menu)   // widescreen: top draws matched to a main camera, and the rest
@@ -1413,6 +1414,18 @@ static int dk_draw_inner(int indexed) {
                     smp.mipFilter = (par >> 24) & 1 ? DkMipFilter_Linear : DkMipFilter_Nearest;
                     smp.lodClampMax = (float)maxl;
                 }
+            }
+            // Smooth textures (port menu, on by default): at more than the 3DS's resolution a texture
+            // the game samples without mip levels (most of them: brick walls, tiled floors) is far
+            // finer than the pixels it lands on in the distance, and its pattern crawls and sparkles
+            // as the picture scrolls (user, 11-16: "shimmer only when the game is scrolling", World
+            // 1-2). Every texture here has a full mip chain already; the 3D scene's draws (depth
+            // tested, into the enlarged picture, sampled with a linear filter) use up to four of its
+            // smaller levels, with some anisotropy so floors seen at a slant stay sharp.
+            if (dkr_smooth_tex && !tex_mip[u] && cs->scaled && (r[0x107] & 1) && ((par >> 2) & 1) && smp.mipFilter == DkMipFilter_None) {
+                smp.mipFilter = DkMipFilter_Linear;
+                smp.lodClampMax = 4.0f;
+                smp.maxAnisotropy = dkr_aniso;
             }
             if (tex_mip[u] && !(g_dbgsw & 1024)) {   // HD replacement: trilinear and some anisotropy for its larger levels
                 smp.minFilter = DkFilter_Linear;

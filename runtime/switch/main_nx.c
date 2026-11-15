@@ -359,6 +359,12 @@ static double g_pace_sum, g_pace_sq;
 // A picture of the whole Switch output (scaler, HUD and all) as tNNN_screen.png: with each automatic
 // pair of pictures, and on both sticks pressed in together.
 static int g_out_shot;
+static volatile unsigned g_vsync_count;   // the display's refreshes (vsync_thread)
+// each output picture's place among the display's refreshes: how many refreshes after the one before it
+// (1 at 60 pictures a second: 0 or 2 is a picture shown for no or two refreshes), and how long after a refresh it was handed over
+static unsigned g_step_hist[5], g_phase_n; static double g_phase_sum, g_phase_max, g_phase_min = 1e9;
+#define BURST_ROWS 480u
+static u8* g_burst; static volatile int g_burst_go; static int g_burst_n, g_burst_on, g_burst_want, g_burst_files;
 static char g_out_shot_tag[48];
 static char g_run_dir[128];
 static DkMemBlock g_out_mem;   // top-screen pictures shown from the scaler's picture, and not
@@ -507,6 +513,7 @@ static int bottom_hires(u32 addr, DkImage** img, u32* w, u32* h) {
 static void present(void) {
     if (g_gpu_render) dkr_frame_end();
     load_watch();
+    { extern volatile int dkr_smooth_tex; dkr_smooth_tex = g_set.smooth_tex; }
     { extern volatile int dkr_wide; extern float msr_wide_cull_k; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; msr_wide_cull_k = dkr_wide ? 16.f / 15.f : 1.f; }   // widescreen: the world camera 16/15 wider (os/hle_hid_gsp.c), other top draws squeezed (dk_pica.c)
     if (g_gpu_render) drs_tick();
     port_menu_cheats_apply();   // the cheats, once per refresh
@@ -768,6 +775,18 @@ static void present(void) {
         }
         dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);   // before the blits that follow
     }
+    {   // burst.txt "T N" in the game folder: N consecutive output pictures (24 at most), rows 120 to 599, as
+        // burst.raw in the run folder: from T seconds after the start, or, with T below 0, each time the
+        // right stick is pressed in alone (burst.raw, burst1.raw, ... four a run). For looking at what
+        // the display is given picture by picture (flicker, shimmer), which the console's 30 fps video hides.
+        static int bst = -1; static float bt; static int bn;
+        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { if (fscanf(f, "%f %d", &bt, &bn) == 2 && bn > 0) { if (bn > 24) bn = 24; bst = 1; } fclose(f); } }
+        if (bst == 1 && !g_burst_want && g_burst_files < 4 && !g_out_shot && (bt < 0 ? g_burst_go : (msr_now_ns() - g_start_ns) / 1e9 >= bt)) {
+            if (!g_burst) g_burst = malloc((size_t)bn * BURST_ROWS * FB_W * 4);
+            if (g_burst && g_burst_n < bn) { g_out_shot = 1; g_burst_on = 1; }
+            else { g_burst_want = g_burst ? bn : 0; g_burst_go = 0; if (bt >= 0 || !g_burst) bst = 2; }
+        }
+    }
     if (g_out_shot == 1) {   // the output into memory the CPU reads after the wait below, before the frame counter and the port menu go on it
         if (!g_out_mem) {
             DkMemBlockMaker mm;
@@ -829,10 +848,36 @@ static void present(void) {
     dkQueueSubmitCommands(g_pqueue, dkCmdBufFinishList(g_cmd));
     dkQueueSignalFence(g_pqueue, &done, false);
     dkQueuePresentImage(g_pqueue, g_swap, slot);
+    {   extern volatile unsigned long long msr_display_vsync_ns;
+        static unsigned last_c; static int have;
+        unsigned c = g_vsync_count; unsigned long long vs = msr_display_vsync_ns, t = msr_now_ns();
+        if (vs && fresh && !g_menu_open) {
+            if (have) { unsigned st = c - last_c; g_step_hist[st > 4 ? 4 : st]++; }
+            double ph = (t - vs) / 1e6; g_phase_n++; g_phase_sum += ph; if (ph > g_phase_max) g_phase_max = ph; if (ph < g_phase_min) g_phase_min = ph;
+            have = 1; last_c = c;
+        } else have = 0;
+    }
     dkQueueFlush(g_pqueue);
     mutexUnlock(&g_qlock);
     dkFenceWait(&done, -1);
     dkCmdBufClear(g_cmd);
+    if (g_out_shot == 2 && g_burst_on) {
+        g_out_shot = 0; g_burst_on = 0;
+        const u32* src = (const u32*)dkMemBlockGetCpuAddr(g_out_mem);
+        armDCacheFlush((void*)src, FB_W * FB_H * 4);
+        memcpy(g_burst + (size_t)g_burst_n * BURST_ROWS * FB_W * 4, src + (FB_H - BURST_ROWS) / 2 * FB_W, BURST_ROWS * FB_W * 4);
+        g_burst_n++;
+    }
+    if (g_burst_want && g_burst_n >= g_burst_want) {
+        char path[300];
+        if (g_burst_files) snprintf(path, sizeof path, "%s/burst%d.raw", g_run_dir, g_burst_files);
+        else snprintf(path, sizeof path, "%s/burst.raw", g_run_dir);
+        g_burst_files++;
+        FILE* f = fopen(path, "wb");
+        if (f) { fwrite(g_burst, 1, (size_t)g_burst_n * BURST_ROWS * FB_W * 4, f); fclose(f); }
+        msr_receipt("test: %d output pictures saved (burst file %d, %ux%u each, rows bottom to top)", g_burst_n, g_burst_files, FB_W, BURST_ROWS);
+        g_burst_n = 0; g_burst_want = 0;
+    }
     if (g_out_shot == 2) {   // rows bottom to top there (the output is shown upside down)
         g_out_shot = 0;
         const u32* src = (const u32*)dkMemBlockGetCpuAddr(g_out_mem);
@@ -1024,7 +1069,7 @@ static void vsync_thread(void* arg) {
     (void)arg;
     extern volatile unsigned long long msr_display_vsync_ns;
     while (!g_vsync_quit)
-        if (R_SUCCEEDED(eventWait(&g_vsync_ev, 100000000ull))) msr_display_vsync_ns = msr_now_ns();
+        if (R_SUCCEEDED(eventWait(&g_vsync_ev, 100000000ull))) { msr_display_vsync_ns = msr_now_ns(); g_vsync_count++; }
     msr_display_vsync_ns = 0;
 }
 static void vsync_start(void) {
@@ -1199,6 +1244,7 @@ static void input_poll(void) {
         static int was;
         u64 held = padGetButtons(&g_pad);
         int both = (held & HidNpadButton_StickL) && (held & HidNpadButton_StickR);
+        if ((held & HidNpadButton_StickR) && !(held & HidNpadButton_StickL)) g_burst_go = 1;   // (test: burst.txt "-1 N")
         if (both && !was && !g_out_shot) {
             snprintf(g_out_shot_tag, sizeof g_out_shot_tag, "p%03d", (int)((msr_now_ns() - g_start_ns) / 1000000000ull));
             g_out_shot = 1;
@@ -1470,6 +1516,11 @@ int main(int argc, char** argv) {
                                 msr_vb_n, m, sqrt(v > 0 ? v : 0), msr_vb_late, g_vsync_on ? "on" : "off", msr_vb_phase_err / 1e6 / msr_vb_n);
                     msr_vb_n = msr_vb_late = 0; msr_vb_sum = msr_vb_sq = 0; msr_vb_phase_err = 0;
                 }
+            }
+            if (g_phase_n) {
+                msr_receipt("  display: pictures handed over %.1f ms after a refresh on average (%.1f to %.1f); refreshes between pictures: none %u, one %u, two %u, three %u, more %u",
+                            g_phase_sum / g_phase_n, g_phase_min, g_phase_max, g_step_hist[0], g_step_hist[1], g_step_hist[2], g_step_hist[3], g_step_hist[4]);
+                memset(g_step_hist, 0, sizeof g_step_hist); g_phase_n = 0; g_phase_sum = 0; g_phase_max = 0; g_phase_min = 1e9;
             }
             { extern unsigned long long msr_fs_bytes; static unsigned long long b0;
               if (msr_fs_bytes != b0) { unsigned msr_romfs_cache_mb(void); msr_receipt("  file reads: %.1f MB (RomFS cache %u MB)", (msr_fs_bytes - b0) / 1048576.0, msr_romfs_cache_mb()); } b0 = msr_fs_bytes; }
