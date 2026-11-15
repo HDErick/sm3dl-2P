@@ -341,8 +341,9 @@ void dkr_gpu_times(unsigned* draw_ms, unsigned* vram_ms, unsigned* other_ms) {
 // sum larger than normal; the shares are what counts.
 #define PROF_MAX 20000
 float dkr_aniso = 4.0f;   // HD replacements' anisotropic filtering (gpu_aniso.txt for tests)
-unsigned g_main_cam_draws, g_other_draws, g_full_draws;   // widescreen: top draws matched to a main camera, and the rest
-void dkr_wide_stats(unsigned* m, unsigned* o, unsigned* f) { *m = g_main_cam_draws; *o = g_other_draws; *f = g_full_draws; g_main_cam_draws = g_other_draws = g_full_draws = 0; }
+unsigned g_main_cam_draws, g_other_draws, g_full_draws, g_corner_draws;
+volatile int dkr_wide_corners = 1;   // widescreen: the game's corner HUD kept at the wider picture's edges (port menu)   // widescreen: top draws matched to a main camera, and the rest
+void dkr_wide_stats(unsigned* m, unsigned* o, unsigned* f, unsigned* cn) { *m = g_main_cam_draws; *o = g_other_draws; *f = g_full_draws; *cn = g_corner_draws; g_main_cam_draws = g_other_draws = g_full_draws = g_corner_draws = 0; }
 volatile int dkr_wide;    // widescreen on (main_nx.c: the single-screen layout and the port menu's Widescreen)
 extern int interp_replaying;
 static DkMemBlock g_prof_mem;
@@ -1437,6 +1438,7 @@ phase_c:
     // those draws are left alone (the bottom picture is read for the single-screen HUD and menus).
     int wide_top = dkr_wide && cs->w == 240 && cs->h == 400;
     int wide_part;
+    float wide_off = -1.f;   // >= 0: the viewport squeezed along the screen's width, starting here
     {
         float pvh = pica_f24(r[0x43]);
         s32 pvy = (s32)((r[0x68] >> 16) << 22) >> 22;
@@ -1448,9 +1450,11 @@ phase_c:
     // layouts' own cameras, icons) is squeezed in its vertex shader.
     if (wide_top && !wide_part) {
         int pica_world_draw(void);
-        int pica_draw_spans_width(int);
-        if (pica_world_draw()) g_main_cam_draws++;
-        else if (pica_draw_spans_width(indexed)) g_full_draws++;
+        int pica_draw_wide_class(int);
+        int wc = pica_world_draw() ? -1 : pica_draw_wide_class(indexed);
+        if (wc < 0) g_main_cam_draws++;
+        else if (wc == 1) g_full_draws++;
+        else if (wc >= 2 && dkr_wide_corners) { g_corner_draws++; wide_off = wc == 3 ? (float)H * (1.f / 16.f) : 0.f; }   // squeezed by its viewport, from that edge (below)
         else { g_other_draws++; float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); vs.base[1] = (r[0x107] & 1) ? 0 : 1; }
     }
     for (int k = 0; k < 16; k++) {
@@ -1534,9 +1538,14 @@ phase_c:
         vp.near = offset;
         vp.far = offset - scale;
     }
-    if (wide_part) {   // widescreen, part of the screen: squeezed toward the screen's centre along its width (y here)
-        float k = 15.f / 16.f, c = H * 0.5f;
-        vp.y = c + (vp.y - c) * k; vp.height *= k;
+    if (wide_part) wide_off = H * 0.5f * (1.f / 16.f);   // widescreen, part of the screen: squeezed toward the screen's centre along its width (y here)
+    if (wide_off >= 0) {
+        float k = 15.f / 16.f;
+        int pica_world_draw(void);
+        // a small view of one of the widened cameras (the World map's item box item): its place is
+        // squeezed with the 2D interface around it, its width is not (the camera already sees 16/15 wider)
+        if (wide_part && pica_world_draw()) vp.y = wide_off + (vp.y + vp.height * 0.5f) * k - vp.height * 0.5f;
+        else { vp.y = wide_off + vp.y * k; vp.height *= k; }
     }
     if (cs->scaled) {   // the scaler: the same picture on the larger image
         float f = cs->sw / (float)W;
@@ -1547,9 +1556,9 @@ phase_c:
     if (r[0x65] & 3) {
         u32 x0 = r[0x66] & 0x3FF, y0 = (r[0x66] >> 16) & 0x3FF, x1 = r[0x67] & 0x3FF, y1 = (r[0x67] >> 16) & 0x3FF;
         sc = (DkScissor){x0, y0, x1 >= x0 ? x1 - x0 + 1 : 0, y1 >= y0 ? y1 - y0 + 1 : 0};
-        if (wide_part && sc.height) {   // the squeezed viewport's content stays inside it
-            float k = 15.f / 16.f, c = H * 0.5f;
-            float a = c + ((float)sc.y - c) * k, b = c + ((float)(sc.y + sc.height) - c) * k;
+        if (wide_off >= 0 && sc.height) {   // the squeezed viewport's content stays inside it
+            float k = 15.f / 16.f;
+            float a = wide_off + (float)sc.y * k, b = wide_off + (float)(sc.y + sc.height) * k;
             sc.y = (u32)floorf(a); sc.height = (u32)ceilf(b) - sc.y;
         }
         if (cs->scaled) {   // pixel edges at the larger size (1.5x: the start rounds down, the end up)

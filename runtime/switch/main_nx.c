@@ -665,7 +665,7 @@ static void present(void) {
         int np = 0;
         if (hud) {
             pc[np++] = (struct Piece){0, 0, 320, 35, 400, 6, 480, 52.5f, 1};
-            pc[np++] = (struct Piece){86, 54, 148, 148, 1240 - 10 - 118, 86, 118, 118, 2};
+            { extern volatile int dkr_wide, dkr_wide_corners; pc[np++] = (struct Piece){86, 54, 148, 148, (dkr_wide && dkr_wide_corners ? 1280 : 1240) - 10 - 118, 86, 118, 118, 2}; }   // under the timer, which is 40 px further out with the corner HUD at the edges
         } else {
             float px = br.x + g_ptr_x * br.w / 320.0f, py = br.y + g_ptr_y * br.h / 240.0f;
             pc[np++] = (struct Piece){0, 0, 1, 1, px - 30, py - 30, 60, 60, 3};
@@ -1514,7 +1514,7 @@ int main(int argc, char** argv) {
                             g_set.sync == 0 ? "Safe" : g_set.sync == 1 ? "Fewer waits" : "Lean");
                 unsigned dkr_ez_stats(void);
                 msr_receipt("  early depth: %u draws", dkr_ez_stats());
-                { void dkr_wide_stats(unsigned*, unsigned*, unsigned*); unsigned wm, wo, wf; dkr_wide_stats(&wm, &wo, &wf); if (wm || wo || wf) msr_receipt("  widescreen: %u top draws from the world camera, %u others (squeezed), %u across the whole width (not squeezed)", wm, wo, wf); }
+                { void dkr_wide_stats(unsigned*, unsigned*, unsigned*, unsigned*); unsigned wm, wo, wf, wn; dkr_wide_stats(&wm, &wo, &wf, &wn); if (wm || wo || wf) msr_receipt("  widescreen: %u top draws from the world camera, %u others (squeezed), %u across the whole width, %u corner HUD", wm, wo, wf, wn); }
                 void dkr_vram_stats(unsigned* out);
                 unsigned vo[9];
                 dkr_vram_stats(vo);

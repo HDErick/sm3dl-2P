@@ -587,22 +587,20 @@ static void tex_dump(const u32* r) {
 // Widescreen: a draw made with the world camera (its projection's x scale, os/hle_hid_gsp.c
 // msr_wide_world, among the vertex shader's constants); its picture is already 16/15 wider.
 int pica_world_draw(void) {
-    extern volatile float msr_world_xs;
-    int pica_vs_reads(unsigned reg);
-    float xs = msr_world_xs, v = g_pica.vs.f[87].x;   // the game keeps the projection in c86-c89 (c87: clip y)
-    if (xs <= 0.f) return 0;
-    float d = (v < 0 ? -v : v) - xs;
-    if (!(d < xs * 1e-4f && d > -xs * 1e-4f)) return 0;
+    int pica_vs_reads(unsigned reg), msr_world_xs_match(float);
+    if (!msr_world_xs_match(g_pica.vs.f[87].x)) return 0;   // the game keeps the projection in c86-c89 (c87: clip y)
     return pica_vs_reads(87);
 }
-// Widescreen: a 2D draw (no depth test, a few vertices) outside the world camera whose geometry
-// reaches both side edges of the screen (clip y, the screen's width): a fade, a wipe, a backdrop,
-// a bar. Squeezed with the rest of the 2D interface it would leave strips at the wider picture's
-// sides, so it is left to fill the width instead (the rule TriAevum-Switch uses for its fades).
-int pica_draw_spans_width(int indexed) {
+// Widescreen: where a 2D draw (no depth test, up to 64 vertices) outside the world camera sits
+// along the screen's width (clip y). 1: it reaches both side edges with a few vertices (a fade, a
+// wipe, a backdrop, a bar) and fills the wider picture. 2 / 3: all of it is in the outer half on the
+// clip -y / +y side and near that edge (the timer, the coin counter): it keeps its place from that
+// edge of the wider picture, as a widescreen game's corner HUD does. 0: the rest, fitted in around
+// the centre. (Both rules are TriAevum-Switch's ideas for its 16:9 menus and HUD.)
+int pica_draw_wide_class(int indexed) {
     const u32* r = g_pica.reg;
     u32 n = r[0x228], first = r[0x22A], ib = r[0x227];
-    if (!n || n > 24 || (r[0x107] & 1)) return 0;
+    if (!n || n > 64 || (r[0x107] & 1)) return 0;
     u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
     if (indexed && !idx) return 0;
     float y0 = 9, y1 = -9;
@@ -618,7 +616,10 @@ int pica_draw_spans_width(int indexed) {
         if (y < y0) y0 = y;
         if (y > y1) y1 = y;
     }
-    return y0 <= -0.999f && y1 >= 0.999f;
+    if (y0 <= -0.999f && y1 >= 0.999f) return n <= 24;
+    if (y0 >= 0.5f && y1 >= 0.8f && y1 <= 1.0f) return 3;
+    if (y1 <= -0.5f && y0 <= -0.8f && y0 >= -1.0f) return 2;
+    return 0;
 }
 static void draw_inner(int indexed) {
     const u32* r = g_pica.reg;

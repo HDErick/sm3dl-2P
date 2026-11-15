@@ -160,6 +160,20 @@ float msr_wide_aspect = 1.0f;
 // tell the world camera's draws (already wider) from the rest (squeezed).
 float msr_wide_cull_k = 1.0f;
 volatile float msr_world_xs;
+#define XS_N 6
+static volatile float g_xs[XS_N];
+static volatile unsigned g_xs_at[XS_N], g_xs_tick;
+// |v| is the x scale of one of the cameras set in the last 64 camera updates
+int msr_world_xs_match(float v) {
+    if (v < 0) v = -v;
+    for (int i = 0; i < XS_N; i++) {
+        float xs = g_xs[i];
+        if (xs <= 0.f || g_xs_tick - g_xs_at[i] > 64u) continue;
+        float d = v - xs;
+        if (d < xs * 1e-4f && d > -xs * 1e-4f) return 1;
+    }
+    return 0;
+}
 void msr_wide_world(u32 fr) {
 #ifndef __SWITCH__
     static int init;
@@ -172,7 +186,17 @@ void msr_wide_world(u32 fr) {
         for (int i = 0; i < 2; i++) { u32 w; memcpy(&w, &v[i], 4); wr32(fr + 4u * i, w); }
     }
     msr_world_xs = v[1] != v[0] ? 2.f * v[4] / (v[1] - v[0]) : 0.f;
+    {   // a scene can have several of these cameras in a frame (the World map: the map and the item box's item)
+        g_xs_tick++;
+        int at = 0;
+        for (int i = 0; i < XS_N; i++) { if (g_xs[i] == msr_world_xs) { at = i; break; } if (g_xs_at[i] < g_xs_at[at]) at = i; }
+        g_xs[at] = msr_world_xs; g_xs_at[at] = g_xs_tick;
+    }
     static unsigned n;
+#ifndef __SWITCH__
+    { static float seen[24]; static unsigned ns; unsigned i; for (i = 0; i < ns; i++) if (seen[i] == msr_world_xs) break;
+      if (i == ns && ns < 24) { seen[ns++] = msr_world_xs; extern u64 sched_now_ns(void); msr_log("widescreen: at %us camera %08X frustum l %g r %g b %g t %g n %g (x scale %g)", (unsigned)(sched_now_ns() / 1000000000ull), fr, v[0], v[1], v[2], v[3], v[4], msr_world_xs); } }
+#endif
     if (n++ < 3) msr_log("widescreen: world camera frustum l %g r %g b %g t %g n %g f %g (x scale %g)", v[0], v[1], v[2], v[3], v[4], v[5], msr_world_xs);
 }
 #ifdef MSR_RDWATCH
