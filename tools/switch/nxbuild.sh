@@ -32,6 +32,8 @@ if [ "$1" = "link" ]; then
   if [ -f libuam.a ]; then UAMLIB="libuam.a"; fi
   aarch64-none-elf-gcc -specs=$DEVKITPRO/libnx/switch.specs $ARCH -Wl,--gc-sections -o nxout/sm3dl.elf nxrt/*.o nxobj/*.o $PACKOBJ $UAMLIB -L$DEVKITPRO/libnx/lib -ldeko3d -lnx -lm -lstdc++
   nacptool --create "SM3DL-nx" "SM3DL-nx" "0.0.1" nxout/sm3dl.nacp
-  elf2nro nxout/sm3dl.elf nxout/sm3dl.nro --nacp=nxout/sm3dl.nacp --icon=/r/switch/res/icon.jpg
+  # your own icon for your own NRO: build/nx/personal_icon.jpg (256 x 256 JPEG, never in the repository)
+  ICON=/r/switch/res/icon.jpg; [ -f /w/personal_icon.jpg ] && ICON=/w/personal_icon.jpg
+  elf2nro nxout/sm3dl.elf nxout/sm3dl.nro --nacp=nxout/sm3dl.nacp --icon=$ICON
   ls -la nxout/sm3dl.nro
 fi
