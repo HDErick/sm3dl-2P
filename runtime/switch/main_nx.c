@@ -1514,7 +1514,7 @@ int main(int argc, char** argv) {
                             g_set.sync == 0 ? "Safe" : g_set.sync == 1 ? "Fewer waits" : "Lean");
                 unsigned dkr_ez_stats(void);
                 msr_receipt("  early depth: %u draws", dkr_ez_stats());
-                { void dkr_wide_stats(unsigned*, unsigned*); unsigned wm, wo; dkr_wide_stats(&wm, &wo); if (wm || wo) msr_receipt("  widescreen: %u top draws from the world camera, %u others (squeezed)", wm, wo); }
+                { void dkr_wide_stats(unsigned*, unsigned*, unsigned*); unsigned wm, wo, wf; dkr_wide_stats(&wm, &wo, &wf); if (wm || wo || wf) msr_receipt("  widescreen: %u top draws from the world camera, %u others (squeezed), %u across the whole width (not squeezed)", wm, wo, wf); }
                 void dkr_vram_stats(unsigned* out);
                 unsigned vo[9];
                 dkr_vram_stats(vo);

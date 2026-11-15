@@ -341,8 +341,8 @@ void dkr_gpu_times(unsigned* draw_ms, unsigned* vram_ms, unsigned* other_ms) {
 // sum larger than normal; the shares are what counts.
 #define PROF_MAX 20000
 float dkr_aniso = 4.0f;   // HD replacements' anisotropic filtering (gpu_aniso.txt for tests)
-unsigned g_main_cam_draws, g_other_draws;   // widescreen: top draws matched to a main camera, and the rest
-void dkr_wide_stats(unsigned* m, unsigned* o) { *m = g_main_cam_draws; *o = g_other_draws; g_main_cam_draws = g_other_draws = 0; }
+unsigned g_main_cam_draws, g_other_draws, g_full_draws;   // widescreen: top draws matched to a main camera, and the rest
+void dkr_wide_stats(unsigned* m, unsigned* o, unsigned* f) { *m = g_main_cam_draws; *o = g_other_draws; *f = g_full_draws; g_main_cam_draws = g_other_draws = g_full_draws = 0; }
 volatile int dkr_wide;    // widescreen on (main_nx.c: the single-screen layout and the port menu's Widescreen)
 extern int interp_replaying;
 static DkMemBlock g_prof_mem;
@@ -1448,7 +1448,9 @@ phase_c:
     // layouts' own cameras, icons) is squeezed in its vertex shader.
     if (wide_top && !wide_part) {
         int pica_world_draw(void);
+        int pica_draw_spans_width(int);
         if (pica_world_draw()) g_main_cam_draws++;
+        else if (pica_draw_spans_width(indexed)) g_full_draws++;
         else { g_other_draws++; float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); vs.base[1] = (r[0x107] & 1) ? 0 : 1; }
     }
     for (int k = 0; k < 16; k++) {

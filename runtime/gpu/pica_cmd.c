@@ -595,6 +595,31 @@ int pica_world_draw(void) {
     if (!(d < xs * 1e-4f && d > -xs * 1e-4f)) return 0;
     return pica_vs_reads(87);
 }
+// Widescreen: a 2D draw (no depth test, a few vertices) outside the world camera whose geometry
+// reaches both side edges of the screen (clip y, the screen's width): a fade, a wipe, a backdrop,
+// a bar. Squeezed with the rest of the 2D interface it would leave strips at the wider picture's
+// sides, so it is left to fill the width instead (the rule TriAevum-Switch uses for its fades).
+int pica_draw_spans_width(int indexed) {
+    const u32* r = g_pica.reg;
+    u32 n = r[0x228], first = r[0x22A], ib = r[0x227];
+    if (!n || n > 24 || (r[0x107] & 1)) return 0;
+    u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
+    if (indexed && !idx) return 0;
+    float y0 = 9, y1 = -9;
+    for (u32 i = 0; i < n; i++) {
+        u32 index;
+        if (!indexed) index = first + i;
+        else if (ib >> 31) { u16 t; memcpy(&t, idx + 2 * i, 2); index = t; }
+        else index = idx[i];
+        PicaVertex v;
+        shade(index, &v);
+        if (!(v.pos.w > 1e-6f)) return 0;
+        float y = v.pos.y / v.pos.w;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    return y0 <= -0.999f && y1 >= 0.999f;
+}
 static void draw_inner(int indexed) {
     const u32* r = g_pica.reg;
     tex_dump(r);
@@ -680,6 +705,30 @@ static void draw_inner(int indexed) {
             pica_shader_trace = 0; } }
         if (indexed) { g_cache_tag[slot] = index; g_cache_v[slot] = g_verts[i]; }
     }
+#ifndef __SWITCH__
+    {   // probe (MSR_FULLLOG): top-screen draws outside the world camera, how much of the screen they cover
+        static int fl = -1; if (fl < 0) fl = getenv("MSR_FULLLOG") != 0;
+        if (fl && (r[0x11E] & 0x7FF) == 240 && ((r[0x11E] >> 12) & 0x3FF) + 1 == 400 && !pica_world_draw() && n) {
+            float pvh = pica_f24(r[0x43]); s32 pvy = (s32)((r[0x68] >> 16) << 22) >> 22;
+            if (pvy == 0 && 2 * pvh > 399.5f) {
+                float x0 = 9, x1 = -9, y0 = 9, y1 = -9; int bad = 0;
+                for (u32 i = 0; i < n; i++) { float w = g_verts[i].pos.w; if (!(w > 1e-6f)) { bad = 1; continue; }
+                    float x = g_verts[i].pos.x / w, y = g_verts[i].pos.y / w;
+                    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+                int cover = !bad && x0 <= -0.999f && x1 >= 0.999f && y0 <= -0.999f && y1 >= 0.999f;
+                int wide = y0 <= -0.95f || y1 >= 0.95f;   // reaches a side edge of the screen (clip y is the screen's width)
+                static struct { u64 k; int c, w; u32 n, t; unsigned cnt; } e[256]; static unsigned ne, tick;
+                u64 k = pica_vs_key(); u32 t0 = (r[0x80] & 1) ? r[0x85] << 3 : 0; unsigned i;
+                for (i = 0; i < ne; i++) if (e[i].k == k && e[i].c == cover && e[i].w == wide && e[i].n == n) break;
+                if (i == ne && ne < 256) { ne++; e[i].k = k; e[i].c = cover; e[i].w = wide; e[i].n = n; e[i].t = t0; extern u64 sched_now_ns(void);
+                    msr_log("fulllog: new at %us: vs %016llX verts %u cover %d edge %d ndc x %.3f..%.3f y %.3f..%.3f tex0 %08X %ux%u depth %d blend %08X c87 %g",
+                            (unsigned)(sched_now_ns() / 1000000000ull), (unsigned long long)k, n, cover, wide, x0, x1, y0, y1, t0, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x107] & 1, r[0x101], g_pica.vs.f[87].x); }
+                if (i < ne) e[i].cnt++;
+                if (++tick % 20000 == 0) for (i = 0; i < ne; i++) if (e[i].c || e[i].w) msr_log("fulllog: sum vs %016llX verts %u cover %d edge %d: %u draws", (unsigned long long)e[i].k, e[i].n, e[i].c, e[i].w, e[i].cnt);
+            }
+        }
+    }
+#endif
     if (g_pica.draws <= 40) {
         Vec4 in[16];
         memset(in, 0, sizeof in);
