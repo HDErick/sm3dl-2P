@@ -636,10 +636,11 @@ int pica_draw_wide_class(int indexed) {
             if (t1 > y1) y1 = t1;
             if (u0 < x0) x0 = u0;
             if (u1 > x1) x1 = u1;
-            if (t0 >= 0.25f) hi++; else if (t1 <= -0.25f) lo++; else mid++;
+            if (t0 >= 0.55f) hi++; else if (t1 <= -0.55f) lo++; else mid++;
         }
         if (!lo && !hi && !mid) return 0;
-        if (y0 <= -0.999f && y1 >= 0.999f && n <= 24 && mid) return 1;
+        // (a draw across the whole width is not treated apart: a wipe is several draws that must stay joined;
+        // squeezed like the rest, with its vertices on the screen's edge left there by the vertex shader)
         if (hi && lo && !mid) return mode == 0 ? 4 : 0;   // pieces at both sides, none across the middle (4: drawn once per side)
     } else {
         for (u32 i = 0; i < m; i++) { if (ys[i] < y0) y0 = ys[i]; if (ys[i] > y1) y1 = ys[i]; if (xs[i] < x0) x0 = xs[i]; if (xs[i] > x1) x1 = xs[i]; }
@@ -657,8 +658,10 @@ int pica_draw_wide_class(int indexed) {
     extern unsigned msr_top_swaps(void);
     extern int interp_replaying;
 #define WTOUCH(a, b) ((((a).x0 > (b).x0 ? (a).x0 : (b).x0) - ((a).x1 < (b).x1 ? (a).x1 : (b).x1)) <= 0.06f && (((a).y0 > (b).y0 ? (a).y0 : (b).y0) - ((a).y1 < (b).y1 ? (a).y1 : (b).y1)) <= 0.04f)
-#define WWEIGHT(y0_, y1_, w_) do { float c_ = ((y0_) + (y1_)) * 0.5f, a_ = c_ < 0 ? -c_ : c_, t_ = ((y1_) - (y0_)) > 1.0f ? 0 : (a_ - 0.3f) / 0.4f; \
-        if (t_ < 0) t_ = 0; if (t_ > 1) t_ = 1; (w_) = (c_ < 0 ? -1.f : 1.f) * t_ * t_ * (3 - 2 * t_); } while (0)
+// A corner HUD element: all of it in the outer part of one side and not wide. It is placed from that
+// side's edge; everything else stays with the middle. (Placing by degrees, by how far out a piece
+// was, opened seams in things made of several draws: a wipe's parts, the logo. User, 11-15.)
+#define WWEIGHT(y0_, y1_, w_) do { (w_) = ((y1_) - (y0_)) > 0.45f ? 0.f : (y0_) >= 0.55f ? 1.f : (y1_) <= -0.55f ? -1.f : 0.f; } while (0)
     if (wframe != msr_top_swaps()) {   // a new frame: the finished one's groups, each with its place
         wframe = msr_top_swaps();
         for (unsigned g = 0; g < ncur; g++) WWEIGHT(cur[g].y0, cur[g].y1, cur[g].w);
@@ -716,10 +719,9 @@ float pica_draw_side_weight(int indexed) {
         if (y < y0) y0 = y;
         if (y > y1) y1 = y;
     }
-    float c = (y0 + y1) * 0.5f, ac = c < 0 ? -c : c, t = (ac - 0.3f) / 0.4f;
-    if (t <= 0 || y1 - y0 > 1.0f) return 0;
-    if (t > 1) t = 1;
-    return (c < 0 ? -1.f : 1.f) * t * t * (3 - 2 * t);
+    float c = (y0 + y1) * 0.5f;   // inside a corner HUD ring: placed as the ring is (pica_draw_wide_class)
+    if (y1 - y0 > 0.45f) return 0;
+    return c >= 0.6f ? 1.f : c <= -0.6f ? -1.f : 0.f;
 }
 static void draw_inner(int indexed) {
     const u32* r = g_pica.reg;
@@ -779,6 +781,35 @@ static void draw_inner(int indexed) {
                 msr_tgt_pending_a = 0;
             }
             if (++tick % 50000 == 0) for (i = 0; i < nt; i++) msr_log("tgtlog: target %08X %ux%u: %u draws, %u drawn", t[i].a, t[i].dim & 0x7FF, ((t[i].dim >> 12) & 0x3FF) + 1, t[i].n, t[i].planned);
+        }
+    }
+#endif
+#ifndef __SWITCH__
+    {   // probe (MSR_TEX2DUMP=second texture's address, hex): the first draw using it: its state, and both textures' bytes
+        static u32 want = 1; static int done;
+        if (want == 1) want = getenv("MSR_TEX2DUMP") ? (u32)strtoul(getenv("MSR_TEX2DUMP"), 0, 16) : 0;
+        extern u64 sched_now_ns(void);
+        if (want && !done && (r[0x95] << 3) == want && sched_now_ns() / 1000000000ull >= 47) {
+            done = 1;
+            msr_log("tex2dump: verts %u tex on %X; tex0 %08X %ux%u fmt %u par %08X lod %08X; tex1 %08X %ux%u fmt %u par %08X lod %08X; blend %08X alpha %08X depth %08X; lighting %X; texcoord cfg(0x80) %08X",
+                    r[0x228], r[0x80] & 7, r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x8E] & 15, r[0x83], r[0x84], r[0x95] << 3, r[0x92] >> 16, r[0x92] & 0x7FF, r[0x96] & 15, r[0x93], r[0x94], r[0x101], r[0x104], r[0x107], r[0x8F], r[0x80]);
+            for (int st = 0; st < 6; st++) { static const u32 b[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
+                msr_log("tex2dump:   tev%d src %08X op %08X comb %08X const %08X scale %08X", st, r[b[st]], r[b[st] + 1], r[b[st] + 2], r[b[st] + 3], r[b[st] + 4]); }
+            msr_log("tex2dump:   tev buffer %08X %08X", r[0xE0], r[0xFD]);
+            for (int u = 0; u < 2; u++) { u32 a2 = u ? r[0x95] << 3 : r[0x85] << 3; u32 dm = u ? r[0x92] : r[0x82]; char nm[64]; snprintf(nm, sizeof nm, "t%d_%ux%u_f%u.bin", u, dm >> 16, dm & 0x7FF, (u ? r[0x96] : r[0x8E]) & 15);
+                u8* m = pica_ptr(a2); FILE* f = m ? fopen(nm, "wb") : 0; if (f) { fwrite(m, 1, (dm >> 16) * (dm & 0x7FF) * 4, f); fclose(f); } }
+        }
+    }
+#endif
+#ifndef __SWITCH__
+    {   // probe (MSR_STLOG): each distinct stencil setup among the draws
+        static int sl = -1; if (sl < 0) sl = getenv("MSR_STLOG") != 0;
+        if (sl && (r[0x105] & 1)) {
+            static struct { u32 a, b, c, d, e; unsigned n; } t[64]; static unsigned nt; unsigned i;
+            for (i = 0; i < nt; i++) if (t[i].a == r[0x105] && t[i].b == r[0x106] && t[i].c == r[0x107] && t[i].d == r[0x101] && t[i].e == (r[0x40] & 3)) break;
+            if (i == nt && nt < 64) { nt++; t[i].a = r[0x105]; t[i].b = r[0x106]; t[i].c = r[0x107]; t[i].d = r[0x101]; t[i].e = r[0x40] & 3; extern u64 sched_now_ns(void);
+                msr_log("stlog: at %us: stencil %08X ops %08X depth/mask %08X blend %08X blendcolor %08X cull %u write-enable(0x115) %X read(0x114) %X depthfmt %u target %08X verts %u tex %X alpha %08X offset %g scale %g",
+                        (unsigned)(sched_now_ns() / 1000000000ull), r[0x105], r[0x106], r[0x107], r[0x101], r[0x103], r[0x40] & 3, r[0x115], r[0x114], r[0x116] & 3, r[0x11D] << 3, r[0x228], r[0x80] & 7, r[0x104], pica_f24(r[0x4E]), pica_f24(r[0x4D])); }
         }
     }
 #endif

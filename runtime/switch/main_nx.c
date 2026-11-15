@@ -1567,6 +1567,7 @@ int main(int argc, char** argv) {
                         msr_receipt("  in-between frames: %u made, %u shown (%u still being drawn at the latch), %u left out at scene changes; %u draws again, %u of them blended",
                                     interp_frames - lf, g_interp_shown, g_interp_late, interp_cuts - lc,
                                     interp_draws - ld, interp_matched - lm);
+                    { extern unsigned interp_turned; static unsigned lt; if (interp_turned != lt) { msr_receipt("    not blended because their rotation turned far: %u draws", interp_turned - lt); lt = interp_turned; } }
                     {   // the frames left out: why their draws found no partner
                         extern unsigned interp_cut_draws, interp_cut_nosig, interp_cut_far, interp_cut_sigfar;
                         static unsigned c0, c1, c2, c3;

@@ -254,17 +254,37 @@ static float snap_dist(const Snap* a, const Snap* b) {
     }
     return sd / (sm + 1e-9f);
 }
-// A vector (the first three of a register's four floats: a matrix row's rotation part) of similar
-// length in both draws that points more than 60 degrees elsewhere.
+// A rotation that turned far between the two draws: three registers in a row that are the rows of a
+// rotation (times a scale) in both draws, the same scale in both, one of them pointing more than
+// 60 degrees elsewhere. (Any vector that turned was too wide a rule: animated texture offsets and
+// other small values crossing zero took whole pieces of the scenery out of the blend, and the
+// picture stuttered and shimmered. User, 11-15.)
+unsigned interp_turned;
+static int rot3(const Vec4* m, float* s2) {
+    float l0 = m[0].x * m[0].x + m[0].y * m[0].y + m[0].z * m[0].z;
+    float l1 = m[1].x * m[1].x + m[1].y * m[1].y + m[1].z * m[1].z;
+    float l2 = m[2].x * m[2].x + m[2].y * m[2].y + m[2].z * m[2].z;
+    if (!(l0 > 1e-4f) || l0 - l0 != 0 || l1 - l1 != 0 || l2 - l2 != 0) return 0;
+    if (fabsf(l1 - l0) > 0.1f * l0 || fabsf(l2 - l0) > 0.1f * l0) return 0;
+    float d01 = m[0].x * m[1].x + m[0].y * m[1].y + m[0].z * m[1].z;
+    float d02 = m[0].x * m[2].x + m[0].y * m[2].y + m[0].z * m[2].z;
+    float d12 = m[1].x * m[2].x + m[1].y * m[2].y + m[1].z * m[2].z;
+    if (fabsf(d01) > 0.05f * l0 || fabsf(d02) > 0.05f * l0 || fabsf(d12) > 0.05f * l0) return 0;
+    *s2 = l0;
+    return 1;
+}
 static int turned(const Snap* a, const Snap* b) {
-    for (int r = 0; r < 96; r++) {
-        if (g_global[r] || !(a->used[r >> 5] & b->used[r >> 5] & (1u << (r & 31)))) continue;
-        const float* x = &a->f[r].x; const float* y = &b->f[r].x;
-        float la = x[0] * x[0] + x[1] * x[1] + x[2] * x[2], lb = y[0] * y[0] + y[1] * y[1] + y[2] * y[2];
-        if (!(la > 1e-6f) || !(lb > 1e-6f) || la > 4 * lb || lb > 4 * la) continue;
-        float d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
-        if (d - d != 0) continue;
-        if (d < 0.5f * sqrtf(la * lb)) return 1;
+    for (int r = 0; r + 2 < 96; r++) {
+        int ok = 1;
+        for (int k = 0; k < 3; k++) if (g_global[r + k] || !(a->used[(r + k) >> 5] & b->used[(r + k) >> 5] & (1u << ((r + k) & 31)))) ok = 0;
+        if (!ok) continue;
+        float sa, sb;
+        if (!rot3(&a->f[r], &sa) || !rot3(&b->f[r], &sb) || fabsf(sa - sb) > 0.2f * sa) continue;
+        for (int k = 0; k < 3; k++) {
+            const float* x = &a->f[r + k].x; const float* y = &b->f[r + k].x;
+            if (x[0] * y[0] + x[1] * y[1] + x[2] * y[2] < 0.5f * sa) { interp_turned++; return 1; }
+        }
+        r += 2;
     }
     return 0;
 }

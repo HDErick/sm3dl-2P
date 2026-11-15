@@ -1230,12 +1230,34 @@ static int dk_draw(int indexed) {
     return rr;
 }
 #define PROF(k, t) do { extern int interp_replaying; if (interp_replaying) { u64 _n = armGetSystemTick(); dkr_tick[k] += _n - (t); (t) = _n; } } while (0)
+static int g_dbgsw, g_dbg_k, g_dbg_k2;
+static int dbg = -1;
 static int dk_draw_inner(int indexed) {
     u32* r = g_pica.reg;
     u64 pt = armGetSystemTick();
     if ((r[0x229] & 3) == 2) return 1;   // geometry shader draws: not yet (none seen in this game)
     u32 n = r[0x228];
     if (!n) return 1;
+    {   // test switches (sdmc:/switch/sm3dl/dbg.txt, a number): 1 no draw with the stencil test on; 2 none of
+        // the shadow pass's darkening (blend 10B0....); 4 no draw that writes stencil with colour blended away
+        if (dbg < 0) { dbg = 0; FILE* f = fopen("sdmc:/switch/sm3dl/dbg.txt", "r"); if (f) { if (fscanf(f, "%d %d %d", &dbg, &g_dbg_k, &g_dbg_k2) < 1) dbg = 0; fclose(f); msr_receipt("gpu: test switches %d", dbg); } }
+        g_dbgsw = dbg;
+        { static int forced; if ((dbg & 8192) && !forced) { forced = 1; void dkr_force_general(int, int); dkr_force_general(0, 1); msr_receipt("gpu: test: the general fragment shader for every draw"); }
+          if ((dbg & 4096) && !forced) { forced = 1; void dkr_force_general(int, int); dkr_force_general(1, 0); msr_receipt("gpu: test: the general vertex shader for every draw"); } }
+        if (dbg) {
+            int st_on = r[0x105] & 1;
+            if ((dbg & 1) && st_on) return 1;
+            if ((dbg & 2) && (r[0x101] >> 16) == 0x10B0) return 1;
+            if ((dbg & 4) && st_on && ((r[0x101] >> 16) == 0x1010 || (r[0x101] >> 16) == 0x0110)) return 1;
+            if ((dbg & 8) && !st_on && (r[0x101] >> 16) == 0x10B0) return 1;
+            if ((dbg & 16) && n == 6 && !(r[0x80] & 7) && !(r[0x107] & 1)) return 1;
+            { extern int interp_draw_index; if ((dbg & 2048) && (r[0x11E] & 0x7FF) == 240 && interp_draw_index >= g_dbg_k && interp_draw_index < g_dbg_k2) return 1; }   // the frame's draws numbered k to k2 - 1 left out
+            if ((dbg & 32) && (r[0x80] & 7) == 7) return 1;                       // three textures
+            if ((dbg & 64) && (r[0x80] & 1) && (r[0x8E] & 15) == 13) return 1;    // texture 0 ETC1A4
+            if ((dbg & 128) && (r[0x80] & 7) == 3) return 1;                      // two textures
+            if ((dbg & 256) && (r[0x8F] & 1) == 0 && (r[0x107] & 1) && (r[0x101] >> 16) != 0x0101) return 1;   // unlit, depth tested, blended
+        }
+    }
     u32 W = r[0x11E] & 0x7FF, H = ((r[0x11E] >> 12) & 0x3FF) + 1;
     u32 cva = pica_vaddr(r[0x11D] << 3), dva = r[0x11C] ? pica_vaddr(r[0x11C] << 3) : 0;
     if (!cva || !W || !H) return 1;
@@ -1374,12 +1396,12 @@ static int dk_draw_inner(int indexed) {
                 // the mip filter): levels made by tex_mips, up to that max level
                 static const u32 k_lodreg[3] = {0x84, 0x94, 0x9C};
                 u32 maxl = (r[k_lodreg[u]] >> 16) & 0xF;
-                if (maxl && !tex_mip[u]) {
+                if (maxl && !tex_mip[u] && !(g_dbgsw & 512)) {
                     smp.mipFilter = (par >> 24) & 1 ? DkMipFilter_Linear : DkMipFilter_Nearest;
                     smp.lodClampMax = (float)maxl;
                 }
             }
-            if (tex_mip[u]) {   // HD replacement: trilinear and some anisotropy for its larger levels
+            if (tex_mip[u] && !(g_dbgsw & 1024)) {   // HD replacement: trilinear and some anisotropy for its larger levels
                 smp.minFilter = DkFilter_Linear;
                 smp.mipFilter = DkMipFilter_Linear;
                 smp.maxAnisotropy = dkr_aniso;
@@ -1577,6 +1599,21 @@ phase_c:
         vp.near = offset;
         vp.far = offset - scale;
     }
+    else if (r[0x6D] & 1) {
+        // The same depth from a shader that writes it itself (one without an early-depth variant):
+        // the viewport makes the value as above and the shader passes it on (scale -1, offset 0).
+        // With its own arithmetic the last bit differed from the early-depth draws', and SM3DL's
+        // shadows compare for equal depth: a surface drawn again to mark it in the stencil buffer
+        // failed or passed line by line (striped patches on the floor, World 1-3; user 11-15).
+        float scale = pica_f24(r[0x4D]), offset = pica_f24(r[0x4E]);
+        float nearz = offset, farz = offset - scale;
+        if (nearz >= 0 && nearz <= 1 && farz >= 0 && farz <= 1) {
+            vp.near = nearz;
+            vp.far = farz;
+            float dv[4] = {-1.f, 0.f, 0.f, 0.f};
+            dkCmdBufPushConstants(g_cmd, ubo + VS_UBO_SIZE, FS_UBO_SIZE, (u32)((u8*)fs.depth - (u8*)&fs), sizeof dv, dv);
+        }
+    }
     dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh, 2);
     u32 mode = (r[0x25E] >> 8) & 3;
     DkPrimitive prim = mode == 1 ? DkPrimitive_TriangleStrip : mode == 2 ? DkPrimitive_TriangleFan : DkPrimitive_Triangles;
@@ -1593,9 +1630,8 @@ phase_c:
         // a small view at a side of the screen (the World map's item box item, inside its 2D ring):
         // from that edge, like the corner HUD around it
         if (dkr_wide_corners) {
-            float c = (vp.y + vp.height * 0.5f) / (H * 0.5f) - 1.f, ac = c < 0 ? -c : c, t = (ac - 0.3f) / 0.4f;
-            if (t > 1) t = 1;
-            if (t > 0) wide_off = H * (1.f / 32.f) * (1.f + (c < 0 ? -1.f : 1.f) * t * t * (3 - 2 * t));
+            float c = (vp.y + vp.height * 0.5f) / (H * 0.5f) - 1.f;
+            if (vp.height <= H * 0.225f && (c >= 0.6f || c <= -0.6f)) wide_off = H * (1.f / 32.f) * (1.f + (c < 0 ? -1.f : 1.f));
         }
         static unsigned nlv; static float lv[8][2]; int sn = 0;
         for (unsigned i = 0; i < nlv; i++) if (lv[i][0] == vp.y && lv[i][1] == vp.height) sn = 1;
