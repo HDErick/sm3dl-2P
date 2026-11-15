@@ -1390,7 +1390,7 @@ int main(int argc, char** argv) {
             if (pf) { extern float dkr_aniso; if (fscanf(pf, "%f", &dkr_aniso) == 1) msr_receipt("gpu: HD textures' anisotropic filtering %.0fx (gpu_aniso.txt)", dkr_aniso); fclose(pf); }
         }
         void dkr_compiler_init(const char* cache_dir);
-        dkr_compiler_init(DIR "/shadercache3");   // 3: the signed lighting table lookup (pica_fsh.glsl lut_at); 2: fragment shaders with the values unpacked per draw
+        dkr_compiler_init(DIR "/shadercache4");   // 4: fog; 3: the signed lighting table lookup (pica_fsh.glsl lut_at); 2: fragment shaders with the values unpacked per draw
         void dkr_selftest(const u8* rec, size_t size, const char* png_path);
         char st_png[300];
         snprintf(st_png, sizeof st_png, "%s/selftest.png", g_run_dir);

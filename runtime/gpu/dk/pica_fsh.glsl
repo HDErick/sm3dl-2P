@@ -289,6 +289,20 @@ void main() {
         float a8 = floor(prevc.a * 255.0 + 0.5);
         if (!alpha_ok((at >> 4) & 7u, a8, amb.a)) discard;
     }
+    // Fog (0xE0 bits 0-2 = 5): the colour mixed with the fog colour (0xE1) by the fog table's factor
+    // (row 24 of the tables, 128 entries) at the fragment's depth; bit 16 turns the depth round.
+    // Read as values, not structure: one more test per fragment, and no new shader variants.
+    uint fge = dreg(0xE0u);
+    if ((fge & 7u) == 5u) {
+        float fd = -gl_FragCoord.z * depth.x + depth.y;
+        if (wbuffer()) fd *= 1.0 / gl_FragCoord.w;
+        float fi = (((fge >> 16) & 1u) != 0u ? 1.0 - fd : fd) * 128.0;
+        float fen = clamp(floor(fi), 0.0, 127.0);
+        vec2 ft = texelFetch(luts, ivec2(int(fen), 24), 0).rg;
+        float ff = clamp(ft.r + ft.g * (fi - fen), 0.0, 1.0);
+        uint fc = dreg(0xE1u);
+        prevc.rgb = mix(vec3(float(fc & 0xFFu), float((fc >> 8) & 0xFFu), float((fc >> 16) & 0xFFu)) / 255.0, prevc.rgb, ff);
+    }
     out_color = prevc;
     // PICA depth: (z/w * scale + offset), times w for a w-buffer. gl_FragCoord.z is -z/w here.
     // (The shader pack's early-depth variants drop these lines: for a z-buffer the same value comes

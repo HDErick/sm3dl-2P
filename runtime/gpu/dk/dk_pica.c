@@ -432,6 +432,7 @@ static float fs_fix13(u32 v) { return (float)((int32_t)((v & 0x1FFFu) << 19) >> 
 static int g_dbgsw;
 static void fs_fill(FsUbo* fs, const u32* r) {
     memcpy(fs->regs, r + 0x80, sizeof fs->regs);
+    if (g_dbgsw & 524288) fs->regs[0xE0 - 0x80] &= ~7u;   // test: no fog
     fs->depth[0] = pica_f24(r[0x4D]); fs->depth[1] = pica_f24(r[0x4E]); fs->depth[2] = (r[0x6D] & 1) ? 0.f : 1.f; fs->depth[3] = 0;
     for (int st = 0; st < 6; st++) fs_rgba8(fs->tevc[st], r[(st < 4 ? 0xC0 + 8 * st : 0xF0 + 8 * (st - 4)) + 3]);
     fs_rgba8(fs->bufcol, r[0xFD]);
@@ -1101,12 +1102,12 @@ static DkImage* tex_final(DkImage* base, int* mip) {
 static void lut_update(void) {
     if (g_lut_uploaded == pica_lut_version) return;
     g_lut_uploaded = pica_lut_version;
-    u32 off = dyn_alloc(256 * 24 * 8, 256);
-    memcpy(g_dyn_cpu + off, pica_lut, 256 * 24 * 8);
+    u32 off = dyn_alloc(256 * PICA_LUT_ROWS * 8, 256);
+    memcpy(g_dyn_cpu + off, pica_lut, 256 * PICA_LUT_ROWS * 8);
     DkImageView iv;
     dkImageViewDefaults(&iv, &g_lut_img);
     DkCopyBuf cb = {g_dyn_gpu + off, 0, 0};
-    DkImageRect r = {0, 0, 0, 256, 24, 1};
+    DkImageRect r = {0, 0, 0, 256, PICA_LUT_ROWS, 1};
     gpu_barrier();   // the draws before it read the old tables
     dkCmdBufCopyBufferToImage(g_cmd, &cb, &iv, &r, 0);
     GPU_WORK();
@@ -1610,6 +1611,9 @@ phase_c:
         float scale = pica_f24(r[0x4D]), offset = pica_f24(r[0x4E]);
         vp.near = offset;
         vp.far = offset - scale;
+        // (the shader's fog reads the depth as -z * scale + offset: the viewport's value passed on)
+        float dv[4] = {-1.f, 0.f, 0.f, 0.f};
+        dkCmdBufPushConstants(g_cmd, ubo + VS_UBO_SIZE, FS_UBO_SIZE, (u32)((u8*)fs.depth - (u8*)&fs), sizeof dv, dv);
     }
     else if (r[0x6D] & 1) {
         // The same depth from a shader that writes it itself (one without an early-depth variant):
@@ -2676,7 +2680,7 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     dkImageLayoutMakerDefaults(&lm, dev);
     lm.format = DkImageFormat_RG32_Float;
     lm.dimensions[0] = 256;
-    lm.dimensions[1] = 24;
+    lm.dimensions[1] = PICA_LUT_ROWS;
     dkImageLayoutInitialize(&lay, &lm);
     dkImageInitialize(&g_lut_img, &lay, g_img, img_alloc(&lay));
     g_img_floor = g_img_pos;   // render targets go after the lighting tables

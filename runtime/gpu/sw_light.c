@@ -7,7 +7,7 @@
 #include "pica.h"
 
 // 24 lookup tables of 256 entries: value and difference to the next entry.
-float pica_lut[24][256][2];
+float pica_lut[PICA_LUT_ROWS][256][2];
 unsigned pica_lut_version;
 #define g_lut pica_lut
 
@@ -25,6 +25,34 @@ void pica_light_lut_write(u32 value) {
     r[0x1C5] = (idx & ~0xFFu) | ((entry + 1) & 0xFF);
 }
 
+// The fog table (registers 0xE6 index, 0xE8-0xEF data): 128 entries of a value (11 bits, bits 13-23)
+// and the difference to the next (13 bits, signed), both over 2047. Row 24 of the tables.
+void pica_fog_lut_write(u32 value) {
+    u32* r = g_pica.reg;
+    u32 idx = r[0xE6] & 0x7F;
+    s32 diff = (s32)(value << 19) >> 19;
+    g_lut[24][idx][0] = ((value >> 13) & 0x7FF) / 2047.0f;
+    g_lut[24][idx][1] = diff / 2047.0f;
+    pica_lut_version++;
+    r[0xE6] = (idx + 1) & 0x7F;
+}
+// Fog: the colour mixed with the fog colour (0xE1) by the table's factor at the fragment's depth
+// (0 to 1; the other way round with 0xE0 bit 16). 1 when fog is on (0xE0 bits 0-2 = 5).
+int pica_fog(float depth, float* rgb) {
+    const u32* r = g_pica.reg;
+    if ((r[0xE0] & 7) != 5) return 0;
+    float fi = ((r[0xE0] >> 16) & 1 ? 1.0f - depth : depth) * 128.0f;
+    float e = floorf(fi);
+    if (e < 0) e = 0;
+    if (e > 127) e = 127;
+    float f = g_lut[24][(int)e][0] + g_lut[24][(int)e][1] * (fi - e);
+    if (f < 0) f = 0;
+    if (f > 1) f = 1;
+    u32 fc = r[0xE1];
+    float c[3] = {(fc & 0xFF) / 255.0f, ((fc >> 8) & 0xFF) / 255.0f, ((fc >> 16) & 0xFF) / 255.0f};
+    for (int k = 0; k < 3; k++) rgb[k] = c[k] + (rgb[k] - c[k]) * f;
+    return 1;
+}
 static float lut(int table, u32 entry, float delta) { return g_lut[table][entry & 0xFF][0] + g_lut[table][entry & 0xFF][1] * delta; }
 
 static float pfloat(u32 bits, int man, int exp) {

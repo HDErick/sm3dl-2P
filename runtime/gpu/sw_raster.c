@@ -341,6 +341,7 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
     u32 at = r[0x104];
     u32 a8 = (u32)(clampf(c.a, 0, 1) * 255 + 0.5f);
     if ((at & 1) && !compare((at >> 4) & 7, a8, (at >> 8) & 0xFF)) { g_st_alpha++; return; }
+    { int pica_fog(float, float*); float fr[3] = {c.r, c.g, c.b}; if (pica_fog(depth, fr)) { c.r = fr[0]; c.g = fr[1]; c.b = fr[2]; } }
     u32 my = T->h - 1 - (u32)y;   // memory rows run top to bottom
     u32 off = tiled_offset((u32)x, my, T->w);
     // depth and stencil

@@ -69,7 +69,8 @@ extern void (*pica_fill_hook)(u32 start, u32 end, u32 value, u32 width);
 // words). Returns 1 when it did, and the CPU version is skipped.
 extern int (*pica_gx_hook)(int op, const u32* d);
 extern void (*pica_latch_hook)(int screen);   // a framebuffer swap was latched (a picture is shown)
-extern float pica_lut[24][256][2];
+#define PICA_LUT_ROWS 25   // 24 lighting tables and the fog table (row 24, 128 entries)
+extern float pica_lut[PICA_LUT_ROWS][256][2];
 extern unsigned pica_lut_version, pica_program_version;
 float pica_f24(u32 v);
 // The current vertex shader configuration's key (program, entry point, output setup).

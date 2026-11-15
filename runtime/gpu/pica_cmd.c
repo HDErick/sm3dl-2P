@@ -799,7 +799,7 @@ static void draw_inner(int indexed) {
             msr_log("tex2dump:   lighting: 1C0 %08X 1C2 %08X 1C3 %08X 1C4 %08X 1C6 %08X abs(1D0) %08X inputs(1D1) %08X scales(1D2) %08X perm(1D9) %08X", r[0x1C0], r[0x1C2], r[0x1C3], r[0x1C4], r[0x1C6], r[0x1D0], r[0x1D1], r[0x1D2], r[0x1D9]);
             { u32 num = r[0x1D9] & 7; const u32* b = r + 0x140 + 0x10 * num;
               msr_log("tex2dump:   light %u: spec0 %08X spec1 %08X diff %08X amb %08X pos %08X %08X spot %08X %08X cfg %08X att %08X %08X", num, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[9], b[10], b[11]); }
-            { extern float pica_lut[24][256][2];
+            { 
               for (int t = 0; t < 7; t++) { char buf[700]; int q = 0;
                   for (int e = 0; e < 256; e += 16) q += snprintf(buf + q, sizeof buf - q, " %.3f/%+.4f", pica_lut[t][e][0], pica_lut[t][e][1]);
                   q += snprintf(buf + q, sizeof buf - q, " | last %.3f/%+.4f", pica_lut[t][255][0], pica_lut[t][255][1]);
@@ -1030,6 +1030,7 @@ static void write_reg(u32 id, u32 value, u32 mask) {
         return;
     }
     if (id >= 0x1C8 && id <= 0x1CF) { void pica_light_lut_write(u32 v); pica_light_lut_write(value); return; }
+    if (id >= 0xE8 && id <= 0xEF) { void pica_fog_lut_write(u32 v); pica_fog_lut_write(value); return; }
     switch (id) {
     case 0x22E: draw(0); return;   // DRAWARRAYS
     case 0x22F: draw(1); return;   // DRAWELEMENTS

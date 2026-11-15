@@ -16,7 +16,7 @@ with deko3d. You need your own copy of the game.
 | Boot and menus | First-run dialogs, file select, opening story, World 1 map |
 | Gameplay | Worlds 1-1 and 1-2 play at full speed (the game's own 30 pictures a second, locked to the display) |
 | 60 fps | Port menu, Frame rate 60: an in-between picture drawn for every frame (below) |
-| Renderer | deko3d; the game's vertex shaders all translated, fragment shaders compiled on the console and cached; resolution 1x to 3x (2.5x by default; 3x holds 60 fps in World 1 too) with automatic lowering when the GPU is busy |
+| Renderer | deko3d; fog (the PICA's distance fog: its table, colour and depth direction); the game's vertex shaders all translated, fragment shaders compiled on the console and cached; resolution 1x to 3x (2.5x by default; 3x holds 60 fps in World 1 too) with automatic lowering when the GPU is busy |
 | HD textures | Citra/Azahar texture packs, converted with `tools/texpack.py` (below) |
 | File select | A saved file is labelled with its world (it showed "New Game" without the system's Mii data) |
 | Item box | Fixed: the Mushroom was drawn broken after the World map (runtime/os/file_cache.c) |
@@ -146,7 +146,7 @@ game. From the folder that holds `extract/` (and a Python venv with capstone and
    meanwhile): `tools/shaders/mkpack_records.sh <records> <vertex shader folder>` builds
    `build/nx/shaders.pack` from fragment configuration records (each Switch run folder's
    `fs_new.bin`, or the probe's `MSR_FS_DUMP` file) and the vertex shaders in
-   `sdmc:/switch/sm3dl/shadercache3`; build again to put it in the NRO. The pack is made from game
+   `sdmc:/switch/sm3dl/shadercache4`; build again to put it in the NRO. The pack is made from game
    data: it goes into your own NRO, never the repository.
 
 `rig/` drives a console on the LAN (sys-botbase, FTP, nxlink) for tests; its settings go in
