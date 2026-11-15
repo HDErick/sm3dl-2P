@@ -1247,6 +1247,28 @@ static int dk_draw_inner(int indexed) {
                     armTicksToNs(armGetSystemTick() - c0) / 1e6);
     }
 
+    // A picture the game draws into its own memory outside VRAM (a texture made once: a Mii's face
+    // textures and icon) is copied there as soon as the game draws somewhere else, as on a 3DS, where
+    // it is in that memory at once. Left for later, the copy was made when the render targets were
+    // next started over (a resolution change, minutes on) into memory the game had freed and reused:
+    // a level object was overwritten with pixels and the game crashed (user, 11-15). In-between
+    // pictures do not draw into such a target at all: the frame's own draw made it.
+    {
+        extern int interp_replaying;
+        u32 cbytes = W * H * k_bpp[(r[0x117] >> 16) & 7];
+        int out = !in_vram(cva, cbytes);
+        if (out && interp_replaying) return 1;
+        static u32 fc_addr, fc_w, fc_h;
+        if (fc_addr && (fc_addr != cva || fc_w != W || fc_h != H)) {
+            for (int k = 0; k < MAX_SURF; k++) {
+                Surf* q = &g_surf[k];
+                if (q->used && !q->depth && q->addr == fc_addr && q->w == fc_w && q->h == fc_h && q->gpu_dirty) surf_readback(q);
+            }
+            fc_addr = 0;
+        }
+        if (out) { fc_addr = cva; fc_w = W; fc_h = H; }
+    }
+
     // ---- phase A: everything that may flush (surface and texture uploads, readbacks)
     Surf* cs = 0, *ds = 0;
     DkImage* tex[3] = {0, 0, 0};

@@ -1096,7 +1096,7 @@ static void input_poll(void) {
             // too sensitive" at 1.0)
             static const float k_sens[3] = {0.3f, 0.6f, 1.0f};
             float sens = k_sens[g_set.motion_sens < 3 ? g_set.motion_sens : 0];
-            float dps[3] = {st.angular_velocity.x * 360.f * inv, st.angular_velocity.y * 360.f * inv, st.angular_velocity.z * 360.f};
+            float dps[3] = {st.angular_velocity.x * -360.f * inv, st.angular_velocity.y * 360.f * inv, st.angular_velocity.z * 360.f};   // (x, tilting up and down: the other way round from the Switch's; user 11-15: "up/down are inverted")
             for (int k = 0; k < 3; k++) {
                 float a = fabsf(dps[k]);
                 dps[k] = a < 2.f ? 0.f : (dps[k] > 0 ? a - 2.f : 2.f - a) * sens;
