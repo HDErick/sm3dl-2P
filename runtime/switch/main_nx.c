@@ -614,6 +614,26 @@ static void present(void) {
     // the screens where the port menu's layout puts them
     Rect tr, br;
     port_menu_layout(&tr, &br);
+    // single-screen mode: the bottom screen (file select, dialogs, pause menu, the pointer's view)
+    // fades in over the top screen's picture, which stays behind it, dimmed, in place of black bars
+    // at its sides, and fades out again (it used to cut in and out)
+    static float bfade;
+    Rect br0 = br;
+    {
+        static u64 bf_t;
+        u64 bnow = msr_now_ns();
+        float dt = bf_t ? (float)(bnow - bf_t) * 1e-9f : 0.f;
+        bf_t = bnow;
+        if (dt > 0.1f) dt = 0.1f;
+        if (g_set.layout != LAYOUT_TOP_ONLY) bfade = 0;
+        else {
+            bfade += (br.w ? dt : -dt) / 0.2f;
+            if (bfade > 1) bfade = 1;
+            if (bfade < 0) bfade = 0;
+            tr = g_set.wide ? (Rect){0, 0, 1280, 720} : (Rect){40, 0, 1200, 720};
+            br = (Rect){0, 0, 0, 0};   // drawn as a piece below
+        }
+    }
     // (the output image is shown upside down under OriginLowerLeft: its row 0 is the bottom of the TV)
     DkImageRect ts = {0, 0, 0, 400, 240, 1}, td = {(u32)tr.x, (u32)(FB_H - tr.y - tr.h), 0, (u32)tr.w, (u32)tr.h, 1};
     DkImageRect bs = {0, 0, 0, 320, 240, 1}, bd = {(u32)br.x, (u32)(FB_H - br.y - br.h), 0, (u32)br.w, (u32)br.h, 1};
@@ -654,21 +674,26 @@ static void present(void) {
         } else dkCmdBufBlitImage(g_cmd, &sv[1], &bs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
     }
     int hud = g_set.layout == LAYOUT_TOP_ONLY && g_set.hud && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;   // the corner HUD (port menu)
-    if (hud || (br.w && g_ptr_view)) {
+    if (hud || bfade > 0) {
         // single-screen mode: the course HUD's pieces of the bottom screen over the top one: the bar
         // (course name, star medals, lives) at 1.5x in the middle of the top edge, between the top
         // screen's coins and timer, and the item box (its ring, cut round) under the timer. And the
         // pointer, over the bottom screen when that is shown for it.
         // {sx, sy, w, h} bottom-screen rows from the top; {dx, dy, dw, dh} output pixels from the top left; mode
-        struct Piece { float sx, sy, w, h, dx, dy, dw, dh, mode; };
-        struct Piece pc[3];
+        struct Piece { float sx, sy, w, h, dx, dy, dw, dh, mode, op; };
+        struct Piece pc[6];
         int np = 0;
+        if (bfade > 0) {
+            pc[np++] = (struct Piece){0, 0, 1, 1, 0, 0, FB_W, FB_H, 4, 0.6f * bfade};          // the top picture dimmed
+            pc[np++] = (struct Piece){0, 0, 320, 240, 160, 0, 960, 720, 1, bfade};            // the bottom screen
+        }
         if (hud) {
-            pc[np++] = (struct Piece){0, 0, 320, 35, 400, 6, 480, 52.5f, 1};
-            { extern volatile int dkr_wide, dkr_wide_corners; pc[np++] = (struct Piece){86, 54, 148, 148, (dkr_wide && dkr_wide_corners ? 1280 : 1240) - 10 - 118, 86, 118, 118, 2}; }   // under the timer, which is 40 px further out with the corner HUD at the edges
-        } else {
-            float px = br.x + g_ptr_x * br.w / 320.0f, py = br.y + g_ptr_y * br.h / 240.0f;
-            pc[np++] = (struct Piece){0, 0, 1, 1, px - 30, py - 30, 60, 60, 3};
+            pc[np++] = (struct Piece){0, 0, 320, 35, 400, 6, 480, 52.5f, 1, 1};
+            { extern volatile int dkr_wide, dkr_wide_corners; pc[np++] = (struct Piece){86, 54, 148, 148, (dkr_wide && dkr_wide_corners ? 1280 : 1240) - 10 - 118, 86, 118, 118, 2, 1}; }   // under the timer, which is 40 px further out with the corner HUD at the edges
+        }
+        if (g_ptr_view && br0.w) {
+            float px = br0.x + g_ptr_x * br0.w / 320.0f, py = br0.y + g_ptr_y * br0.h / 240.0f;
+            pc[np++] = (struct Piece){0, 0, 1, 1, px - 30, py - 30, 60, 60, 3, 1};
         }
         // Drawn (not blitted) so the dark backgrounds can be see-through: hud_fsh.glsl.
         DkGpuAddr hd = dkMemBlockGetGpuAddr(g_hud_data);
@@ -717,7 +742,7 @@ static void present(void) {
         for (int k = 0; k < np; k++) {
             struct Piece* q = &pc[k];
             float u[12] = {q->dx, (float)FB_H - q->dy - q->dh, q->dw, q->dh,
-                           q->sx, 240.0f - q->sy - q->h, q->w, q->h, q->mode, 1.0f, 0, 0};
+                           q->sx, 240.0f - q->sy - q->h, q->w, q->h, q->mode, q->op, 0, 0};
             dkCmdBufPushConstants(g_cmd, hd, 48, 0, 48, u);
             DkBufExtents ub = {hd, 48};
             dkCmdBufBindUniformBuffers(g_cmd, DkStage_Vertex, 0, &ub, 1);
