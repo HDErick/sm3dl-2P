@@ -210,6 +210,10 @@ PRE_PATCHES = {
     # system's Mii data the premade Mii a new file gets is empty, so a saved file showed "New Game"
     # and was created again at every start. A file with a creation date (record +0x28, set when the
     # game creates a file, and saved) is not new either.
+    # The file select's Mii head (F_00264BDC: holder, [holder] the file's record): a saved file whose
+    # owner Mii is empty (made without Mii data) takes the user's own Mii, when one is supplied
+    # (mii.cfsd, runtime/os/hle_fs_cfg.c); the game then saves it with the file.
+    0x264BDC: ('push', ['{ extern void msr_user_mii(u32); msr_user_mii(rd32(r0)); }']),
     0x264D18: ('push', ['{ u32 m_ = rd32(r0 + 0x20u); int ex_ = 0;',
                         '  for (u32 i_ = 0; i_ < 0x60u && !ex_; i_++) if (rd8(m_ + i_)) ex_ = 1;',
                         '  if (rd32(r0 + 0x28u) | rd32(r0 + 0x2Cu)) ex_ = 1;',

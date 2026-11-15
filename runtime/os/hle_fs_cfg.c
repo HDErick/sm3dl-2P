@@ -789,3 +789,35 @@ int svc_cfg(Ipc* q) {
     }
     return 0;
 }
+
+// The user's own Mii for saved files that have none (generate.py 0x264BDC). mii.cfsd is a Mii's
+// 0x60 bytes of store data (what a Mii QR code holds; tools/mii_qr.py makes it from the code's 112
+// bytes), in the game folder (probe: the run folder, or MSR_MII). A file record keeps its owner Mii
+// at [record + 0x20] and its creation date at +0x28; only a file that exists and has an all-zero
+// Mii is given it: an empty slot must stay empty, that is how the game tells a new file.
+void msr_user_mii(u32 rec) {
+    static u8 mii[0x60];
+    static int have = -1;
+    if (have < 0) {
+        have = 0;
+#ifdef __SWITCH__
+        FILE* f = fopen("sdmc:/switch/sm3dl/mii.cfsd", "rb");
+#else
+        FILE* f = fopen(getenv("MSR_MII") ? getenv("MSR_MII") : "mii.cfsd", "rb");
+#endif
+        if (f) {
+            size_t n = fread(mii, 1, sizeof mii, f);
+            fclose(f);
+            unsigned crc = 0;   // CRC-16/XMODEM over the first 0x5E bytes, stored big-endian after them
+            for (int i = 0; i < 0x5E; i++) { crc ^= (unsigned)mii[i] << 8; for (int k = 0; k < 8; k++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF; }
+            have = n == sizeof mii && crc == ((unsigned)mii[0x5E] << 8 | mii[0x5F]);
+            msr_receipt("mii: the user's own Mii (mii.cfsd) %s", have ? "loaded" : "is not valid Mii data: left out");
+        }
+    }
+    if (!have || !rec) return;
+    u32 m = rd32(rec + 0x20u);
+    if (!m || !(rd32(rec + 0x28u) | rd32(rec + 0x2Cu))) return;
+    for (u32 i = 0; i < 0x60u; i++) if (rd8(m + i)) return;
+    memcpy(g_mem + m, mii, sizeof mii);
+    msr_receipt("mii: a saved file without an owner Mii takes the user's own");
+}

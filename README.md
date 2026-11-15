@@ -95,6 +95,10 @@ memory layout is not).
 4. Optional, for Miis: dump the system title 0004009B00010202 (Mii Data) from your own 3DS and put
    its RomFS in the same folder as `sys_0004009B00010202.romfs`. If you only have that title's
    `CFL_Res.dat`, `python3 tools/mii_romfs.py CFL_Res.dat sys_0004009B00010202.romfs` makes the file.
+   Optional, your own Mii on your saved files: `python3 tools/mii_qr.py <key> <photo or bytes of your Mii's QR code> mii.cfsd`
+   (the key is the 3DS's Mii QR key, from your own console) and copy `mii.cfsd` to the same folder. A saved
+   file without an owner Mii (made before the Mii data was there) takes it; otherwise such a file shows
+   one of the game's premade Miis.
 5. Hold **R** while opening any game to get the homebrew menu with full memory, and start SM3DL-nx.
    SM3DL-nx needs a 512 MiB memory window inside that game's address space; if it says it could not
    reserve it, open the homebrew menu through a different (full, 64-bit) game.
