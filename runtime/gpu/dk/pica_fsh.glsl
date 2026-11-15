@@ -115,6 +115,10 @@ float lut(uint table, float x) { // x in entries (0..255.99)
     vec2 t = texelFetch(luts, ivec2(int(e), int(table)), 0).rg;
     return t.r + t.g * (x - e);
 }
+float lut_at(uint table, float e, float d) {   // entry e (0..255) and the distance d past it
+    vec2 t = texelFetch(luts, ivec2(int(e), int(table)), 0).rg;
+    return t.r + t.g * d;
+}
 float pfloat(uint bits, uint man, uint ex) {
     uint width = man + ex + 1u;
     uint sgn = (bits >> (man + ex)) & 1u;
@@ -185,8 +189,13 @@ void lighting() {
             uint table = fld == 2u ? 8u + num : fld;
             float x;
             if (absmode) { res = two ? abs(res) : max(res, 0.0); x = res * 256.0; }
-            else { float e = clamp(floor(res * 128.0), -128.0, 127.0); float idx = e < 0.0 ? e + 256.0 : e; x = idx + (res * 128.0 - e); }
-            float v = scale * lut(table, x);
+            float v;
+            if (absmode) v = scale * lut(table, x);
+            else {   // signed input: entry floor(res * 128) kept to -128..127, and how far past it. (As one
+                // number, entry + fraction, an input of exactly 1 became entry 128, the table's -1 end.)
+                float e = clamp(floor(res * 128.0), -128.0, 127.0);
+                v = scale * lut_at(table, e < 0.0 ? e + 256.0 : e, res * 128.0 - e);
+            }
             if (fld == 0u) val0 = v; else if (fld == 1u) val1 = v; else if (fld == 2u) val2 = v;
             else if (fld == 3u) val3 = v; else if (fld == 4u) val4 = v; else if (fld == 5u) val5 = v; else val6 = v;
         }

@@ -796,6 +796,15 @@ static void draw_inner(int indexed) {
             for (int st = 0; st < 6; st++) { static const u32 b[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
                 msr_log("tex2dump:   tev%d src %08X op %08X comb %08X const %08X scale %08X", st, r[b[st]], r[b[st] + 1], r[b[st] + 2], r[b[st] + 3], r[b[st] + 4]); }
             msr_log("tex2dump:   tev buffer %08X %08X", r[0xE0], r[0xFD]);
+            msr_log("tex2dump:   lighting: 1C0 %08X 1C2 %08X 1C3 %08X 1C4 %08X 1C6 %08X abs(1D0) %08X inputs(1D1) %08X scales(1D2) %08X perm(1D9) %08X", r[0x1C0], r[0x1C2], r[0x1C3], r[0x1C4], r[0x1C6], r[0x1D0], r[0x1D1], r[0x1D2], r[0x1D9]);
+            { u32 num = r[0x1D9] & 7; const u32* b = r + 0x140 + 0x10 * num;
+              msr_log("tex2dump:   light %u: spec0 %08X spec1 %08X diff %08X amb %08X pos %08X %08X spot %08X %08X cfg %08X att %08X %08X", num, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[9], b[10], b[11]); }
+            { extern float pica_lut[24][256][2];
+              for (int t = 0; t < 7; t++) { char buf[700]; int q = 0;
+                  for (int e = 0; e < 256; e += 16) q += snprintf(buf + q, sizeof buf - q, " %.3f/%+.4f", pica_lut[t][e][0], pica_lut[t][e][1]);
+                  q += snprintf(buf + q, sizeof buf - q, " | last %.3f/%+.4f", pica_lut[t][255][0], pica_lut[t][255][1]);
+                  msr_log("tex2dump:   lut %d:%s", t, buf); }
+              FILE* f = fopen("lut.bin", "wb"); if (f) { fwrite(pica_lut, 1, sizeof(float) * 24 * 256 * 2, f); fclose(f); } }
             for (int u = 0; u < 2; u++) { u32 a2 = u ? r[0x95] << 3 : r[0x85] << 3; u32 dm = u ? r[0x92] : r[0x82]; char nm[64]; snprintf(nm, sizeof nm, "t%d_%ux%u_f%u.bin", u, dm >> 16, dm & 0x7FF, (u ? r[0x96] : r[0x8E]) & 15);
                 u8* m = pica_ptr(a2); FILE* f = m ? fopen(nm, "wb") : 0; if (f) { fwrite(m, 1, (dm >> 16) * (dm & 0x7FF) * 4, f); fclose(f); } }
         }

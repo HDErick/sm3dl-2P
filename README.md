@@ -146,7 +146,7 @@ game. From the folder that holds `extract/` (and a Python venv with capstone and
    meanwhile): `tools/shaders/mkpack_records.sh <records> <vertex shader folder>` builds
    `build/nx/shaders.pack` from fragment configuration records (each Switch run folder's
    `fs_new.bin`, or the probe's `MSR_FS_DUMP` file) and the vertex shaders in
-   `sdmc:/switch/sm3dl/shadercache2`; build again to put it in the NRO. The pack is made from game
+   `sdmc:/switch/sm3dl/shadercache3`; build again to put it in the NRO. The pack is made from game
    data: it goes into your own NRO, never the repository.
 
 `rig/` drives a console on the LAN (sys-botbase, FTP, nxlink) for tests; its settings go in

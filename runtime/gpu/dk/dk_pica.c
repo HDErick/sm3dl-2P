@@ -429,11 +429,15 @@ static float fs_pfloat(u32 bits, u32 man, u32 ex) {
     float f; memcpy(&f, &w, 4); return f;
 }
 static float fs_fix13(u32 v) { return (float)((int32_t)((v & 0x1FFFu) << 19) >> 19) / 2047.f; }
+static int g_dbgsw;
 static void fs_fill(FsUbo* fs, const u32* r) {
     memcpy(fs->regs, r + 0x80, sizeof fs->regs);
     fs->depth[0] = pica_f24(r[0x4D]); fs->depth[1] = pica_f24(r[0x4E]); fs->depth[2] = (r[0x6D] & 1) ? 0.f : 1.f; fs->depth[3] = 0;
     for (int st = 0; st < 6; st++) fs_rgba8(fs->tevc[st], r[(st < 4 ? 0xC0 + 8 * st : 0xF0 + 8 * (st - 4)) + 3]);
     fs_rgba8(fs->bufcol, r[0xFD]);
+    if (g_dbgsw & 65536) memset(fs->tevc[3], 0, sizeof fs->tevc[3]);    // test: combiner stage 3's constant black (the floor's second texture times it)
+    if (g_dbgsw & 131072) memset(fs->tevc[0], 0, sizeof fs->tevc[0]);   // test: stage 0's constant black (the specular term times it)
+    if (g_dbgsw & 262144) memset(fs->tevc[4], 0, sizeof fs->tevc[4]);   // test: stage 4's constant black (the vertex colour times it)
     fs_col10(fs->amb, r[0x1C0]);
     fs->amb[3] = (float)((r[0x104] >> 8) & 0xFF);
     if (!(r[0x8F] & 1)) return;   // no lighting: the lights are not read
@@ -444,6 +448,8 @@ static void fs_fill(FsUbo* fs, const u32* r) {
         l[4][0] = fs_pfloat(b[4] & 0xFFFF, 10, 5); l[4][1] = fs_pfloat(b[4] >> 16, 10, 5); l[4][2] = fs_pfloat(b[5] & 0xFFFF, 10, 5); l[4][3] = 0;
         l[5][0] = fs_fix13(b[6]); l[5][1] = fs_fix13(b[6] >> 16); l[5][2] = fs_fix13(b[7]); l[5][3] = 0;
         l[6][0] = fs_pfloat(b[10] & 0xFFFFF, 12, 7); l[6][1] = fs_pfloat(b[11] & 0xFFFFF, 12, 7); l[6][2] = l[6][3] = 0;
+        if (g_dbgsw & 16384) memset(l[0], 0, 2 * sizeof l[0]);   // test: no specular light
+        if (g_dbgsw & 32768) memset(l[2], 0, sizeof l[2]);       // test: no diffuse light
     }
 }
 
@@ -1101,8 +1107,14 @@ static void lut_update(void) {
     dkImageViewDefaults(&iv, &g_lut_img);
     DkCopyBuf cb = {g_dyn_gpu + off, 0, 0};
     DkImageRect r = {0, 0, 0, 256, 24, 1};
+    gpu_barrier();   // the draws before it read the old tables
     dkCmdBufCopyBufferToImage(g_cmd, &cb, &iv, &r, 0);
     GPU_WORK();
+    // and the draws after it the new ones: without this the GPU's texture cache could still hold
+    // the old texels. The game loads other tables for other materials within a frame (a floor's
+    // shine by its own table), and a draw then looked up a mix of old and new entries: thin lines
+    // across the shine on World 1-3's stone floor (user, 11-15).
+    gpu_barrier();
 }
 
 // ---- submission ----------------------------------------------------------------------------------
