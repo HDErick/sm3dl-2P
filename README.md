@@ -29,7 +29,7 @@ with deko3d. You need your own copy of the game.
 | Widescreen | Single-screen layout: 16:9 (port menu, on by default). The game's world camera itself is made 16/15 wider, so the extra width is really drawn and nothing at the new edges is culled (the title screen's birds); the 2D interface and the other cameras' pictures are fitted in unstretched, except 2D pictures that reach both side edges (fades, wipes, backdrops), which fill the width, and the game's corner HUD (timer, coin counter, the World map's labels and item box), which keeps its distance from the wider picture's side edges (placed smoothly by how far to the side a piece is, so pieces sliding in do not jump). The World map's cameras are widened too. In-between pictures (60 fps) place every draw as its frame did |
 | Smooth edges | FXAA on the top screen's picture (port menu, on by default); textures get mip levels (made on the GPU) where the game samples with them, against shimmer on distant floors |
 | Sharp menus | In single-screen mode the bottom screen (file select, pause menu, dialogs) is shown from the 3D screen's large picture |
-| Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted; sensitivity Low by default, Medium, High = the 3DS's own scale; small turns under 2 degrees a second are ignored) |
+| Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted; sensitivity Low by default, Medium, High = the 3DS's own scale; small turns under 2 degrees a second are ignored). The gyroscope's calibration values are a 3DS's (all zeros made the binoculars' view blank: not yet tried again on the console) |
 | Rumble | From the game's sounds, while you are playing (port menu): damage, a life lost, ground pounds, breaking blocks and boards, explosions, stomping several enemies in a row, kicked shells. A single stomp does not rumble (enemies' sounds are played another way) |
 | Camera | The right stick turns the course camera: left and right like the D-pad does, as far as the stick is tilted; up and down raise or lower it around Mario (up to 40 degrees). Let go and it eases back to the game's own view (port menu, Controls: on or off, direction reversible) |
 | HOME menu | The game is suspended while away and continues as before |
@@ -109,15 +109,22 @@ keeps the game from asking again at every start).
 
 ## Controls
 
-The 3DS buttons are on the same Switch buttons (A, B, X, Y, L, R; plus is Start, minus is Select);
-the left stick is the Circle Pad. The touch screen works in handheld mode where the bottom screen is
+Two control schemes (port menu, Controls):
+
+- **Nintendo Switch** (the default): the left stick or the D-pad moves, the right stick is the camera,
+  A or B jumps, X or Y dashes (hold near an item to carry it, let go to throw), L, R, ZL or ZR
+  crouches (a ground pound in the air), plus pauses, a tap of minus uses the stored item.
+- **3DS original**: the 3DS buttons on the same Switch buttons (A, B, X, Y, L, R; plus is Start, minus
+  is Select; the D-pad is the 3DS's, its camera), ZR the stored item; every button can be remapped.
+
+The left stick is the Circle Pad. The touch screen works in handheld mode where the bottom screen is
 shown.
 
 | Switch | Does |
 | --- | --- |
 | Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x (2.5x by default), smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: right stick camera, motion, rumble, button mapping) |
 | Right stick | Turns, raises and lowers the camera (when the pointer is not showing) |
-| ZR | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
+| ZR (3DS scheme), minus tap (Switch scheme) | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
 | Right stick held in (half a second) | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it, ZL touches; it goes away 5 s after the last use |
 | ZL | Single screen: touches where the pointer is |
 | Minus (tap) | Single screen: pauses (the game's Start); otherwise Select |

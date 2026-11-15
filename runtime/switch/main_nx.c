@@ -1067,6 +1067,11 @@ static void input_poll(void) {
     HidAnalogStickState s = padGetStickPos(&g_pad, 0);
     msr_circle_x = g_menu_open ? 0 : (s16)(s.x * 156 / 32767);
     msr_circle_y = g_menu_open ? 0 : (s16)(s.y * 156 / 32767);
+    if (g_set.scheme && !g_menu_open) {   // Switch control scheme: the D-pad moves too (a full tilt of the Circle Pad)
+        u64 dh = padGetButtons(&g_pad);
+        int dxp = !!(dh & HidNpadButton_Right) - !!(dh & HidNpadButton_Left), dyp = !!(dh & HidNpadButton_Up) - !!(dh & HidNpadButton_Down);
+        if (dxp || dyp) { int k = dxp && dyp ? 110 : 156; msr_circle_x = (s16)(dxp * k); msr_circle_y = (s16)(dyp * k); }
+    }
     {   // motion: the controller in use (the console in handheld, a Pro Controller, the right
         // Joy-Con of a pair) as the 3DS gyroscope and accelerometer. Switch: angular velocity in
         // turns a second, acceleration in g; x to the right, y to the top, z out of the screen, as
@@ -1098,7 +1103,7 @@ static void input_poll(void) {
             }
             float g[3] = {st.acceleration.x, st.acceleration.y, st.acceleration.z};
             for (int k = 0; k < 3; k++) {
-                float r = dps[k] * 9.2f, a = g[k] * 512.f;
+                float r = dps[k] * 14.375f, a = g[k] * 512.f;
                 msr_gyro[k] = (s16)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
                 msr_accel[k] = (s16)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
             }

@@ -603,58 +603,97 @@ static u32 msr_tgt_pending_a, msr_tgt_pending_dim;
 int pica_draw_wide_class(int indexed) {
     const u32* r = g_pica.reg;
     u32 n = r[0x228], first = r[0x22A], ib = r[0x227], mode = (r[0x25E] >> 8) & 3;
-    if (n < 3 || n > 96 || (r[0x107] & 1)) return 0;
+    if (n < 3 || (r[0x107] & 1)) return 0;
     u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
     if (indexed && !idx) return 0;
     static float ys[96], xs[96];
-    for (u32 i = 0; i < n; i++) {
-        u32 index;
-        if (!indexed) index = first + i;
-        else if (ib >> 31) { u16 t; memcpy(&t, idx + 2 * i, 2); index = t; }
-        else index = idx[i];
+    int whole = n <= 96;                    // every vertex, in order: triangles can be told apart
+    u32 m = whole ? n : 96, stepv = whole ? 1 : n / 96;
+    for (u32 i = 0; i < m; i++) {
+        u32 index, at = i * stepv;
+        if (!indexed) index = first + at;
+        else if (ib >> 31) { u16 t; memcpy(&t, idx + 2 * at, 2); index = t; }
+        else index = idx[at];
         PicaVertex v;
         shade(index, &v);
         if (!(v.pos.w > 1e-6f)) return 0;
         ys[i] = v.pos.y / v.pos.w; xs[i] = v.pos.x / v.pos.w;
     }
-    // triangle by triangle (text keeps its unused letters as empty triangles at the origin: left out)
-    float y0 = 9, y1 = -9;
+    float y0 = 9, y1 = -9, x0 = 9, x1 = -9;
     int lo = 0, hi = 0, mid = 0;
-    u32 step = mode == 0 ? 3 : 1;
-    for (u32 i = 0; i + 2 < n; i += step) {
-        u32 a = mode == 2 ? 0 : i, b = i + 1, c = i + 2;
-        float area = (xs[b] - xs[a]) * (ys[c] - ys[a]) - (xs[c] - xs[a]) * (ys[b] - ys[a]);
-        if (area < 1e-7f && area > -1e-7f) continue;
-        float t0 = ys[a], t1 = ys[a];
-        if (ys[b] < t0) t0 = ys[b]; if (ys[c] < t0) t0 = ys[c];
-        if (ys[b] > t1) t1 = ys[b]; if (ys[c] > t1) t1 = ys[c];
-        if (t0 < y0) y0 = t0;
-        if (t1 > y1) y1 = t1;
-        if (t0 >= 0.25f) hi++; else if (t1 <= -0.25f) lo++; else mid++;
-    }
-    if (!lo && !hi && !mid) return 0;
-    {   // test log: side pieces that stay in the middle rule
-        static int on = -1; static unsigned nl; static u32 seen[64];
-        if (on < 0) { FILE* f = fopen("sdmc:/switch/sm3dl/widelog.txt", "r"); on = f != 0; if (f) fclose(f); }
-        if (on && (lo || hi) && mid && nl < 64) {
-            u32 sig = n * 131u + (u32)(y0 * 500) * 7u + (u32)(y1 * 500) + mid * 977u; int s2 = 0;
-            for (unsigned i = 0; i < nl; i++) if (seen[i] == sig) s2 = 1;
-            if (!s2) { seen[nl++] = sig; msr_receipt("widelog: %u verts mode %u lo %d hi %d mid %d y %.3f..%.3f", n, mode, lo, hi, mid, y0, y1);
-                for (u32 i = 0; i + 2 < n && i < 36; i += step) msr_receipt("widelog:   tri y %.3f %.3f %.3f x %.3f %.3f %.3f", ys[mode == 2 ? 0 : i], ys[i + 1], ys[i + 2], xs[mode == 2 ? 0 : i], xs[i + 1], xs[i + 2]); }
+    if (whole) {   // triangle by triangle (text keeps its unused letters as empty triangles at the origin: left out)
+        u32 step = mode == 0 ? 3 : 1;
+        for (u32 i = 0; i + 2 < n; i += step) {
+            u32 a = mode == 2 ? 0 : i, b = i + 1, c = i + 2;
+            float area = (xs[b] - xs[a]) * (ys[c] - ys[a]) - (xs[c] - xs[a]) * (ys[b] - ys[a]);
+            if (area < 1e-7f && area > -1e-7f) continue;
+            float t0 = ys[a], t1 = ys[a], u0 = xs[a], u1 = xs[a];
+            if (ys[b] < t0) t0 = ys[b]; if (ys[c] < t0) t0 = ys[c];
+            if (ys[b] > t1) t1 = ys[b]; if (ys[c] > t1) t1 = ys[c];
+            if (xs[b] < u0) u0 = xs[b]; if (xs[c] < u0) u0 = xs[c];
+            if (xs[b] > u1) u1 = xs[b]; if (xs[c] > u1) u1 = xs[c];
+            if (t0 < y0) y0 = t0;
+            if (t1 > y1) y1 = t1;
+            if (u0 < x0) x0 = u0;
+            if (u1 > x1) x1 = u1;
+            if (t0 >= 0.25f) hi++; else if (t1 <= -0.25f) lo++; else mid++;
         }
+        if (!lo && !hi && !mid) return 0;
+        if (y0 <= -0.999f && y1 >= 0.999f && n <= 24 && mid) return 1;
+        if (hi && lo && !mid) return mode == 0 ? 4 : 0;   // pieces at both sides, none across the middle (4: drawn once per side)
+    } else {
+        for (u32 i = 0; i < m; i++) { if (ys[i] < y0) y0 = ys[i]; if (ys[i] > y1) y1 = ys[i]; if (xs[i] < x0) x0 = xs[i]; if (xs[i] > x1) x1 = xs[i]; }
     }
-    if (y0 <= -0.999f && y1 >= 0.999f && n <= 24 && mid) return 1;
-    if (hi && lo && !mid) return mode == 0 ? 4 : 0;   // pieces at both sides, none across the middle (4: drawn once per side)
-    // one piece: by where its middle is, smoothly (pieces slide between the middle and the sides;
-    // outlines and fills are separate draws a little apart and must move alike)
-    float c = (y0 + y1) * 0.5f, ac = c < 0 ? -c : c, half = (y1 - y0) * 0.5f;
-    if (half > 0.5f) return 0;   // a wide piece stays with the middle
-    float t = (ac - 0.3f) / 0.4f;
-    if (t <= 0) return 0;
-    if (t > 1) t = 1;
-    pica_wide_weight = (c < 0 ? -1.f : 1.f) * t * t * (3 - 2 * t);
+    // One piece: by where its middle is, smoothly (pieces slide between the middle and the sides).
+    // Pieces that belong together must be placed alike (a line of text is a draw per font sheet,
+    // "Nint" "endo"; a number's outlines and fills; the title's logo, built of several pictures and
+    // a tail), and which belong together is only known once all are drawn. So the frame's pieces
+    // are gathered into groups of touching boxes, and a piece is placed as the group that it
+    // touches in the LAST frame's result was: by that whole group's middle. A piece that touches
+    // none (the first frame of something new) goes by its own middle.
+    typedef struct { float y0, y1, x0, x1, w; } WBox;
+    static WBox cur[96], last[96];
+    static unsigned ncur, nlast, wframe = ~0u;
+    extern unsigned msr_top_swaps(void);
+    extern int interp_replaying;
+#define WTOUCH(a, b) ((((a).x0 > (b).x0 ? (a).x0 : (b).x0) - ((a).x1 < (b).x1 ? (a).x1 : (b).x1)) <= 0.06f && (((a).y0 > (b).y0 ? (a).y0 : (b).y0) - ((a).y1 < (b).y1 ? (a).y1 : (b).y1)) <= 0.04f)
+#define WWEIGHT(y0_, y1_, w_) do { float c_ = ((y0_) + (y1_)) * 0.5f, a_ = c_ < 0 ? -c_ : c_, t_ = ((y1_) - (y0_)) > 1.0f ? 0 : (a_ - 0.3f) / 0.4f; \
+        if (t_ < 0) t_ = 0; if (t_ > 1) t_ = 1; (w_) = (c_ < 0 ? -1.f : 1.f) * t_ * t_ * (3 - 2 * t_); } while (0)
+    if (wframe != msr_top_swaps()) {   // a new frame: the finished one's groups, each with its place
+        wframe = msr_top_swaps();
+        for (unsigned g = 0; g < ncur; g++) WWEIGHT(cur[g].y0, cur[g].y1, cur[g].w);
+        memcpy(last, cur, sizeof(WBox) * ncur);
+        nlast = ncur;
+        ncur = 0;
+    }
+    WBox me = {y0, y1, x0, x1, 0};
+    WWEIGHT(y0, y1, me.w);
+    float w = me.w;
+    for (unsigned g = 0; g < nlast; g++) if (WTOUCH(me, last[g])) { w = last[g].w; break; }
+    if (!interp_replaying) {   // into this frame's groups: every group it touches becomes one with it
+        int home = -1;
+        for (unsigned g = 0; g < ncur; g++) {
+            if (!WTOUCH(me, cur[g])) continue;
+            if (home < 0) home = (int)g;
+            else {   // a second group touched: merged into the first, the last one takes its slot
+                if (cur[g].y0 < cur[home].y0) cur[home].y0 = cur[g].y0; if (cur[g].y1 > cur[home].y1) cur[home].y1 = cur[g].y1;
+                if (cur[g].x0 < cur[home].x0) cur[home].x0 = cur[g].x0; if (cur[g].x1 > cur[home].x1) cur[home].x1 = cur[g].x1;
+                cur[g] = cur[--ncur];
+                g--;
+            }
+        }
+        if (home >= 0) {
+            if (y0 < cur[home].y0) cur[home].y0 = y0; if (y1 > cur[home].y1) cur[home].y1 = y1;
+            if (x0 < cur[home].x0) cur[home].x0 = x0; if (x1 > cur[home].x1) cur[home].x1 = x1;
+        } else if (ncur < 96) cur[ncur++] = me;
+    }
+#undef WTOUCH
+#undef WWEIGHT
+    if (w == 0) return 0;
+    pica_wide_weight = w;
     return 5;
 }
+
 // Widescreen: how far to the side a draw of any size sits (-1 to 1, as pica_wide_weight), from up
 // to 48 of its vertices: a 3D item shown inside a 2D HUD ring (the World map's item box) moves out
 // with the ring.

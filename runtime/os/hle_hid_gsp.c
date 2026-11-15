@@ -495,12 +495,15 @@ int svc_hid(Ipc* q) {
         return 1;
     }
     case 0x0015: {  // GetGyroscopeLowRawToDpsCoefficient -> float
-        u32 w[1] = {0x41136666u};  // 9.2f
+        u32 w[1] = {0x41660000u};  // 14.375 raw units a degree a second, the 3DS's own value
         ipc_reply(q, w, 1);
         return 1;
     }
-    case 0x0016: {  // GetGyroscopeLowCalibrateParam -> 20 bytes of zero offsets
-        u32 w[5] = {0, 0, 0, 0, 0};
+    case 0x0016: {  // GetGyroscopeLowCalibrateParam -> per axis: zero point, positive and negative unit points (s16)
+        // All zeros made the game's hid library divide by (unit - zero) = 0: with the gyroscope on
+        // (the binoculars) the view direction was not a number and nothing but the clear colour was
+        // drawn. 6700 is about what a 3DS reports.
+        u32 w[5] = {0x1A2C0000u, 0x0000E5D4u, 0xE5D41A2Cu, 0x1A2C0000u, 0x0000E5D4u};
         ipc_reply(q, w, 5);
         return 1;
     }

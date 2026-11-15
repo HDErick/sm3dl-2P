@@ -73,13 +73,13 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_MOTION_SENS, ROW_RUMBLE, ROW_CAM, ROW_CAM_INV, ROW_HUD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_RESTORE, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_BACK, NROWS };
+enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_MOTION_SENS, ROW_RUMBLE, ROW_CAM, ROW_CAM_INV, ROW_SCHEME, ROW_HUD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_RESTORE, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_BACK, NROWS };
 // Two pages: the main one, and Controls (motion, rumble, the button mapping). Each lists its rows in
 // order; a negative entry is a gap before the next row.
 #define GAP (-1)
 static const int k_page_main[] = {ROW_LAYOUT, ROW_WIDE, ROW_HUD, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES,
                                   GAP, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, GAP, ROW_RESTORE, ROW_CONTROLS, ROW_CLOSE};
-static const int k_page_ctrl[] = {ROW_CAM, ROW_CAM_INV, ROW_MOTION, ROW_MOTION_SENS, ROW_RUMBLE, GAP, ROW_BIND0, ROW_BIND0 + 1, ROW_BIND0 + 2, ROW_BIND0 + 3, ROW_BIND0 + 4, ROW_BIND0 + 5,
+static const int k_page_ctrl[] = {ROW_SCHEME, ROW_CAM, ROW_CAM_INV, ROW_MOTION, ROW_MOTION_SENS, ROW_RUMBLE, GAP, ROW_BIND0, ROW_BIND0 + 1, ROW_BIND0 + 2, ROW_BIND0 + 3, ROW_BIND0 + 4, ROW_BIND0 + 5,
                                   ROW_BIND0 + 6, ROW_BIND0 + 7, ROW_BIND0 + 8, GAP, ROW_RESET, ROW_BACK};
 static int g_page;   // 0 main, 1 controls
 static const int* page_rows(int* n) {
@@ -197,7 +197,7 @@ static void save(void) {
     // written in place: the SD card cannot rename over an existing file (learned on MPH-nx)
     FILE* f = fopen(g_path, "w");
     if (!f) return;
-    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\nhd=%d\nmotion=%d\nwide=%d\naa=%d\nrumble=%d\ncam=%d\ncam_inv=%d\nhud=%d\nmotion_sens=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.hd, g_set.motion, g_set.wide, g_set.aa, g_set.rumble, g_set.cam, g_set.cam_inv, g_set.hud, g_set.motion_sens, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
+    fprintf(f, "layout=%d\nclock=%d\ngpu=%d\nfps=%d\nsync=%d\ncopies=%d\nscale=%d\nfps60=%d\ndrs=%d\nhd=%d\nmotion=%d\nwide=%d\naa=%d\nrumble=%d\ncam=%d\ncam_inv=%d\nhud=%d\nmotion_sens=%d\nscheme=%d\ncheat_lives=%d\ncheat_coins=%d\ncheat_jump=%d\ncheat_item=%d\n", g_set.layout, g_set.clock, g_set.gpu, g_set.show_fps, g_set.sync, g_set.copies, g_set.scale, g_set.fps60, g_set.drs, g_set.hd, g_set.motion, g_set.wide, g_set.aa, g_set.rumble, g_set.cam, g_set.cam_inv, g_set.hud, g_set.motion_sens, g_set.scheme, g_set.cheat_lives, g_set.cheat_coins, g_set.cheat_jump, g_set.cheat_item);
     for (int k = 0; k < NBIND; k++) fprintf(f, "bind%d=%llu\n", k, (unsigned long long)g_set.bind[k]);
     fclose(f);
 }
@@ -215,6 +215,7 @@ void port_menu_init(const char* settings_path) {
     g_set.rumble = 1; // rumble on
     g_set.cam = 1;    // right stick camera
     g_set.hud = 1;    // single screen: the corner HUD
+    g_set.scheme = 1; // Nintendo Switch control scheme (user 11-15: the default)
     g_set.sync = 1;   // Fewer waits: played on since MSR-nx test 13 without problems; also clean on SM3DL with the frame plan off
     memcpy(g_set.bind, k_bind_default, sizeof g_set.bind);
     FILE* f = fopen(g_path, "r");
@@ -242,6 +243,7 @@ void port_menu_init(const char* settings_path) {
             else if (sscanf(line, "cam_inv=%d", &v) == 1) g_set.cam_inv = v != 0;
             else if (sscanf(line, "hud=%d", &v) == 1) g_set.hud = v != 0;
             else if (sscanf(line, "motion_sens=%d", &v) == 1 && v >= 0 && v < 3) g_set.motion_sens = v;
+            else if (sscanf(line, "scheme=%d", &v) == 1 && v >= 0 && v < 2) g_set.scheme = v;
             else if (sscanf(line, "cheat_lives=%d", &v) == 1) g_set.cheat_lives = v != 0;
             else if (sscanf(line, "cheat_coins=%d", &v) == 1) g_set.cheat_coins = v != 0;
             else if (sscanf(line, "cheat_jump=%d", &v) == 1 && v >= 0 && v < 3) g_set.cheat_jump = v;
@@ -317,6 +319,7 @@ static void draw(void) {
         else if (r == ROW_HUD) { label = "  Corner HUD (single screen)"; snprintf(v, sizeof v, "< %s >", g_set.hud ? "On" : "Off"); }
         else if (r == ROW_CAM_INV) { label = "  Camera direction"; snprintf(v, sizeof v, "< %s >", g_set.cam_inv ? "Reversed" : "Normal"); }
         else if (r == ROW_MOTION_SENS) { static const char* sn[3] = {"Low", "Medium", "High"}; label = "  Motion sensitivity"; snprintf(v, sizeof v, "< %s >", sn[g_set.motion_sens % 3]); }
+        else if (r == ROW_SCHEME) { label = "Control scheme"; snprintf(v, sizeof v, "< %s >", g_set.scheme ? "Nintendo Switch" : "3DS original"); }
         else if (r == ROW_RUMBLE) { label = "Rumble"; snprintf(v, sizeof v, "< %s >", g_set.rumble ? "On" : "Off"); }
         else if (r == ROW_CH_LIVES) { label = "Cheat: infinite lives"; snprintf(v, sizeof v, "< %s >", g_set.cheat_lives ? "On" : "Off"); }
         else if (r == ROW_CH_COINS) { label = "Cheat: infinite coins"; snprintf(v, sizeof v, "< %s >", g_set.cheat_coins ? "On" : "Off"); }
@@ -335,7 +338,10 @@ static void draw(void) {
         else if (r < ROW_RESET) {
             int k = r - ROW_BIND0;
             label = k_bind_names[k];
-            if (g_wait_bind == k) snprintf(v, sizeof v, "press a Switch button...");
+            // the Switch scheme's buttons are fixed (port_menu_buttons): shown, not changed here
+            static const char* k_sw_scheme[NBIND] = {"A", "B", "X", "Y", "L or ZL", "R or ZR", "Plus", "-", "Minus (tap)"};
+            if (g_set.scheme) snprintf(v, sizeof v, "%s", k_sw_scheme[k]);
+            else if (g_wait_bind == k) snprintf(v, sizeof v, "press a Switch button...");
             else snprintf(v, sizeof v, "%s", sw_name(g_set.bind[k]));
         } else if (r == ROW_RESET) label = "Reset button mapping";
         else if (r == ROW_CONTROLS) { label = "Controls..."; snprintf(v, sizeof v, "camera, motion, rumble, buttons"); }
@@ -438,6 +444,7 @@ u32 port_menu_input(u64 held) {
         }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_HUD) { g_set.hud = !g_set.hud; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_CAM_INV) { g_set.cam_inv = !g_set.cam_inv; g_dirty = 1; }
+        if ((dx || (down & HidNpadButton_A)) && cur == ROW_SCHEME) { g_set.scheme = !g_set.scheme; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_MOTION_SENS) { g_set.motion_sens = (g_set.motion_sens + 3 + (dx ? dx : 1)) % 3; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_RUMBLE) { g_set.rumble = !g_set.rumble; g_dirty = 1; }
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_CH_LIVES) { g_set.cheat_lives = !g_set.cheat_lives; g_dirty = 1; }
@@ -447,7 +454,7 @@ u32 port_menu_input(u64 held) {
         if ((dx || (down & HidNpadButton_A)) && cur == ROW_FPS) { g_set.show_fps = !g_set.show_fps; g_dirty = 1; }
         if (dx && cur == ROW_CLOCK) { g_set.clock = (g_set.clock + CLOCK_COUNT + dx) % CLOCK_COUNT; clock_apply(); g_dirty = 1; }
         if (down & HidNpadButton_A) {
-            if (cur >= ROW_BIND0 && cur < ROW_RESET) { g_wait_bind = cur - ROW_BIND0; g_dirty = 1; }
+            if (cur >= ROW_BIND0 && cur < ROW_RESET) { if (!g_set.scheme) { g_wait_bind = cur - ROW_BIND0; g_dirty = 1; } }
             else if (cur == ROW_RESET) { memcpy(g_set.bind, k_bind_default, sizeof g_set.bind); g_dirty = 1; }
             else if (cur == ROW_CLOSE) open_menu(0);
             else if (cur == ROW_CONTROLS) { g_page = 1; g_row = 0; g_dirty = 1; }
@@ -512,13 +519,29 @@ u32 port_menu_input(u64 held) {
         if (minus_since && !minus_used && now - minus_since < 500000000ull) {
             // single-screen mode: the tap is the game's Start (its pause menu, which brings the bottom
             // screen up by itself, main_nx.c); otherwise Select
-            if (single) start_until = now + 100000000ull;
+            if (g_set.scheme) g_beam_request = 1;   // Switch scheme: the stored item
+            else if (single) start_until = now + 100000000ull;
             else select_until = now + 100000000ull;
         }
         minus_since = 0;
         minus_used = 0;
     }
     u32 b = 0;
+    if (g_set.scheme) {
+        // Nintendo Switch scheme (as the Switch's own 3D Mario games): the left stick or the D-pad
+        // moves (main_nx.c turns the D-pad into the Circle Pad), the right stick is the camera, A
+        // or B jumps, X or Y dashes, any shoulder button crouches (ground pound in the air), plus
+        // pauses, a tap of minus uses the stored item. The 3DS's D-pad (its camera) is not sent.
+        if (held & HidNpadButton_A) b |= 1u << B3_A;
+        if (held & HidNpadButton_B) b |= 1u << B3_B;
+        if (held & HidNpadButton_X) b |= 1u << B3_X;
+        if (held & HidNpadButton_Y) b |= 1u << B3_Y;
+        if (held & (HidNpadButton_L | HidNpadButton_ZL)) b |= 1u << B3_L;
+        if (held & (HidNpadButton_R | HidNpadButton_ZR)) b |= 1u << B3_R;
+        if (down & HidNpadButton_Plus) start_until = now + 100000000ull;
+        if (now < start_until) b |= 1u << B3_START;
+        return b;
+    }
     for (int k = 0; k < NBIND; k++) {
         u64 sb = g_set.bind[k];
         if (k_bind_bits[k] < 0) { if (down & sb) g_beam_request = 1; continue; }   // Item box

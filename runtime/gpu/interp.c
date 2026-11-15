@@ -11,8 +11,8 @@
 // screen's left image (the bottom screen's or the right eye's) up to the transfer into the top
 // left image. Its PICA state at the start is kept, and every draw's float uniforms with a
 // signature (program entry, vertex and index buffers, count, first texture, colour target).
-// Matching: B's draws take A's in order, each the next with the same signature within a short
-// window (repeated objects, coins, keep their order).
+// Matching: each of B's draws takes the draw of A with the same signature and the closest
+// uniforms, within a short window of its own place (match_sets).
 //
 // Replay, right after B's top-left transfer: the PICA state goes back to the window's start, B's
 // commands run again, uploads (DMA) are skipped (VRAM still holds them), fills, copies and
@@ -276,19 +276,33 @@ static void match_sets(void) {
         g_global[r] = na * 10 >= a->n * 9 && nb * 10 >= b->n * 9;
     }
     g_match = (int*)realloc(g_match, sizeof(int) * (b->n ? b->n : 1));
-    unsigned j = 0;
+    // Each B draw names the A draw with its signature (within WINDOW places of its own) whose
+    // uniforms are closest; an A draw named by several B draws goes to the closest of them, and the
+    // others stay as in B. (Taking A's draws in order instead gave a draw new in B, an enemy's
+    // shadow or a butterfly coming into view, the partner of a neighbour: it was drawn halfway
+    // between two unrelated places, and the neighbour not blended. 1-2's Koopa floor, user 11-15.)
+    static int* own; static float* dist; static unsigned cap;
+    if (cap < a->n + b->n + 1) { cap = a->n + b->n + 1; own = (int*)realloc(own, sizeof(int) * cap); dist = (float*)realloc(dist, sizeof(float) * cap); }
+    for (unsigned t = 0; t < a->n; t++) own[t] = -1;
     for (unsigned k = 0; k < b->n; k++) {
         g_match[k] = -1;
-        int best = -1, nc = 0;
+        int best = -1;
         float bd = 0;
-        for (unsigned t = j; t < a->n && t < j + WINDOW && nc < MAX_CAND; t++) {
+        unsigned t0 = k > WINDOW ? k - WINDOW : 0;
+        for (unsigned t = t0; t < a->n && t <= k + WINDOW; t++) {
             if (a->s[t].sig != b->s[k].sig) continue;
-            nc++;
             float dd = snap_dist(&a->s[t], &b->s[k]);
             if (best < 0 || dd < bd) { best = (int)t; bd = dd; }
-            if (dd < 0.01f) break;   // as good as it gets
+            if (dd == 0) break;
         }
-        if (best >= 0 && bd <= FAR) { g_match[k] = best; j = (unsigned)best + 1; }
+        dist[k] = bd;
+        if (best >= 0 && bd <= FAR) {
+            int o = own[best];
+            if (o < 0 || bd < dist[o]) {
+                if (o >= 0) { g_match[o] = -1; g_far++; }   // the earlier claimant: drawn as in B, counted as present
+                own[best] = (int)k; g_match[k] = best;
+            } else g_far++;
+        }
         else if (best >= 0) {
             g_far++;
             // which uniforms make it far: each register's share of the distance
