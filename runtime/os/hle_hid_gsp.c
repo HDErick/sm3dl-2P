@@ -319,7 +319,11 @@ void msr_se_played(u32 nameref) {
 #ifndef __SWITCH__
     if (getenv("MSR_SELOG")) { static unsigned k; if (k++ < 400) msr_log("se: %.40s", n); }
 #endif
-    if (n[0] != 'S' || n[1] != 'e') return;
+    if (n[0] != 'S' || n[1] != 'e') {   // music and other streams: each start in the receipt (a tune starting over shows here)
+        static unsigned nl; extern u64 sched_now_ns(void);
+        if (nl < 300) { nl++; msr_receipt("sound: \"%.40s\" started at %.1f s", n, sched_now_ns() / 1e9); }
+        return;
+    }
     static const struct { const char* part; float amp; unsigned ms; } k[] = {
         {"LastDamage", 1.0f, 450},   // a life lost
         {"Damage", 0.8f, 250},       // the player hurt (SePmDamageS, SePvDamageS)

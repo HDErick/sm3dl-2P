@@ -254,6 +254,20 @@ static float snap_dist(const Snap* a, const Snap* b) {
     }
     return sd / (sm + 1e-9f);
 }
+// A vector (the first three of a register's four floats: a matrix row's rotation part) of similar
+// length in both draws that points more than 60 degrees elsewhere.
+static int turned(const Snap* a, const Snap* b) {
+    for (int r = 0; r < 96; r++) {
+        if (g_global[r] || !(a->used[r >> 5] & b->used[r >> 5] & (1u << (r & 31)))) continue;
+        const float* x = &a->f[r].x; const float* y = &b->f[r].x;
+        float la = x[0] * x[0] + x[1] * x[1] + x[2] * x[2], lb = y[0] * y[0] + y[1] * y[1] + y[2] * y[2];
+        if (!(la > 1e-6f) || !(lb > 1e-6f) || la > 4 * lb || lb > 4 * la) continue;
+        float d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+        if (d - d != 0) continue;
+        if (d < 0.5f * sqrtf(la * lb)) return 1;
+    }
+    return 0;
+}
 // Each B draw takes, of A's next draws with its signature (in order, within WINDOW), the one with
 // the closest uniforms; none when even that is far off (a draw new in B among repeated ones would
 // otherwise take a neighbour's place and land halfway between two unrelated places).
@@ -296,6 +310,10 @@ static void match_sets(void) {
             if (dd == 0) break;
         }
         dist[k] = bd;
+        // A matrix row that turned far between the two frames (a butterfly's wing going from up to
+        // down, 1-2's last area) blends to something flat or tiny halfway: the draw vanished in
+        // every in-between picture. Such a draw stays as in B.
+        if (best >= 0 && bd <= FAR && turned(&a->s[best], &b->s[k])) bd = dist[k] = FAR + 1;
         if (best >= 0 && bd <= FAR) {
             int o = own[best];
             if (o < 0 || bd < dist[o]) {

@@ -448,6 +448,27 @@ static int fs_file(Ipc* q, KObject* o) {
             MSR_PERF_BEGIN(PERF_FS_READ);
             if (f->romfs) {
                 got = romfs_read(f, off, g_mem + dst, want);
+                {   // streamed music is read block after block: a read that goes back inside a stream
+                    // being read is the tune starting over (or looping); each in the receipt
+                    static struct { u64 start, next; u64 at; } st[4];
+                    static unsigned logged;
+                    extern u64 sched_now_ns(void);
+                    if (want >= 0x1000u && want <= 0x20000u) {
+                        int hit = -1, old = 0;
+                        for (int k = 0; k < 4; k++) {
+                            if (st[k].next && off >= st[k].start && off <= st[k].next + 0x40000u) { hit = k; break; }
+                            if (st[k].at < st[old].at) old = k;
+                        }
+                        if (hit < 0) { hit = old; st[hit].start = off; st[hit].next = off; }
+                        else if (off + 0x8000u < st[hit].next && logged < 200) {
+                            logged++;
+                            msr_receipt("sound: the stream read at %llX went back from %llX to %llX at %.1f s (the tune starts over or loops)",
+                                        (unsigned long long)st[hit].start, (unsigned long long)st[hit].next, (unsigned long long)off, sched_now_ns() / 1e9);
+                        }
+                        st[hit].next = off + want;
+                        st[hit].at = sched_now_ns();
+                    }
+                }
                 static int check = -1;   // MSR_RCCHECK: every cached read compared with a direct one
                 if (check < 0) check = getenv("MSR_RCCHECK") != 0;
                 if (check) {
