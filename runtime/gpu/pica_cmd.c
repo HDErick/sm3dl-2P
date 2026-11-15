@@ -595,16 +595,76 @@ int pica_world_draw(void) {
 // along the screen's width (clip y). 1: it reaches both side edges with a few vertices (a fade, a
 // wipe, a backdrop, a bar) and fills the wider picture. 2 / 3: all of it is in the outer half on the
 // clip -y / +y side and near that edge (the timer, the coin counter): it keeps its place from that
-// edge of the wider picture, as a widescreen game's corner HUD does. 0: the rest, fitted in around
+// edge of the wider picture, as a widescreen game's corner HUD does (4: pieces of both sides in
+// one draw; 5: part of the way, pica_wide_weight). 0: the rest, fitted in around
 // the centre. (Both rules are TriAevum-Switch's ideas for its 16:9 menus and HUD.)
+float pica_wide_weight;   // class 5: -1 (the clip -y edge) to 1 (the +y edge), 0 the middle
 int pica_draw_wide_class(int indexed) {
     const u32* r = g_pica.reg;
-    u32 n = r[0x228], first = r[0x22A], ib = r[0x227];
-    if (!n || n > 64 || (r[0x107] & 1)) return 0;
+    u32 n = r[0x228], first = r[0x22A], ib = r[0x227], mode = (r[0x25E] >> 8) & 3;
+    if (n < 3 || n > 96 || (r[0x107] & 1)) return 0;
     u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
     if (indexed && !idx) return 0;
-    float y0 = 9, y1 = -9;
+    static float ys[96], xs[96];
     for (u32 i = 0; i < n; i++) {
+        u32 index;
+        if (!indexed) index = first + i;
+        else if (ib >> 31) { u16 t; memcpy(&t, idx + 2 * i, 2); index = t; }
+        else index = idx[i];
+        PicaVertex v;
+        shade(index, &v);
+        if (!(v.pos.w > 1e-6f)) return 0;
+        ys[i] = v.pos.y / v.pos.w; xs[i] = v.pos.x / v.pos.w;
+    }
+    // triangle by triangle (text keeps its unused letters as empty triangles at the origin: left out)
+    float y0 = 9, y1 = -9;
+    int lo = 0, hi = 0, mid = 0;
+    u32 step = mode == 0 ? 3 : 1;
+    for (u32 i = 0; i + 2 < n; i += step) {
+        u32 a = mode == 2 ? 0 : i, b = i + 1, c = i + 2;
+        float area = (xs[b] - xs[a]) * (ys[c] - ys[a]) - (xs[c] - xs[a]) * (ys[b] - ys[a]);
+        if (area < 1e-7f && area > -1e-7f) continue;
+        float t0 = ys[a], t1 = ys[a];
+        if (ys[b] < t0) t0 = ys[b]; if (ys[c] < t0) t0 = ys[c];
+        if (ys[b] > t1) t1 = ys[b]; if (ys[c] > t1) t1 = ys[c];
+        if (t0 < y0) y0 = t0;
+        if (t1 > y1) y1 = t1;
+        if (t0 >= 0.25f) hi++; else if (t1 <= -0.25f) lo++; else mid++;
+    }
+    if (!lo && !hi && !mid) return 0;
+    {   // test log: side pieces that stay in the middle rule
+        static int on = -1; static unsigned nl; static u32 seen[64];
+        if (on < 0) { FILE* f = fopen("sdmc:/switch/sm3dl/widelog.txt", "r"); on = f != 0; if (f) fclose(f); }
+        if (on && (lo || hi) && mid && nl < 64) {
+            u32 sig = n * 131u + (u32)(y0 * 500) * 7u + (u32)(y1 * 500) + mid * 977u; int s2 = 0;
+            for (unsigned i = 0; i < nl; i++) if (seen[i] == sig) s2 = 1;
+            if (!s2) { seen[nl++] = sig; msr_receipt("widelog: %u verts mode %u lo %d hi %d mid %d y %.3f..%.3f", n, mode, lo, hi, mid, y0, y1);
+                for (u32 i = 0; i + 2 < n && i < 36; i += step) msr_receipt("widelog:   tri y %.3f %.3f %.3f x %.3f %.3f %.3f", ys[mode == 2 ? 0 : i], ys[i + 1], ys[i + 2], xs[mode == 2 ? 0 : i], xs[i + 1], xs[i + 2]); }
+        }
+    }
+    if (y0 <= -0.999f && y1 >= 0.999f && n <= 24 && mid) return 1;
+    if (hi && lo && !mid) return mode == 0 ? 4 : 0;   // pieces at both sides, none across the middle (4: drawn once per side)
+    // one piece: by where its middle is, smoothly (pieces slide between the middle and the sides;
+    // outlines and fills are separate draws a little apart and must move alike)
+    float c = (y0 + y1) * 0.5f, ac = c < 0 ? -c : c, half = (y1 - y0) * 0.5f;
+    if (half > 0.5f) return 0;   // a wide piece stays with the middle
+    float t = (ac - 0.3f) / 0.4f;
+    if (t <= 0) return 0;
+    if (t > 1) t = 1;
+    pica_wide_weight = (c < 0 ? -1.f : 1.f) * t * t * (3 - 2 * t);
+    return 5;
+}
+// Widescreen: how far to the side a draw of any size sits (-1 to 1, as pica_wide_weight), from up
+// to 48 of its vertices: a 3D item shown inside a 2D HUD ring (the World map's item box) moves out
+// with the ring.
+float pica_draw_side_weight(int indexed) {
+    const u32* r = g_pica.reg;
+    u32 n = r[0x228], first = r[0x22A], ib = r[0x227];
+    u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
+    if (!n || (indexed && !idx)) return 0;
+    u32 step = n > 48 ? n / 48 : 1;
+    float y0 = 9, y1 = -9;
+    for (u32 i = 0; i < n; i += step) {
         u32 index;
         if (!indexed) index = first + i;
         else if (ib >> 31) { u16 t; memcpy(&t, idx + 2 * i, 2); index = t; }
@@ -616,10 +676,10 @@ int pica_draw_wide_class(int indexed) {
         if (y < y0) y0 = y;
         if (y > y1) y1 = y;
     }
-    if (y0 <= -0.999f && y1 >= 0.999f) return n <= 24;
-    if (y0 >= 0.5f && y1 >= 0.8f && y1 <= 1.0f) return 3;
-    if (y1 <= -0.5f && y0 <= -0.8f && y0 >= -1.0f) return 2;
-    return 0;
+    float c = (y0 + y1) * 0.5f, ac = c < 0 ? -c : c, t = (ac - 0.3f) / 0.4f;
+    if (t <= 0 || y1 - y0 > 1.0f) return 0;
+    if (t > 1) t = 1;
+    return (c < 0 ? -1.f : 1.f) * t * t * (3 - 2 * t);
 }
 static void draw_inner(int indexed) {
     const u32* r = g_pica.reg;

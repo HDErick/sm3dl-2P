@@ -1213,7 +1213,7 @@ static const u32 k_texregs[3][5] = {{0x81, 0x82, 0x83, 0x85, 0x8E}, {0x91, 0x92,
 // In-between frames (gpu/interp.c) draw the window's draws a second time with other float
 // uniforms only: each live draw's vertex, index, program and descriptor data in the dynamic area
 // and its shaders are kept by its index in the window, and the replay of that draw uses them.
-typedef struct { u32 key, n, epoch, voff, vbytes, ioff, doff, lo, count, win; DkGpuAddr prog; const DkShader* sh[2]; int ez, ok; } DrawRec;
+typedef struct { u32 key, n, epoch, voff, vbytes, ioff, doff, lo, count, win; DkGpuAddr prog; const DkShader* sh[2]; int ez, ok, wc; float ww; } DrawRec;
 #define NREC 2048
 static DrawRec g_drec[NREC];
 unsigned dkr_rec_hits, dkr_rec_miss;
@@ -1375,7 +1375,7 @@ static int dk_draw_inner(int indexed) {
 
     if (rec && !interp_replaying) {
         rec->key = key; rec->n = n; rec->epoch = g_dyn_epoch; rec->voff = voff; rec->vbytes = vbytes;
-        rec->ioff = ioff; rec->doff = doff; rec->prog = g_program_addr; rec->sh[0] = rec->sh[1] = 0; rec->ok = 1;
+        rec->ioff = ioff; rec->doff = doff; rec->prog = g_program_addr; rec->sh[0] = rec->sh[1] = 0; rec->wc = 0; rec->ok = 1;
         rec->lo = lo; rec->count = count; rec->win = interp_win_id;
     }
     }
@@ -1439,6 +1439,8 @@ phase_c:
     int wide_top = dkr_wide && cs->w == 240 && cs->h == 400;
     int wide_part;
     float wide_off = -1.f;   // >= 0: the viewport squeezed along the screen's width, starting here
+    int wide_both = 0;
+    float wide_shift = 0;   // a widened camera's HUD item: moved this far along the screen's width
     {
         float pvh = pica_f24(r[0x43]);
         s32 pvy = (s32)((r[0x68] >> 16) << 22) >> 22;
@@ -1451,10 +1453,24 @@ phase_c:
     if (wide_top && !wide_part) {
         int pica_world_draw(void);
         int pica_draw_wide_class(int);
-        int wc = pica_world_draw() ? -1 : pica_draw_wide_class(indexed);
-        if (wc < 0) g_main_cam_draws++;
+        // an in-between picture's draw is placed as the frame's own draw was: its camera is halfway
+        // between two frames' (a zoom: the course start), which no camera's scale matches, and the
+        // world was squeezed in those pictures (the picture shook)
+        int wc;
+        extern float pica_wide_weight;
+        float ww = 0;
+        if (reuse && rec->wc) { wc = rec->wc - 2; ww = rec->ww; }
+        else {
+            wc = pica_world_draw() ? -1 : pica_draw_wide_class(indexed);
+            if (wc == 5) ww = pica_wide_weight;
+            // a narrow camera (a close view of one thing: the World map's item box item; the course
+            // cameras' scale is 1 to 2): an item of the HUD, moved out with the 2D ring around it
+            if (wc < 0 && dkr_wide_corners) { float pica_draw_side_weight(int); float xs = g_pica.vs.f[87].x; if (xs > 5.f || xs < -5.f) ww = pica_draw_side_weight(indexed); }
+            if (rec && !interp_replaying && rec->ok) { rec->wc = wc + 2; rec->ww = ww; }
+        }
+        if (wc < 0) { g_main_cam_draws++; wide_shift = ww * (float)H * (1.f / 32.f); }
         else if (wc == 1) g_full_draws++;
-        else if (wc >= 2 && dkr_wide_corners) { g_corner_draws++; wide_off = wc == 3 ? (float)H * (1.f / 16.f) : 0.f; }   // squeezed by its viewport, from that edge (below)
+        else if (wc >= 2 && dkr_wide_corners) { g_corner_draws++; if (wc == 4) wide_both = 1; wide_off = (float)H * (1.f / 32.f) * (1.f + ww); }   // squeezed by its viewport, placed between the middle and its edge (below)   // squeezed by its viewport, from that edge (below)
         else { g_other_draws++; float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); vs.base[1] = (r[0x107] & 1) ? 0 : 1; }
     }
     for (int k = 0; k < 16; k++) {
@@ -1538,7 +1554,30 @@ phase_c:
         vp.near = offset;
         vp.far = offset - scale;
     }
-    if (wide_part) wide_off = H * 0.5f * (1.f / 16.f);   // widescreen, part of the screen: squeezed toward the screen's centre along its width (y here)
+    dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh, 2);
+    u32 mode = (r[0x25E] >> 8) & 3;
+    DkPrimitive prim = mode == 1 ? DkPrimitive_TriangleStrip : mode == 2 ? DkPrimitive_TriangleFan : DkPrimitive_Triangles;
+    int profd = prof_begin();
+    if (indexed) dkCmdBufBindIdxBuffer(g_cmd, DkIdxFormat_Uint16, g_dyn_gpu + ioff);
+    // widescreen, HUD pieces of both sides in one draw: drawn twice, each half of the screen from its own edge
+    const DkViewport vp0 = vp;
+    for (int pass = 0; pass < (wide_both ? 2 : 1); pass++) {
+    vp = vp0;
+    vp.y += wide_shift;
+    if (wide_both) wide_off = pass ? (float)H * (1.f / 16.f) : 0.f;
+    if (wide_part) {
+        wide_off = H * 0.5f * (1.f / 16.f);
+        // a small view at a side of the screen (the World map's item box item, inside its 2D ring):
+        // from that edge, like the corner HUD around it
+        if (dkr_wide_corners) {
+            float c = (vp.y + vp.height * 0.5f) / (H * 0.5f) - 1.f, ac = c < 0 ? -c : c, t = (ac - 0.3f) / 0.4f;
+            if (t > 1) t = 1;
+            if (t > 0) wide_off = H * (1.f / 32.f) * (1.f + (c < 0 ? -1.f : 1.f) * t * t * (3 - 2 * t));
+        }
+        static unsigned nlv; static float lv[8][2]; int sn = 0;
+        for (unsigned i = 0; i < nlv; i++) if (lv[i][0] == vp.y && lv[i][1] == vp.height) sn = 1;
+        if (!sn && nlv < 8) { lv[nlv][0] = vp.y; lv[nlv][1] = vp.height; nlv++; msr_receipt("widescreen: a small view at %g, %g wide (of %u)", vp.y, vp.height, H); }
+    }   // widescreen, part of the screen: squeezed toward the screen's centre along its width (y here)
     if (wide_off >= 0) {
         float k = 15.f / 16.f;
         int pica_world_draw(void);
@@ -1567,17 +1606,16 @@ phase_c:
             sc.width = (e0x * cs->sw + W - 1) / W - sc.x; sc.height = (e0y * cs->sh + H - 1) / H - sc.y;
         }
     }
+    if (wide_both) {   // this pass's half of the screen (along its width, y here)
+        u32 half = cs->sh / 2, lo = pass ? half : 0, hi = pass ? cs->sh : half;
+        u32 a0 = sc.y > lo ? sc.y : lo, a1 = sc.y + sc.height < hi ? sc.y + sc.height : hi;
+        sc.y = a0; sc.height = a1 > a0 ? a1 - a0 : 0;
+    }
     dkCmdBufSetScissors(g_cmd, 0, &sc, 1);
-    dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh, 2);
-    u32 mode = (r[0x25E] >> 8) & 3;
-    DkPrimitive prim = mode == 1 ? DkPrimitive_TriangleStrip : mode == 2 ? DkPrimitive_TriangleFan : DkPrimitive_Triangles;
-    int profd = prof_begin();
-    if (indexed) {
-        dkCmdBufBindIdxBuffer(g_cmd, DkIdxFormat_Uint16, g_dyn_gpu + ioff);
-        dkCmdBufDrawIndexed(g_cmd, prim, n, 1, 0, 0, 0);
-        GPU_WORK();
-    } else dkCmdBufDraw(g_cmd, prim, n, 1, 0, 0);
+    if (indexed) dkCmdBufDrawIndexed(g_cmd, prim, n, 1, 0, 0, 0);
+    else dkCmdBufDraw(g_cmd, prim, n, 1, 0, 0);
     GPU_WORK();
+    }
     if (profd) prof_end(pica_fs_key() ^ (ez ? (1ull << 63) : 0), cs->sw, cs->sh, n);
     if (r[0x113] && ((dm >> 8) & 0xF)) cs->gpu_dirty = 1;
     // Hand the recorded draws to the GPU as the game goes (every 32 draws, or 2 ms after the last
