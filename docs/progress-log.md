@@ -7,6 +7,31 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-16 (day): shimmer, the user's clue; the port menu's new look
+
+- User: the shimmer was not there before the butterfly fix was tried (builds of 11-15, 19:49 to 22:32).
+- Old against new, same inputs: the build before the butterfly work (b7732ad, with the burst capture
+  added; its own shaders compiled on the console, since the pack in build/ is made from today's
+  shader) and today's, both at 30 fps, World 1-2's start, 24 output pictures each. Same game frames
+  line up; they differ as much as two runs of the old build differ from each other (animated
+  things), plus one or two levels all over walls and floor (the lighting and fog changes). So the
+  renderer draws that scene the same; what changed for it is in the in-between pictures.
+- The far-turned rule (the butterfly fix) left such a draw wholly as in the new frame: it stood
+  still for a refresh while everything else moved on. In play 150 to 300 draws per 5 s take that
+  path (receipt), up to 1800 on some screens. Now such a draw keeps the new frame's rotation and
+  takes only its place halfway (the rotation rows' fourth value blended). Test switch 16384
+  (dbg.txt) leaves those draws out of in-between pictures, to see which they are: in 1-2's first
+  two areas none was on screen in the bursts taken (Mario, Goombas, the spiked ball, coins all
+  stay). Not shown to be the user's shimmer; butterflies not looked at again (1-2's last area).
+- For the user to compare: the builds of 11-15 18:54 (before), 20:11 and 20:38 put on the dev SD
+  card as /switch/sm3dl-old-0.9.8.nro, -0.9.10.nro, -0.9.11.nro.
+- Port menu drawn like the user's other ports' quick menus (mk9-nx, Shaolin Monks NX: a rounded
+  see-through window on a dimmed picture, system font, centred title, value at the right, the
+  chosen row on a bar, hints below, a light blue counter on a dark pill): port_menu.c draws it
+  into its panel with alpha (FreeType on the shared font), main_nx.c draws panel and counter as
+  blended quads (hud_fsh.glsl mode 5). Pages: Quick Menu (Resume, Display, Performance, Controls,
+  Cheats, Restore save backup, Show FPS). Console run 345: every page as intended.
+
 ## 2026-11-16 (night): the hunt for "shimmer while scrolling" (World 1-2)
 
 - User: noticeable shimmer only while the picture scrolls, easiest to see in 1-2; 30 fps, FXAA off and

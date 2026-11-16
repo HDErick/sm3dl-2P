@@ -1266,6 +1266,7 @@ static int dk_draw_inner(int indexed) {
             if ((dbg & 8) && !st_on && (r[0x101] >> 16) == 0x10B0) return 1;
             if ((dbg & 16) && n == 6 && !(r[0x80] & 7) && !(r[0x107] & 1)) return 1;
             { extern int interp_draw_index; if ((dbg & 2048) && (r[0x11E] & 0x7FF) == 240 && interp_draw_index >= g_dbg_k && interp_draw_index < g_dbg_k2) return 1; }   // the frame's draws numbered k to k2 - 1 left out
+            { extern int interp_replaying, interp_cur_turned; if ((dbg & 16384) && interp_replaying && interp_cur_turned) return 1; }   // in-between pictures without the draws whose rotation turned far
             if ((dbg & 32) && (r[0x80] & 7) == 7) return 1;                       // three textures
             if ((dbg & 64) && (r[0x80] & 1) && (r[0x8E] & 15) == 13) return 1;    // texture 0 ETC1A4
             if ((dbg & 128) && (r[0x80] & 7) == 3) return 1;                      // two textures

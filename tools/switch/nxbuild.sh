@@ -6,7 +6,7 @@ export PATH=$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH
 cd /w
 mkdir -p nxrt nxout
 ARCH="-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE"
-CFLAGS="-O2 $ARCH -ffunction-sections -fdata-sections -fno-strict-aliasing -ffp-contract=off -Wall -Wno-unused -Wno-format-truncation -D__SWITCH__ -I$DEVKITPRO/libnx/include -I/r/cpu -I/r/os -I/r/gpu -Inxout"
+CFLAGS="-O2 $ARCH -ffunction-sections -fdata-sections -fno-strict-aliasing -ffp-contract=off -Wall -Wno-unused -Wno-format-truncation -D__SWITCH__ -I$DEVKITPRO/libnx/include -I/r/cpu -I/r/os -I/r/gpu -Inxout -I$DEVKITPRO/portlibs/switch/include -I$DEVKITPRO/portlibs/switch/include/freetype2"
 for f in cpu/dispatch.c os/log.c os/mem.c os/svc.c os/kernel.c os/boot.c os/hle_apt.c os/hle_hid_gsp.c os/hle_fs_cfg.c os/hle_cecd.c os/file_cache.c os/sched.c os/hle_dsp.c os/dsp_audio.c os/audio_stretch.c gpu/pica_cmd.c gpu/pica_shader.c gpu/sw_raster.c gpu/sw_light.c gpu/frame_plan.c gpu/capture.c gpu/vsgen.c gpu/eye_reuse.c gpu/interp.c gpu/texpack.c gpu/dk/dk_pica.c switch/port_menu.c switch/main_nx.c; do
   if [ "$f" = "gpu/dk/dk_pica.c" ] || [ "$f" = "switch/main_nx.c" ]; then while [ ! -f nxout/dk_shaders.h ]; do sleep 1; done; fi
   aarch64-none-elf-gcc $CFLAGS -c /r/$f -o nxrt/$(basename $f .c).o
@@ -30,7 +30,7 @@ if [ "$1" = "link" ]; then
   # the shader compiler (tools/switch/uam/build.sh puts libuam.a in the build folder)
   UAMLIB=""
   if [ -f libuam.a ]; then UAMLIB="libuam.a"; fi
-  aarch64-none-elf-gcc -specs=$DEVKITPRO/libnx/switch.specs $ARCH -Wl,--gc-sections -o nxout/sm3dl.elf nxrt/*.o nxobj/*.o $PACKOBJ $UAMLIB -L$DEVKITPRO/libnx/lib -ldeko3d -lnx -lm -lstdc++
+  aarch64-none-elf-gcc -specs=$DEVKITPRO/libnx/switch.specs $ARCH -Wl,--gc-sections -o nxout/sm3dl.elf nxrt/*.o nxobj/*.o $PACKOBJ $UAMLIB -L$DEVKITPRO/portlibs/switch/lib -lfreetype -lharfbuzz -lfreetype -lpng -lbz2 -lz -L$DEVKITPRO/libnx/lib -ldeko3d -lnx -lm -lstdc++
   nacptool --create "SM3DL-nx" "SM3DL-nx" "0.0.1" nxout/sm3dl.nacp
   # your own icon for your own NRO: build/nx/personal_icon.jpg (256 x 256 JPEG, never in the repository)
   ICON=/r/switch/res/icon.jpg; [ -f /w/personal_icon.jpg ] && ICON=/w/personal_icon.jpg

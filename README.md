@@ -122,7 +122,7 @@ shown.
 
 | Switch | Does |
 | --- | --- |
-| Hold minus (half a second) | Port menu (layout, widescreen, resolution 1x to 3x (2.5x by default), smooth edges, frame rate 30 or 60, clocks, cheats; its Controls page: right stick camera, motion, rumble, button mapping) |
+| Hold minus (half a second) | Port menu, a see-through window over the dimmed game in the Switch's system font. Its pages: Display (layout, widescreen, corner HUD, resolution 1x to 3x (2.5x by default), smooth edges and textures, HD textures, frame rate 30 or 60), Performance (clocks, GPU sync), Controls (scheme, right stick camera, motion, rumble, button mapping), Cheats; and on the first page Restore save backup and Show FPS |
 | Right stick | Turns, raises and lowers the camera (when the pointer is not showing) |
 | ZR (3DS scheme), minus tap (Switch scheme) | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
 | Right stick held in (half a second) | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it, ZL touches; it goes away 5 s after the last use |

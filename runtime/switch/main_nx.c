@@ -247,6 +247,11 @@ static void display_init(void) {
         smp.magFilter = DkFilter_Linear; smp.minFilter = DkFilter_Linear;
         smp.wrapMode[0] = smp.wrapMode[1] = DkWrapMode_ClampToEdge;
         dkSamplerDescriptorInitialize((DkSamplerDescriptor*)(d + 0x220), &smp);
+        // the port menu's window and the frame counter: image descriptors 7 and 4
+        dkImageViewDefaults(&iv, &g_panel_img);
+        dkImageDescriptorInitialize((DkImageDescriptor*)(d + 0x1E0), &iv, false, false);
+        dkImageViewDefaults(&iv, &g_fps_img);
+        dkImageDescriptorInitialize((DkImageDescriptor*)(d + 0x180), &iv, false, false);
     }
 
     dkMemBlockMakerDefaults(&mm, g_dev, 0x10000);
@@ -454,6 +459,52 @@ static void drs_tick(void) {
     last_change = now;
     g_drs_changes++;
     dkr_drs_request(cur);
+}
+
+// The port menu's pieces, drawn blended over the output (hud_fsh.glsl): ui_begin once, then each
+// piece: image descriptor (-1: none), its place in output pixels from the top left, mode, opacity.
+static void ui_begin(void) {
+    DkGpuAddr hd = dkMemBlockGetGpuAddr(g_hud_data);
+    DkViewport vp = {0, 0, FB_W, FB_H, 0.0f, 1.0f};
+    dkCmdBufSetViewports(g_cmd, 0, &vp, 1);
+    DkScissor sc = {0, 0, FB_W, FB_H};
+    dkCmdBufSetScissors(g_cmd, 0, &sc, 1);
+    DkRasterizerState rs;
+    dkRasterizerStateDefaults(&rs);
+    rs.cullMode = DkFace_None;
+    dkCmdBufBindRasterizerState(g_cmd, &rs);
+    DkColorState cs;
+    dkColorStateDefaults(&cs);
+    dkColorStateSetBlendEnable(&cs, 0, true);
+    dkCmdBufBindColorState(g_cmd, &cs);
+    DkBlendState bls;
+    dkBlendStateDefaults(&bls);
+    dkBlendStateSetFactors(&bls, DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha, DkBlendFactor_Zero, DkBlendFactor_One);
+    dkCmdBufBindBlendStates(g_cmd, 0, &bls, 1);
+    DkColorWriteState cw;
+    dkColorWriteStateDefaults(&cw);
+    dkCmdBufBindColorWriteState(g_cmd, &cw);
+    DkDepthStencilState dss;
+    dkDepthStencilStateDefaults(&dss);
+    dss.depthTestEnable = false;
+    dss.depthWriteEnable = false;
+    dkCmdBufBindDepthStencilState(g_cmd, &dss);
+    dkCmdBufBindImageDescriptorSet(g_cmd, hd + 0x100, 8);
+    dkCmdBufBindSamplerDescriptorSet(g_cmd, hd + 0x200, 2);
+    DkShader const* hs[2] = {&g_hud_vsh, &g_hud_fsh};
+    dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, hs, 2);
+    dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);   // the uploads into the images are done
+}
+static void ui_piece(int img, float dx, float dy, float dw, float dh, float mode, float op) {
+    DkGpuAddr hd = dkMemBlockGetGpuAddr(g_hud_data);
+    DkResHandle th = dkMakeTextureHandle(img < 0 ? 0 : img, 0);
+    dkCmdBufBindTextures(g_cmd, DkStage_Fragment, 0, &th, 1);
+    float u[12] = {dx, (float)FB_H - dy - dh, dw, dh, 0, 0, 320, 240, mode, op, 0, 0};   // the whole image
+    dkCmdBufPushConstants(g_cmd, hd, 48, 0, 48, u);
+    DkBufExtents ub = {hd, 48};
+    dkCmdBufBindUniformBuffers(g_cmd, DkStage_Vertex, 0, &ub, 1);
+    dkCmdBufBindUniformBuffers(g_cmd, DkStage_Fragment, 0, &ub, 1);
+    dkCmdBufDraw(g_cmd, DkPrimitive_TriangleStrip, 4, 1, 0, 0);
 }
 
 // Smooth edges: the top picture (img, w x h) drawn into the output rectangle with FXAA
@@ -823,8 +874,6 @@ static void present(void) {
             DkImageRect r = {0, 0, 0, FPS_W, FPS_H, 1};
             dkCmdBufCopyBufferToImage(g_cmd, &src, &fv, &r, 0);
         }
-        DkImageRect fs = {0, 0, 0, FPS_W, FPS_H, 1}, fd = {FB_W - 8 - FPS_W, 8, 0, FPS_W, FPS_H, 1};   // bottom right
-        dkCmdBufBlitImage(g_cmd, &fv, &fs, &fbv, &fd, 0, 0);
     }
     if (g_menu_open) {
         DkImageView pv;
@@ -837,8 +886,14 @@ static void present(void) {
             DkImageRect r = {0, 0, 0, PANEL_W, PANEL_H, 1};
             dkCmdBufCopyBufferToImage(g_cmd, &src, &pv, &r, 0);
         }
-        DkImageRect ps = {0, 0, 0, PANEL_W, PANEL_H, 1}, pd = {(FB_W - PANEL_W) / 2, (FB_H - PANEL_H) / 2, 0, PANEL_W, PANEL_H, 1};
-        dkCmdBufBlitImage(g_cmd, &pv, &ps, &fbv, &pd, 0, 0);
+    }
+    if (g_set.show_fps || g_menu_open) {   // the counter (bottom right; not under the menu), or the menu's window over the dimmed picture
+        ui_begin();
+        if (g_menu_open) {
+            ui_piece(-1, 0, 0, FB_W, FB_H, 4, 132.0f / 255.0f);
+            ui_piece(7, (FB_W - PANEL_W) / 2, (FB_H - PANEL_H) / 2, PANEL_W, PANEL_H, 5, 1);
+        } else ui_piece(4, FB_W - 12 - FPS_W, FB_H - 8 - FPS_H, FPS_W, FPS_H, 5, 1);
+        dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);
     }
     // Submit and present, then wait for this list alone, outside the queue lock: waiting for the
     // whole queue under the lock made the game thread stop until the GPU was idle (test 6c).
@@ -1634,7 +1689,7 @@ int main(int argc, char** argv) {
                         msr_receipt("  in-between frames: %u made, %u shown (%u still being drawn at the latch), %u left out at scene changes; %u draws again, %u of them blended",
                                     interp_frames - lf, g_interp_shown, g_interp_late, interp_cuts - lc,
                                     interp_draws - ld, interp_matched - lm);
-                    { extern unsigned interp_turned; static unsigned lt; if (interp_turned != lt) { msr_receipt("    not blended because their rotation turned far: %u draws", interp_turned - lt); lt = interp_turned; } }
+                    { extern unsigned interp_turned; static unsigned lt; if (interp_turned != lt) { msr_receipt("    placed halfway with the new rotation (it turned far): %u draws", interp_turned - lt); lt = interp_turned; } }
                     {   // the frames left out: why their draws found no partner
                         extern unsigned interp_cut_draws, interp_cut_nosig, interp_cut_far, interp_cut_sigfar;
                         static unsigned c0, c1, c2, c3;

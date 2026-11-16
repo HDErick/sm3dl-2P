@@ -48,16 +48,17 @@ void port_menu_init(const char* settings_path);
 // Feeds the Switch buttons (held) each frame. Returns the 3DS button bits for the game (0 while
 // the menu is open), handling the hold-minus gesture.
 u32 port_menu_input(u64 held);
-// The menu panel, PANEL_W x PANEL_H RGBA, when it changed since the last call (else 0).
-#define PANEL_W 800
-#define PANEL_H 714
+// The menu panel, PANEL_W x PANEL_H RGBA with alpha (straight), when it changed since the last call
+// (else 0): the quick menu's window, drawn blended in the middle of the dimmed output.
+#define PANEL_W 640
+#define PANEL_H 704
 const u32* port_menu_panel(void);
 // Where the screens go on the 1280x720 output for the current layout (w or h 0: not shown).
 typedef struct { int x, y, w, h; } Rect;
 void port_menu_layout(Rect* top, Rect* bottom);
-// The frame counter, FPS_W x FPS_H RGBA, redrawn when the value changes (else 0). fps10 is tenths.
+// The frame counter, FPS_W x FPS_H RGBA with alpha, redrawn when the value changes (else 0). fps10 is tenths.
 #define FPS_W 128
-#define FPS_H 24
+#define FPS_H 28
 const u32* port_menu_fps(int fps10);
 int port_menu_beam_request(void);       // Item box was pressed since the last call (main_nx.c taps the touch screen)
 void port_menu_clocks_refresh(void);   // every few seconds: the chosen clocks again if the system changed them

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
+#include <math.h>
 #include <switch.h>
 #include "port_menu.h"
 #include "msr_log.h"
@@ -73,20 +74,27 @@ static const char* sw_name(u64 b) {
     return "(none)";
 }
 
-enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_MOTION_SENS, ROW_RUMBLE, ROW_CAM, ROW_CAM_INV, ROW_SCHEME, ROW_SMOOTH, ROW_HUD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_RESTORE, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_BACK, NROWS };
-// Two pages: the main one, and Controls (motion, rumble, the button mapping). Each lists its rows in
-// order; a negative entry is a gap before the next row.
+enum { ROW_LAYOUT, ROW_WIDE, ROW_SCALE, ROW_DRS, ROW_AA, ROW_HD, ROW_MOTION, ROW_MOTION_SENS, ROW_RUMBLE, ROW_CAM, ROW_CAM_INV, ROW_SCHEME, ROW_SMOOTH, ROW_HUD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_RESTORE, ROW_BIND0, ROW_RESET = ROW_BIND0 + NBIND, ROW_CLOSE, ROW_CONTROLS, ROW_DISPLAY, ROW_PERF, ROW_CHEATS, ROW_BACK, NROWS };
+// Pages, as the quick menus of the user's other ports (Shaolin Monks NX, mk9-nx): a short main page
+// whose rows open the others. Each lists its rows in order; a negative entry is a gap before the
+// next row.
 #define GAP (-1)
-static const int k_page_main[] = {ROW_LAYOUT, ROW_WIDE, ROW_HUD, ROW_SCALE, ROW_DRS, ROW_AA, ROW_SMOOTH, ROW_HD, ROW_RATE, ROW_CLOCK, ROW_GPU, ROW_FPS, ROW_SYNC, ROW_COPIES,
-                                  GAP, ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, GAP, ROW_RESTORE, ROW_CONTROLS, ROW_CLOSE};
+enum { PG_MAIN, PG_CTRL, PG_DISPLAY, PG_PERF, PG_CHEATS, NPAGES };
+static const int k_page_main[] = {ROW_CLOSE, ROW_DISPLAY, ROW_PERF, ROW_CONTROLS, ROW_CHEATS, ROW_RESTORE, ROW_FPS};
 static const int k_page_ctrl[] = {ROW_SCHEME, ROW_CAM, ROW_CAM_INV, ROW_MOTION, ROW_MOTION_SENS, ROW_RUMBLE, GAP, ROW_BIND0, ROW_BIND0 + 1, ROW_BIND0 + 2, ROW_BIND0 + 3, ROW_BIND0 + 4, ROW_BIND0 + 5,
                                   ROW_BIND0 + 6, ROW_BIND0 + 7, ROW_BIND0 + 8, GAP, ROW_RESET, ROW_BACK};
-static int g_page;   // 0 main, 1 controls
-static const int* page_rows(int* n) {
-    if (g_page) { *n = (int)(sizeof k_page_ctrl / sizeof k_page_ctrl[0]); return k_page_ctrl; }
-    *n = (int)(sizeof k_page_main / sizeof k_page_main[0]);
-    return k_page_main;
-}
+static const int k_page_display[] = {ROW_LAYOUT, ROW_WIDE, ROW_HUD, ROW_SCALE, ROW_DRS, ROW_AA, ROW_SMOOTH, ROW_HD, ROW_RATE, ROW_BACK};
+static const int k_page_perf[] = {ROW_CLOCK, ROW_GPU, ROW_SYNC, ROW_COPIES, ROW_BACK};
+static const int k_page_cheats[] = {ROW_CH_LIVES, ROW_CH_COINS, ROW_CH_JUMP, ROW_CH_ITEM, ROW_BACK};
+static const struct { const int* rows; int n; const char* title; int from; } k_pages[NPAGES] = {
+    {k_page_main, sizeof k_page_main / sizeof(int), "Quick Menu", 0},
+    {k_page_ctrl, sizeof k_page_ctrl / sizeof(int), "Controls", ROW_CONTROLS},
+    {k_page_display, sizeof k_page_display / sizeof(int), "Display", ROW_DISPLAY},
+    {k_page_perf, sizeof k_page_perf / sizeof(int), "Performance", ROW_PERF},
+    {k_page_cheats, sizeof k_page_cheats / sizeof(int), "Cheats", ROW_CHEATS},
+};
+static int g_page;   // PG_*
+static const int* page_rows(int* n) { *n = k_pages[g_page].n; return k_pages[g_page].rows; }
 // the row id at the selection (g_row counts the page's rows, gaps not)
 static int page_row(int sel) {
     int n; const int* rows = page_rows(&n);
@@ -268,93 +276,201 @@ void port_menu_init(const char* settings_path) {
 }
 
 // ---- drawing ----------------------------------------------------------------------------------------
-static void fill(int x, int y, int w, int h, u32 c) {
-    for (int j = y; j < y + h; j++)
-        if (j >= 0 && j < PANEL_H)
-            for (int i = x; i < x + w; i++)
-                if (i >= 0 && i < PANEL_W) g_panel[j * PANEL_W + i] = c;
-}
+// The look of the user's other ports' quick menus (mk9-nx's mk9_quick_menu.cpp, from Shaolin Monks
+// NX's): a see-through rounded window in the middle of a dimmed picture, the Switch's system font,
+// a centred title, rows with their value at the right and the chosen one on a bar, hints below.
+// Those are drawn with Dear ImGui; here the same layout and colours are drawn into the panel's
+// pixels (straight alpha), which main_nx.c draws blended over the output.
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#define COL(r, g, b, a) (((u32)(a) << 24) | ((u32)(b) << 16) | ((u32)(g) << 8) | (u32)(r))
+#define RGBA(r, g, b) COL(r, g, b, 255)
+enum { C_WINDOW = COL(44, 10, 8, 248), C_BORDER = COL(235, 120, 40, 255), C_BAR = COL(150, 45, 20, 245), C_TEXT = COL(255, 255, 255, 255),
+       C_HINT = COL(200, 185, 170, 255), C_ON = COL(140, 235, 150, 255), C_OFF = COL(170, 150, 140, 255), C_SEP = COL(110, 110, 128, 128),
+       C_FPS = COL(140, 235, 255, 255) };
+#define FONT_PX 22   // the line's height, as ImGui counts a font's size
 
-// libnx's console font: 256 glyphs of 16x16, one little-endian u16 per row, bit 15 the left pixel
-// (test 11 read bit 0 as the left one and drew every letter mirrored).
-static void text_to(u32* buf, int bw, int bh, int x, int y, const char* s, u32 c) {
-    const u16* font = (const u16*)consoleGetDefault()->font.gfx;
-    for (; *s; s++, x += 16) {
-        const u16* g = font + 16 * (u8)*s;
-        for (int r = 0; r < 16; r++)
-            for (int b = 0; b < 16; b++)
-                if ((g[r] >> (15 - b)) & 1) {
-                    int px = x + b, py = y + r;
-                    if (px >= 0 && px < bw && py >= 0 && py < bh) buf[py * bw + px] = c;
-                }
+typedef struct { u32* px; int w, h; } Canvas;
+// a pixel of colour c with coverage cov (0 to 1) over what is there
+static void px_over(Canvas* cv, int x, int y, u32 c, float cov) {
+    if (x < 0 || y < 0 || x >= cv->w || y >= cv->h || cov <= 0) return;
+    u32* d = &cv->px[y * cv->w + x];
+    float sa = (c >> 24) / 255.f * (cov > 1 ? 1 : cov), da = (*d >> 24) / 255.f, oa = sa + da * (1 - sa);
+    if (oa <= 0) return;
+    u32 o = (u32)(oa * 255.f + 0.5f) << 24;
+    for (int k = 0; k < 24; k += 8) {
+        float v = (((c >> k) & 255) * sa + ((*d >> k) & 255) * da * (1 - sa)) / oa;
+        o |= (u32)(v + 0.5f) << k;
     }
+    *d = o;
 }
-static void text(int x, int y, const char* s, u32 c) { text_to(g_panel, PANEL_W, PANEL_H, x, y, s, c); }
-
-#define RGBA(r, g, b) (0xFF000000u | ((u32)(b) << 16) | ((u32)(g) << 8) | (u32)(r))
-static void draw(void) {
-    fill(0, 0, PANEL_W, PANEL_H, RGBA(16, 20, 32));
-    fill(0, 0, PANEL_W, 4, RGBA(230, 120, 30));
-    fill(0, PANEL_H - 4, PANEL_W, 4, RGBA(230, 120, 30));
-    text(24, 16, g_page ? "SM3DL-nx port menu: Controls" : "SM3DL-nx port menu", RGBA(255, 200, 120));
-    int y = 56, npr;
-    const int* prow = page_rows(&npr);
-    for (int pi = 0, si = 0; pi < npr; pi++) {
-        if (prow[pi] == GAP) { y += 10; continue; }
-        int r = prow[pi];
-        int sel = si++ == g_row;
-        if (sel) fill(12, y - 2, PANEL_W - 24, 19, RGBA(50, 70, 110));
-        u32 c = sel ? RGBA(255, 255, 255) : RGBA(190, 200, 215);
-        char v[64] = "";
-        const char* label = "";
-        if (r == ROW_LAYOUT) { label = "Screen layout"; snprintf(v, sizeof v, "< %s >", k_layout_names[g_set.layout]); }
-        else if (r == ROW_CLOCK) { label = "CPU clock"; snprintf(v, sizeof v, "< %s >", k_clock_names[g_set.clock]); }
-        else if (r == ROW_GPU) { label = "GPU clock"; snprintf(v, sizeof v, "< %s >", k_gpu_names[g_set.gpu]); }
-        else if (r == ROW_SYNC) { static const char* sn[3] = {"Safe", "Fewer waits", "Lean"}; label = "GPU sync"; snprintf(v, sizeof v, "< %s >", sn[g_set.sync]); }
-        else if (r == ROW_SCALE) { label = "3D screen resolution"; snprintf(v, sizeof v, "< %s%s >", k_scale_name[g_set.scale], g_set.scale == 0 ? " (native)" : ""); }
-        else if (r == ROW_DRS) { label = "  Lower it when the GPU is busy"; snprintf(v, sizeof v, "< %s >", g_set.drs ? "On" : "Off"); }
-        else if (r == ROW_HD) { extern int texpack_loaded(void); label = "HD textures"; snprintf(v, sizeof v, "< %s >", !texpack_loaded() ? "no pack" : g_set.hd ? "On" : "Off"); }
-        else if (r == ROW_WIDE) { label = "  Widescreen (single screen)"; snprintf(v, sizeof v, "< %s >", g_set.wide ? "On (16:9)" : "Off (5:3)"); }
-        else if (r == ROW_SMOOTH) { label = "Smooth textures (no shimmer)"; snprintf(v, sizeof v, "< %s >", g_set.smooth_tex ? "On" : "Off"); }
-        else if (r == ROW_AA) { label = "Smooth edges (FXAA)"; snprintf(v, sizeof v, "< %s >", g_set.aa ? "On" : "Off"); }
-        else if (r == ROW_MOTION) { static const char* mn[3] = {"Off", "On", "On, inverted"}; label = "Motion controls (tilt)"; snprintf(v, sizeof v, "< %s >", mn[g_set.motion]); }
-        else if (r == ROW_CAM) { static const char* cn[3] = {"Off", "On", "On"}; label = "Camera on the right stick"; snprintf(v, sizeof v, "< %s >", cn[g_set.cam]); }
-        else if (r == ROW_HUD) { label = "  Corner HUD (single screen)"; snprintf(v, sizeof v, "< %s >", g_set.hud ? "On" : "Off"); }
-        else if (r == ROW_CAM_INV) { label = "  Camera direction"; snprintf(v, sizeof v, "< %s >", g_set.cam_inv ? "Reversed" : "Normal"); }
-        else if (r == ROW_MOTION_SENS) { static const char* sn[3] = {"Low", "Medium", "High"}; label = "  Motion sensitivity"; snprintf(v, sizeof v, "< %s >", sn[g_set.motion_sens % 3]); }
-        else if (r == ROW_SCHEME) { label = "Control scheme"; snprintf(v, sizeof v, "< %s >", g_set.scheme ? "Nintendo Switch" : "3DS original"); }
-        else if (r == ROW_RUMBLE) { label = "Rumble"; snprintf(v, sizeof v, "< %s >", g_set.rumble ? "On" : "Off"); }
-        else if (r == ROW_CH_LIVES) { label = "Cheat: infinite lives"; snprintf(v, sizeof v, "< %s >", g_set.cheat_lives ? "On" : "Off"); }
-        else if (r == ROW_CH_COINS) { label = "Cheat: infinite coins"; snprintf(v, sizeof v, "< %s >", g_set.cheat_coins ? "On" : "Off"); }
-        else if (r == ROW_CH_JUMP) { label = "Cheat: moon jump (hold B)"; snprintf(v, sizeof v, "< %s >", k_jump_names[g_set.cheat_jump]); }
-        else if (r == ROW_CH_ITEM) { label = "Cheat: item box"; snprintf(v, sizeof v, "< %s >", k_item_names[g_set.cheat_item]); }
-        else if (r == ROW_COPIES) { label = "Copies"; snprintf(v, sizeof v, "< %s >", g_set.copies ? "Through VRAM" : "From images"); }
-        else if (r == ROW_RATE) { label = "Frame rate"; snprintf(v, sizeof v, "< %s >", g_set.fps60 ? "60 (in-between frames)" : "30 (the game's own)"); }
-        else if (r == ROW_FPS) { label = "Frame counter"; snprintf(v, sizeof v, "< %s >", g_set.show_fps ? "On" : "Off"); }
-        else if (r == ROW_RESTORE) {
-            label = "Restore save backup";
-            if (!g_bk_n) snprintf(v, sizeof v, "none yet");
-            else if (g_bk_armed) snprintf(v, sizeof v, "A again: restore and close");
-            else { const char* q = g_bk[g_bk_i] + 9;   // YYYYMMDD-HHMMSS
-                   snprintf(v, sizeof v, "< %.4s-%.2s-%.2s %.2s:%.2s >", q, q + 4, q + 6, q + 9, q + 11); }
+// how much of pixel (i, j) a rectangle with rounded corners covers (radius 0: square), 0 to 1
+static float rr_cov(int i, int j, float x, float y, float w, float h, float rad) {
+    float cx = i + 0.5f, cy = j + 0.5f, cov;
+    float qx = cx < x + rad ? x + rad - cx : cx > x + w - rad ? cx - (x + w - rad) : 0;
+    float qy = cy < y + rad ? y + rad - cy : cy > y + h - rad ? cy - (y + h - rad) : 0;
+    if (rad > 0 && qx > 0 && qy > 0) cov = rad + 0.5f - sqrtf(qx * qx + qy * qy);
+    else {
+        float ex = cx - x < x + w - cx ? cx - x : x + w - cx, ey = cy - y < y + h - cy ? cy - y : y + h - cy;
+        cov = (ex < ey ? ex : ey) + 0.5f;
+    }
+    return cov < 0 ? 0 : cov > 1 ? 1 : cov;
+}
+// a filled rectangle with rounded corners; with a border colour, its outer pixel in that colour
+static void rrect(Canvas* cv, float x, float y, float w, float h, float rad, u32 c, u32 border) {
+    for (int j = (int)y; j < (int)(y + h + 1); j++)
+        for (int i = (int)x; i < (int)(x + w + 1); i++) {
+            float co = rr_cov(i, j, x, y, w, h, rad);
+            if (co <= 0) continue;
+            if (!border) { px_over(cv, i, j, c, co); continue; }
+            float ci = rr_cov(i, j, x + 1, y + 1, w - 2, h - 2, rad - 1);
+            if (ci > 0) px_over(cv, i, j, c, ci);
+            if (co - ci > 0) px_over(cv, i, j, border, co - ci);
         }
-        else if (r < ROW_RESET) {
-            int k = r - ROW_BIND0;
-            label = k_bind_names[k];
-            // the Switch scheme's buttons are fixed (port_menu_buttons): shown, not changed here
-            static const char* k_sw_scheme[NBIND] = {"A", "B", "X", "Y", "L or ZL", "R or ZR", "Plus", "-", "Minus (tap)"};
-            if (g_set.scheme) snprintf(v, sizeof v, "%s", k_sw_scheme[k]);
-            else if (g_wait_bind == k) snprintf(v, sizeof v, "press a Switch button...");
-            else snprintf(v, sizeof v, "%s", sw_name(g_set.bind[k]));
-        } else if (r == ROW_RESET) label = "Reset button mapping";
-        else if (r == ROW_CONTROLS) { label = "Controls..."; snprintf(v, sizeof v, "camera, motion, rumble, buttons"); }
-        else if (r == ROW_BACK) label = "Back";
-        else label = "Back to the game";
-        text(24, y, label, c);
-        text(PANEL_W - 24 - 16 * (int)strlen(v), y, v, sel ? RGBA(255, 210, 120) : c);
-        y += 22;
+}
+
+// The system font (the HOME Menu's), through FreeType; libnx's console font when it is not there.
+static FT_Library g_ft;
+static FT_Face g_face;
+static int g_font_tried, g_asc = 17;
+static int font_ok(void) {
+    if (!g_font_tried) {
+        g_font_tried = 1;
+        PlFontData fd;
+        if (R_SUCCEEDED(plInitialize(PlServiceType_User)) && R_SUCCEEDED(plGetSharedFontByType(&fd, PlSharedFontType_Standard)) && fd.address &&
+            !FT_Init_FreeType(&g_ft) && !FT_New_Memory_Face(g_ft, (const FT_Byte*)fd.address, (FT_Long)fd.size, 0, &g_face)) {
+            // ImGui's size is the line's height (ascent to descent); FreeType's is the em square
+            float line = (float)(g_face->ascender - g_face->descender) / g_face->units_per_EM;
+            float em = FONT_PX / (line > 0.5f ? line : 1.2f);
+            FT_Set_Char_Size(g_face, 0, (FT_F26Dot6)(em * 64), 72, 72);
+            g_asc = (int)(g_face->size->metrics.ascender / 64);
+        } else g_face = 0;
+        msr_receipt("menu: font: %s", g_face ? "the system font" : "the console font");
     }
-    text(24, PANEL_H - 30, "Up/Down choose  Left/Right change  A set  B back", RGBA(140, 150, 170));
+    return g_face != 0;
+}
+static int text_w(const char* s) {
+    if (!font_ok()) return 16 * (int)strlen(s);
+    int w = 0;
+    for (; *s; s++) if (!FT_Load_Char(g_face, (u8)*s, FT_LOAD_DEFAULT)) w += (int)(g_face->glyph->advance.x >> 6);
+    return w;
+}
+// text with its top left at (x, y); the line is FONT_PX high
+static void text_cv(Canvas* cv, int x, int y, const char* s, u32 c) {
+    if (!font_ok()) {   // libnx's console font: 256 glyphs of 16x16, one u16 per row, bit 15 the left pixel
+        const u16* font = (const u16*)consoleGetDefault()->font.gfx;
+        for (; *s; s++, x += 16) {
+            const u16* g = font + 16 * (u8)*s;
+            for (int r = 0; r < 16; r++)
+                for (int b = 0; b < 16; b++)
+                    if ((g[r] >> (15 - b)) & 1) px_over(cv, x + b, y + 3 + r, c, 1);
+        }
+        return;
+    }
+    for (; *s; s++) {
+        if (FT_Load_Char(g_face, (u8)*s, FT_LOAD_RENDER)) continue;
+        FT_GlyphSlot g = g_face->glyph;
+        for (unsigned r = 0; r < g->bitmap.rows; r++)
+            for (unsigned b = 0; b < g->bitmap.width; b++) {
+                u8 v = g->bitmap.buffer[r * g->bitmap.pitch + b];
+                if (v) px_over(cv, x + g->bitmap_left + (int)b, y + g_asc - g->bitmap_top + (int)r, c, v / 255.f);
+            }
+        x += (int)(g->advance.x >> 6);
+    }
+}
+
+static const char* row_text(int r, char* v, size_t vn, u32* vc) {
+    const char* label = "";
+    v[0] = 0;
+#define VAL(...) snprintf(v, vn, __VA_ARGS__)
+#define ONOFF(on) do { VAL("%s", (on) ? "ON" : "off"); *vc = (on) ? C_ON : C_OFF; } while (0)
+    if (r == ROW_LAYOUT) { label = "Screen layout"; VAL("<  %s  >", k_layout_names[g_set.layout]); }
+    else if (r == ROW_CLOCK) { label = "CPU clock"; VAL("<  %s  >", k_clock_names[g_set.clock]); }
+    else if (r == ROW_GPU) { label = "GPU clock"; VAL("<  %s  >", k_gpu_names[g_set.gpu]); }
+    else if (r == ROW_SYNC) { static const char* sn[3] = {"Safe", "Fewer waits", "Lean"}; label = "GPU sync"; VAL("<  %s  >", sn[g_set.sync]); }
+    else if (r == ROW_SCALE) { label = "3D screen resolution"; VAL("<  %s%s  >", k_scale_name[g_set.scale], g_set.scale == 0 ? " (native)" : ""); }
+    else if (r == ROW_DRS) { label = "Lower it when the GPU is busy"; ONOFF(g_set.drs); }
+    else if (r == ROW_HD) { extern int texpack_loaded(void); label = "HD textures"; if (!texpack_loaded()) { VAL("no pack"); *vc = C_OFF; } else ONOFF(g_set.hd); }
+    else if (r == ROW_WIDE) { label = "Widescreen (single screen)"; VAL("<  %s  >", g_set.wide ? "On (16:9)" : "Off (5:3)"); }
+    else if (r == ROW_SMOOTH) { label = "Smooth textures"; ONOFF(g_set.smooth_tex); }
+    else if (r == ROW_AA) { label = "Smooth edges (FXAA)"; ONOFF(g_set.aa); }
+    else if (r == ROW_MOTION) { static const char* mn[3] = {"Off", "On", "On, inverted"}; label = "Motion controls (tilt)"; VAL("<  %s  >", mn[g_set.motion]); }
+    else if (r == ROW_CAM) { label = "Camera on the right stick"; ONOFF(g_set.cam); }
+    else if (r == ROW_HUD) { label = "Corner HUD (single screen)"; ONOFF(g_set.hud); }
+    else if (r == ROW_CAM_INV) { label = "Camera direction"; VAL("<  %s  >", g_set.cam_inv ? "Reversed" : "Normal"); }
+    else if (r == ROW_MOTION_SENS) { static const char* sn[3] = {"Low", "Medium", "High"}; label = "Motion sensitivity"; VAL("<  %s  >", sn[g_set.motion_sens % 3]); }
+    else if (r == ROW_SCHEME) { label = "Control scheme"; VAL("<  %s  >", g_set.scheme ? "Nintendo Switch" : "3DS original"); }
+    else if (r == ROW_RUMBLE) { label = "Rumble"; ONOFF(g_set.rumble); }
+    else if (r == ROW_CH_LIVES) { label = "Infinite lives"; ONOFF(g_set.cheat_lives); }
+    else if (r == ROW_CH_COINS) { label = "Infinite coins"; ONOFF(g_set.cheat_coins); }
+    else if (r == ROW_CH_JUMP) { label = "Moon jump (hold B)"; VAL("<  %s  >", k_jump_names[g_set.cheat_jump]); if (!g_set.cheat_jump) *vc = C_OFF; }
+    else if (r == ROW_CH_ITEM) { label = "Item box"; VAL("<  %s  >", k_item_names[g_set.cheat_item]); if (!g_set.cheat_item) *vc = C_OFF; }
+    else if (r == ROW_COPIES) { label = "Copies"; VAL("<  %s  >", g_set.copies ? "Through VRAM" : "From images"); }
+    else if (r == ROW_RATE) { label = "Frame rate"; VAL("<  %s  >", g_set.fps60 ? "60 (in-between frames)" : "30 (the game's own)"); }
+    else if (r == ROW_FPS) { label = "Show FPS"; VAL("<  %s  >", g_set.show_fps ? "On" : "Off"); }
+    else if (r == ROW_RESTORE) {
+        label = "Restore save backup";
+        if (!g_bk_n) { VAL("none yet"); *vc = C_OFF; }
+        else if (g_bk_armed) { VAL("A again: restore and close"); *vc = C_ON; }
+        else { const char* q = g_bk[g_bk_i] + 9;   // YYYYMMDD-HHMMSS
+               VAL("<  %.4s-%.2s-%.2s %.2s:%.2s  >", q, q + 4, q + 6, q + 9, q + 11); }
+    }
+    else if (r >= ROW_BIND0 && r < ROW_RESET) {
+        int k = r - ROW_BIND0;
+        label = k_bind_names[k];
+        // the Switch scheme's buttons are fixed (port_menu_buttons): shown, not changed here
+        static const char* k_sw_scheme[NBIND] = {"A", "B", "X", "Y", "L or ZL", "R or ZR", "Plus", "-", "Minus (tap)"};
+        if (g_set.scheme) { VAL("%s", k_sw_scheme[k]); *vc = C_OFF; }
+        else if (g_wait_bind == k) { VAL("press a Switch button..."); *vc = C_ON; }
+        else VAL("%s", sw_name(g_set.bind[k]));
+    } else if (r == ROW_RESET) label = "Reset button mapping";
+    else if (r == ROW_CONTROLS) { label = "Controls"; VAL(">"); }
+    else if (r == ROW_DISPLAY) { label = "Display"; VAL(">"); }
+    else if (r == ROW_PERF) { label = "Performance"; VAL(">"); }
+    else if (r == ROW_CHEATS) { label = "Cheats"; VAL(">"); }
+    else if (r == ROW_BACK) label = "Back";
+    else label = "Resume game";
+#undef VAL
+#undef ONOFF
+    return label;
+}
+
+static void centred(Canvas* cv, int y, const char* s, u32 c) { text_cv(cv, (cv->w - text_w(s)) / 2, y, s, c); }
+
+static void draw(void) {
+    Canvas cv = {g_panel, PANEL_W, PANEL_H};
+    memset(g_panel, 0, sizeof g_panel);
+    const int padx = 22, pady = 16, sp = 6, gap = 10;
+    int npr, nrow = 0, ngap = 0;
+    const int* prow = page_rows(&npr);
+    for (int i = 0; i < npr; i++) { if (prow[i] == GAP) ngap++; else nrow++; }
+    int fixed = pady + FONT_PX + sp + 1 + sp + ngap * gap + 1 + sp + FONT_PX + sp + FONT_PX + pady;
+    int rowh = 32;   // a long page's rows are a little lower, so the window stays on the screen
+    while (rowh > FONT_PX + 2 && fixed + nrow * (rowh + sp) > PANEL_H) rowh--;
+    int H = fixed + nrow * (rowh + sp), y0 = (PANEL_H - H) / 2;
+    rrect(&cv, 0, y0, PANEL_W, H, 12, C_WINDOW, C_BORDER);
+    int y = y0 + pady;
+    centred(&cv, y, k_pages[g_page].title, C_TEXT);
+    y += FONT_PX + sp;
+    rrect(&cv, padx, y, PANEL_W - 2 * padx, 1, 0, C_SEP, 0);
+    y += 1 + sp;
+    for (int pi = 0, si = 0; pi < npr; pi++) {
+        if (prow[pi] == GAP) { y += gap; continue; }
+        int sel = si++ == g_row;
+        if (sel) rrect(&cv, padx - 4, y, PANEL_W - 2 * padx + 8, rowh, 0, C_BAR, 0);
+        char v[64];
+        u32 vc = C_TEXT;
+        const char* label = row_text(prow[pi], v, sizeof v, &vc);
+        int ty = y + (rowh - FONT_PX) / 2;
+        text_cv(&cv, padx, ty, label, C_TEXT);
+        if (v[0]) text_cv(&cv, PANEL_W - padx - text_w(v), ty, v, vc);
+        y += rowh + sp;
+    }
+    rrect(&cv, padx, y, PANEL_W - 2 * padx, 1, 0, C_SEP, 0);
+    y += 1 + sp;
+    centred(&cv, y, g_page == PG_MAIN ? "D-Pad  Move      A  Select      B  Close" : "D-Pad  Move      A  Change      B  Back", C_HINT);
+    y += FONT_PX + sp;
+    centred(&cv, y, "Hold Minus  Open      Minus  Close", C_HINT);
 }
 
 const u32* port_menu_panel(void) {
@@ -368,11 +484,19 @@ const u32* port_menu_panel(void) {
 static void open_menu(int open) {
     g_menu_open = open;
     sched_pause_request = open;
-    if (open) { g_page = 0; if (g_row >= page_count()) g_row = 0; backups_scan(); }
+    if (open) { g_page = PG_MAIN; g_row = 0; backups_scan(); }
     g_wait_bind = -1;
     g_dirty = 1;
     msr_receipt("menu: %s", open ? "opened (game paused)" : "closed");
     if (!open) save();
+}
+
+// back to the main page, on the row that opened this one
+static void page_back(void) {
+    int from = k_pages[g_page].from;
+    g_page = PG_MAIN; g_row = 0;
+    for (int i = 0; i < k_pages[PG_MAIN].n; i++) if (k_page_main[i] == from) g_row = i;
+    g_dirty = 1;
 }
 
 u32 port_menu_input(u64 held) {
@@ -461,9 +585,12 @@ u32 port_menu_input(u64 held) {
             if (cur >= ROW_BIND0 && cur < ROW_RESET) { if (!g_set.scheme) { g_wait_bind = cur - ROW_BIND0; g_dirty = 1; } }
             else if (cur == ROW_RESET) { memcpy(g_set.bind, k_bind_default, sizeof g_set.bind); g_dirty = 1; }
             else if (cur == ROW_CLOSE) open_menu(0);
-            else if (cur == ROW_CONTROLS) { g_page = 1; g_row = 0; g_dirty = 1; }
-            else if (cur == ROW_BACK) { g_page = 0; g_row = page_count() - 2; g_dirty = 1; }   // on Controls...
-        } else if ((down & HidNpadButton_B) && g_page) { g_page = 0; g_row = page_count() - 2; g_dirty = 1; }
+            else if (cur == ROW_CONTROLS || cur == ROW_DISPLAY || cur == ROW_PERF || cur == ROW_CHEATS) {
+                for (int pg = 1; pg < NPAGES; pg++) if (k_pages[pg].from == cur) g_page = pg;
+                g_row = 0; g_dirty = 1;
+            }
+            else if (cur == ROW_BACK) page_back();
+        } else if ((down & HidNpadButton_B) && g_page) page_back();
         else if (down & (HidNpadButton_B | HidNpadButton_Minus)) open_menu(0);
         if (!g_menu_open) minus_used = 1;   // the minus that closed it is not a tap
         return 0;
@@ -582,9 +709,13 @@ const u32* port_menu_fps(int fps10) {
     static int last = -1;
     if (fps10 == last) return 0;
     last = fps10;
-    for (int i = 0; i < FPS_W * FPS_H; i++) g_fps_px[i] = RGBA(0, 0, 0);
+    Canvas cv = {g_fps_px, FPS_W, FPS_H};
+    memset(g_fps_px, 0, sizeof g_fps_px);
     char t[32];
-    snprintf(t, sizeof t, "%2d.%d fps", fps10 / 10, fps10 % 10);
-    text_to(g_fps_px, FPS_W, FPS_H, 4, 4, t, fps10 >= 290 ? RGBA(120, 255, 140) : fps10 >= 200 ? RGBA(255, 220, 90) : RGBA(255, 110, 90));
+    snprintf(t, sizeof t, "%d.%d FPS", fps10 / 10, fps10 % 10);
+    int w = text_w(t) + 12;   // the other ports' counter: light blue on a dark see-through pill, right-aligned here
+    if (w > FPS_W) w = FPS_W;
+    rrect(&cv, FPS_W - w, 0, w, FPS_H, 5, COL(0, 0, 0, 150), 0);
+    text_cv(&cv, FPS_W - w + 6, (FPS_H - FONT_PX) / 2, t, C_FPS);
     return g_fps_px;
 }

@@ -42,6 +42,7 @@ extern Fb msr_fb[2];
 
 volatile int interp_on = -1;   // MSR_INTERP=1 (probe); the port menu's 60 fps (Switch)
 int interp_replaying;          // pica_cmd.c: draws skip the frame plan and right-eye machinery
+int interp_cur_turned;         // this replayed draw is one whose rotation turned far (test switch 16384 leaves it out)
 int interp_draw_index = -1;    // the draw's index in its window (dk_pica.c keeps its data by it), or -1
 unsigned interp_win_id, interp_replay_win;   // the window being recorded; the one being replayed
 static unsigned g_set_win[3];
@@ -67,6 +68,7 @@ unsigned interp_dropped, interp_cuts;
 int interp_defer;   // 1: draw it in the game's idle time (os/sched.c); SM3DL submits right after a VBlank, so 0
 static unsigned g_replay_k;
 static int* g_match;
+static unsigned char* g_turn;   // per B draw: a rotation of its turned far (match_sets)
 static Vec4 g_saved_f[96];
 static int g_swapped;
 unsigned interp_frames, interp_draws, interp_matched, interp_skipped, interp_flat;
@@ -166,6 +168,7 @@ static void window_start(void) {
     g_win_ok = 1;
 }
 
+static int turned(const Snap* a, const Snap* b, unsigned char* mask);
 // Called by pica_cmd.c before each draw (indexed or not).
 void interp_draw_pre(void) {
     if (interp_on <= 0) return;
@@ -174,6 +177,7 @@ void interp_draw_pre(void) {
         unsigned k = g_replay_k++;
         interp_draws++;
         interp_draw_index = (int)k;
+        interp_cur_turned = g_turn && k < g_set[g_pb].n && g_turn[k];
         if (!g_match || k >= g_set[g_pb].n || g_match[k] < 0) return;
         // without depth testing (the 2D interface: a timer digit is picked by a texture offset that
         // must jump, not slide) the draw stays as in B
@@ -181,10 +185,13 @@ void interp_draw_pre(void) {
         const Snap* a = &g_set[g_pa].s[g_match[k]];
         float t = interp_t;
         memcpy(g_saved_f, g_pica.vs.f, sizeof g_saved_f);
+        unsigned char keep[96];   // rows of a rotation that turned far: B's direction, only the place (w) blended
+        int tk = g_turn && g_turn[k];
+        if (tk) { memset(keep, 0, sizeof keep); turned(a, &g_set[g_pb].s[k], keep); }
         for (int i = 0; i < 96; i++) {
             const float* x = &a->f[i].x;
             float* o = &g_pica.vs.f[i].x;
-            for (int c = 0; c < 4; c++) {
+            for (int c = tk && keep[i] ? 3 : 0; c < 4; c++) {
                 float y = o[c];
                 // integers kept as bit patterns (a light's kind, counts): denormal floats; B's stays
                 if ((x[c] != 0 && fabsf(x[c]) < 1e-30f) || (y != 0 && fabsf(y) < 1e-30f)) continue;
@@ -273,7 +280,9 @@ static int rot3(const Vec4* m, float* s2) {
     *s2 = l0;
     return 1;
 }
-static int turned(const Snap* a, const Snap* b) {
+// mask (or 0): 1 for each register that is a row of a rotation that turned far
+static int turned(const Snap* a, const Snap* b, unsigned char* mask) {
+    int any = 0;
     for (int r = 0; r + 2 < 96; r++) {
         int ok = 1;
         for (int k = 0; k < 3; k++) if (g_global[r + k] || !(a->used[(r + k) >> 5] & b->used[(r + k) >> 5] & (1u << ((r + k) & 31)))) ok = 0;
@@ -282,11 +291,15 @@ static int turned(const Snap* a, const Snap* b) {
         if (!rot3(&a->f[r], &sa) || !rot3(&b->f[r], &sb) || fabsf(sa - sb) > 0.2f * sa) continue;
         for (int k = 0; k < 3; k++) {
             const float* x = &a->f[r + k].x; const float* y = &b->f[r + k].x;
-            if (x[0] * y[0] + x[1] * y[1] + x[2] * y[2] < 0.5f * sa) { interp_turned++; return 1; }
+            if (x[0] * y[0] + x[1] * y[1] + x[2] * y[2] < 0.5f * sa) {
+                if (!mask) return 1;
+                mask[r] = mask[r + 1] = mask[r + 2] = 1; any = 1;
+                break;
+            }
         }
         r += 2;
     }
-    return 0;
+    return any;
 }
 // Each B draw takes, of A's next draws with its signature (in order, within WINDOW), the one with
 // the closest uniforms; none when even that is far off (a draw new in B among repeated ones would
@@ -310,6 +323,7 @@ static void match_sets(void) {
         g_global[r] = na * 10 >= a->n * 9 && nb * 10 >= b->n * 9;
     }
     g_match = (int*)realloc(g_match, sizeof(int) * (b->n ? b->n : 1));
+    g_turn = (unsigned char*)realloc(g_turn, b->n ? b->n : 1);
     // Each B draw names the A draw with its signature (within WINDOW places of its own) whose
     // uniforms are closest; an A draw named by several B draws goes to the closest of them, and the
     // others stay as in B. (Taking A's draws in order instead gave a draw new in B, an enemy's
@@ -332,8 +346,13 @@ static void match_sets(void) {
         dist[k] = bd;
         // A matrix row that turned far between the two frames (a butterfly's wing going from up to
         // down, 1-2's last area) blends to something flat or tiny halfway: the draw vanished in
-        // every in-between picture. Such a draw stays as in B.
-        if (best >= 0 && bd <= FAR && turned(&a->s[best], &b->s[k])) bd = dist[k] = FAR + 1;
+        // every in-between picture.
+        // Such a draw keeps B's rotation
+        // and takes only the place halfway (interp_draw_pre): left wholly as in B it stood still
+        // for a refresh while the scenery behind it moved on, and anything that spins (coins, spiked
+        // balls, flames) juddered against a scrolling picture (user, 11-16).
+        g_turn[k] = best >= 0 && bd <= FAR && turned(&a->s[best], &b->s[k], 0);
+        if (g_turn[k]) interp_turned++;
         if (best >= 0 && bd <= FAR) {
             int o = own[best];
             if (o < 0 || bd < dist[o]) {

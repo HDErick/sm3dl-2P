@@ -1,6 +1,7 @@
 // SM3DL-nx: a piece of the bottom screen over the top screen. Modes (opt.x): 0 the dark background
 // see-through, brighter parts more opaque (MSR-nx's readouts); 1 as it is; 2 cut to the circle that
-// fills the rectangle, soft edge (the item box); 3 the pointer, a white ring with a dark rim (no texture); 4 black (dims what is under it).
+// fills the rectangle, soft edge (the item box); 3 the pointer, a white ring with a dark rim (no texture); 4 black (dims what is under it);
+// 5 the texture with its own alpha (the port menu's window and the frame counter).
 #version 460
 layout (binding = 0) uniform sampler2D bottom;
 layout (std140, binding = 0) uniform Rects {
@@ -22,6 +23,7 @@ void main() {
         return;
     }
     if (mode == 4) { o = vec4(0.0, 0.0, 0.0, opt.y); return; }
+    if (mode == 5) { o = texture(bottom, v_uv); o.a *= opt.y; return; }
     vec3 c = texture(bottom, v_uv).rgb;
     float a = 1.0;
     if (mode == 0) {
