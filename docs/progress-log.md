@@ -7,6 +7,26 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-17 (late, 2): flames in the wrong place, one scrambled picture
+
+- User (run360, album 10:27 to 10:32): flames better, but on the World map the castle's torch
+  flames flicker in wrong places (in front of walls, doubled), the same in the course; and at the
+  goal pole one picture of scrambled HUD pieces in the middle of the screen.
+- Flames: particles are drawn in batches, each particle's place (x, y, z, index), size and picture
+  cell in three registers of its own (c8 to c10, c17 to c19, ...); a slot holds another particle
+  in the next frame, and the blend put it halfway between two torches. interp_draw_pre: a
+  register that is no rotation's row and whose x, y or z changes by 60 or more stays as in B
+  (flames rise 15 a frame, torches stand 100 and more apart; w is left out: a projection-times-
+  view row's shift moves that far with the camera, and the first try without that took 50,000
+  registers per 5 s out of the blend). Console, eight map pictures at 60 and at 30 fps: flames in
+  the same places.
+- The scrambled picture: at an automatic change of size (2.0x to 2.5x there) main_nx.c went on
+  showing "the last large picture" for up to 0.1/0.2 s, an image set up again at the new size.
+  dkr_hires_gen counts the changes; both last pictures are dropped at one. Not reproduced by
+  script, so not confirmed on the console.
+- tohb.sh: the HOME menu orders tiles by last use; the hbmenu host (Sonic) is now found by its
+  picture, first or second tile. mapshot.sh takes eight pictures and a settings file (SET).
+
 ## 2026-11-17 (late): fire in World 1's castle (open)
 
 - User (run351, album 09:21 to 09:23): binoculars much better with the right eye left out. In

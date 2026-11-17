@@ -556,6 +556,11 @@ static int bottom_hires(u32 addr, DkImage** img, u32* w, u32* h) {
     static u64 at;
     int dkr_hires_bottom(u32 addr, DkImage** img, u32* w, u32* h);
     u64 now = msr_now_ns();
+    // a change of size sets the large pictures up again: the last one is then a picture of the old
+    // size read at the new one (one picture of scrambled pieces at the goal pole, user 11-17)
+    extern volatile unsigned dkr_hires_gen;
+    static unsigned gen;
+    if (gen != dkr_hires_gen) { gen = dkr_hires_gen; last = 0; }
     if (g_gpu_render && dkr_hires_bottom(addr, img, w, h)) { last = *img; lw = *w; lh = *h; at = now; return 1; }
     if (last && now - at < 200000000ull) { *img = last; *w = lw; *h = lh; return 1; }
     return 0;
@@ -722,6 +727,9 @@ static void present(void) {
         static u32 last_hw, last_hh;
         static u64 last_at;
         u64 tnow = msr_now_ns();
+        extern volatile unsigned dkr_hires_gen;
+        static unsigned hgen;
+        if (hgen != dkr_hires_gen) { hgen = dkr_hires_gen; last_hi = 0; }
         if (dkr_hires_top(top_addr, &hi, &hw, &hh)) { g_hires_shown++; last_hi = hi; last_hw = hw; last_hh = hh; last_at = tnow; }
         else if (last_hi && tnow - last_at < 100000000ull) { hi = last_hi; hw = last_hw; hh = last_hh; g_hires_shown++; }   // the last large one: a native picture between large ones shook
         else g_native_shown++;

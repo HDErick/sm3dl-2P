@@ -112,6 +112,7 @@ static DkMemBlock g_ld_mem;
 // the large image (k_hires). 2 is 1x, 3 is 1.5x, 4 is 2x, 6 is 3x.
 static int g_scale = 2;
 static volatile int g_scale_req = 2;
+volatile unsigned dkr_hires_gen;   // counts the changes of size
 void dkr_set_scale(int halves) { if (halves >= 2 && halves <= 6) g_scale_req = halves; }
 // Automatic resolution (main_nx.c drs_tick) asks for a size; it is taken between two frames, on
 // the game's GX thread, so no frame is drawn at two sizes. 0: no request.
@@ -1278,6 +1279,7 @@ static int dk_draw_inner(int indexed) {
     if (!cva || !W || !H) return 1;
     if (g_scale_req != g_scale) {   // the scaler changed: every render target starts over at the new size
         u64 c0 = armGetSystemTick();
+        dkr_hires_gen++;   // main_nx.c: the large pictures it still shows are of the old size
         surf_reset_all();
         g_scale = g_scale_req;
         msr_receipt("gpu: 3D screen drawn at %d.%dx (the change took %.1f ms)", g_scale / 2, g_scale & 1 ? 5 : 0,

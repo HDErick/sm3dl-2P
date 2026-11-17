@@ -214,6 +214,18 @@ void interp_draw_pre(void) {
                     if (e > d) d = e;
                 }
                 if (big <= 2.5f && d >= 0.1f) { interp_jumps++; continue; }
+                // and a place that jumps: particles are drawn in batches, each one's place, size and
+                // picture in registers of its own, and a slot holds another particle in the next
+                // frame (a torch's flame halfway to the next torch, in front of the wall between
+                // them: the World map's castle, user 11-17). Flames rise 15 a frame, torches stand
+                // 100 and more apart; objects (rotation rows) are not judged here.
+                // (only x, y, z: a matrix's row that is not a rotation's, a projection times a view,
+                // has its shift in w, and that moves this far with the camera)
+                {
+                    float d3 = 0;
+                    for (int c = 0; c < 3; c++) { float e = fabsf(o[c] - x[c]); if (e > d3) d3 = e; }
+                    if (d3 >= 60.f) { interp_jumps++; continue; }
+                }
             }
             for (int c = tk && keep[i] ? 3 : 0; c < 4; c++) {
                 float y = o[c];
