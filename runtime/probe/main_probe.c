@@ -125,6 +125,7 @@ int main(int argc, char** argv) {
         if (e) msr_frame_every = (unsigned)atoi(e);
         e = getenv("MSR_EYESKIP");   // 0: draw the right eye (os/hle_hid_gsp.c)
         if (e && e[0] == '0') { extern int msr_eye_skip_on; msr_eye_skip_on = 0; }
+        { extern int msr_no_right_eye; const char* n = getenv("MSR_NO_RIGHT_EYE"); if (n && n[0] == '1') msr_no_right_eye = 1; }
         e = getenv("MSR_EYE");   // 1: right eye reuse (gpu/eye_reuse.c)
         if (e && e[0] == '1') { void eye_reuse_set(int on); eye_reuse_set(1); }
     }

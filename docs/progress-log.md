@@ -7,6 +7,22 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-17 (night): the game no longer builds the right eye
+
+- Found with probe stack logs (MSR_CL_STACK: who submits each command list; MSR_CAM_STACK: who
+  sets the world camera): command lists are submitted by a worker thread (loop at 0x10ABB4, handler
+  table), so those stacks do not show the builder; the frame's draw is F_001CF3F0: left image
+  (scene + 0x110, F_002E2FD4), right image (0x1CF49C to 0x1CF4CC: scene + 0x394, F_00221AD4),
+  bottom screen (scene + 0x250).
+- generate.py 0x1CF49C: with msr_no_right_eye the right block is jumped over. Probe, 75 s to 1-1
+  and play, same input, on and off: 450 of 450 saved top pictures identical, command lists 14,769
+  -> 8,512.
+- Switch (on by default; right_eye.txt in the game folder keeps the old way), the same scripted
+  play of 1-2 (run349 with, run350 without the right eye): game threads 2,100 -> 1,850 ms per 5 s
+  (42% -> 37% of the core), picture as before. Installed on the SD.
+- Test launch: the user's sphaira forwarder is now the HOME menu's first tile; tohb.sh steps to
+  the second tile (checked by its frame) for hbmenu.
+
 ## 2026-11-17 (evening): map item box item beside its ring; user's notes
 
 - User: binoculars fine (first console check of the gyroscope calibration fix); zoomed all the way

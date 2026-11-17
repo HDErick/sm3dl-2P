@@ -181,6 +181,16 @@ void msr_wide_world(u32 fr) {
 #endif
     float v[6];
     for (int i = 0; i < 6; i++) { u32 w = rd32(fr + 4u * i); memcpy(&v[i], &w, 4); }
+#ifndef __SWITCH__
+    { static int cw = -1; if (cw < 0) cw = getenv("MSR_CAM_STACK") != 0;   // probe: who sets the world camera
+      if (cw) {
+        void guest_stack_walk_pub(u32 sp, u32* out, int n);
+        Cpu* cc = sched_current_cpu(); u32 st[14] = {0};
+        if (cc) guest_stack_walk_pub(cc->r[13], st, 14);
+        char ln[200]; int o = 0; for (int k = 0; k < 14; k++) o += snprintf(ln + o, sizeof ln - o, " %08X", st[k]);
+        msr_receipt("camstack: %08X l %g r %g b %g t %g:%s", fr, v[0], v[1], v[2], v[3], ln);
+      } }
+#endif
     if (msr_wide_cull_k != 1.0f) {
         v[0] *= msr_wide_cull_k; v[1] *= msr_wide_cull_k;
         for (int i = 0; i < 2; i++) { u32 w; memcpy(&w, &v[i], 4); wr32(fr + 4u * i, w); }
@@ -538,6 +548,9 @@ static u32 gsp_shared(void) {
 // which is skipped too. Anything else first ends the skipping and turns it off until it is seen
 // to hold again. MSR_EYESKIP=0 (probe) or msr_eye_skip_on = 0 turns it off.
 int msr_eye_skip, msr_eye_skip_on = 1;
+// The game's own right-eye pass left out (generate.py 0x1CF49C): nothing of it is built, so the
+// skipping above finds nothing to do. Probe: MSR_NO_RIGHT_EYE=1.
+int msr_no_right_eye;
 unsigned msr_eye_skipped, msr_eye_broken;
 static u32 g_top_left[4], g_top_right[4];
 static int g_nleft, g_nright, g_after_left, g_right_follows;
@@ -652,6 +665,14 @@ void gx_execute(u32 id, u32* d) {
     case 0x01:  // ProcessCommandList(address, size, flags)
         msr_log("gx: command list %08X size %X", d[0], d[1]);
 #ifndef __SWITCH__
+        { static int cw = -1; if (cw < 0) cw = getenv("MSR_CL_STACK") != 0;   // probe: who submits each command list
+          if (cw) {
+            void guest_stack_walk_pub(u32 sp, u32* out, int n);
+            Cpu* cc = sched_current_cpu(); u32 st[16] = {0};
+            if (cc) guest_stack_walk_pub(cc->r[13], st, 16);
+            char ln[200]; int o = 0; for (int k = 0; k < 16; k++) o += snprintf(ln + o, sizeof ln - o, " %08X", st[k]);
+            msr_receipt("clstack: list %08X size %X eye_skip %d lr %08X:%s", d[0], d[1], msr_eye_skip, cc ? cc->r[14] : 0, ln);
+          } }
         { extern u64 sched_now_ns(void); } if (getenv("MSR_CLDUMP") && (d[1] == (u32)strtoul(getenv("MSR_CLDUMP"), 0, 16) || (getenv("MSR_CLDUMP")[0] == 'a' && sched_now_ns() / 1000000000ull >= 30))) { static int n; char nm[32]; snprintf(nm, sizeof nm, "cl_%d.bin", n++); FILE* f = fopen(nm, "wb"); if (f) { fwrite(g_mem + d[0], 1, d[1], f); fclose(f); } }
 #endif
         pica_run_list(d[0], d[1]);

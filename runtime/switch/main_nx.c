@@ -1501,6 +1501,13 @@ int main(int argc, char** argv) {
         g_gpu_render = 1;
     }
     if (R_SUCCEEDED(audoutInitialize()) && R_SUCCEEDED(audoutStartAudioOut())) {
+        {   // the game's right-eye pass is left out (os/hle_hid_gsp.c); right_eye.txt keeps it (for comparisons)
+            extern int msr_no_right_eye;
+            FILE* f = fopen(DIR "/right_eye.txt", "r");
+            if (f) fclose(f);
+            msr_no_right_eye = f == 0;
+            msr_receipt("right eye: the game %s", msr_no_right_eye ? "does not build it" : "builds it, the renderer skips it (right_eye.txt)");
+        }
         {   // threads_default.txt in the game folder keeps the default layout (for comparisons)
             FILE* f = fopen(DIR "/threads_default.txt", "r");
             if (f) { fclose(f); g_cores_on = 0; }

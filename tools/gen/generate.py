@@ -197,6 +197,11 @@ PRE_PATCHES = {
     0x35CC3C: ('ldr', ['r0 = r4; r1 = rd32(0x35CC80u); goto L_0035CC54;']),
     # The file cache across scene changes (runtime/os/file_cache.c): the clear keeps resident-heap
     # files, new requests reuse emptied slots, and the second-resident step's heap is noted.
+    # The frame's draw (F_001CF3F0): the top screen's left image (0x1CF468 to 0x1CF498), its right
+    # image (0x1CF49C to 0x1CF4CC: target, clear, the scene's right-eye draw F_00221AD4, transfer)
+    # and the bottom screen. The right image is never shown (the 3D slider is 0): with
+    # msr_no_right_eye the game does not build it at all (os/hle_hid_gsp.c).
+    0x1CF49C: ('ldr', ['{ extern int msr_no_right_eye; if (msr_no_right_eye) goto L_001CF4D0; }']),
     0x1C4EA0: ('push', ['{ extern int msr_fc_clear(Cpu*, u32); SYNC_OUT; if (msr_fc_clear(c, r0)) { c->pc = r14; return; } }']),
     0x289C50: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(14, r1, r0); }', '{ extern void msr_fc_request_heap(u32); extern u32 msr_fc_free_slot(u32); msr_fc_request_heap(r2);',
                         '  u32 s_ = msr_fc_free_slot(r0); if (s_) { SYNC_OUT; c->r[0] = s_; F_00288CF0(c); c->r[0] = s_; c->pc = r14; return; } }']),
