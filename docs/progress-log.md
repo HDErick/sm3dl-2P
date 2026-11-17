@@ -7,6 +7,16 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-17 (evening): map item box item beside its ring; user's notes
+
+- User: binoculars fine (first console check of the gyroscope calibration fix); zoomed all the way
+  in the game slows down; music stutters on leaving the binoculars in 1-3; on the World map the
+  item is outside the item box again. Console offline: no logs read yet.
+- Item box: seen in our own map pictures since the corner rule became all-or-nothing (0.9.12): the
+  ring is no longer placed from the edge, the item (narrow camera, placed by its own middle) still
+  was. pica_draw_side_weight now takes the place of the last frame's smallest HUD group around the
+  item's middle, and only without one its own rule. Built, NOT yet tried on the console.
+
 ## 2026-11-17: shimmer confirmed gone (0.9.17)
 
 - User, on the TV in 60 fps mode: scrolling in 1-2 is clean and the butterflies in its last area

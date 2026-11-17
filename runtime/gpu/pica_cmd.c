@@ -598,6 +598,9 @@ int pica_world_draw(void) {
 // edge of the wider picture, as a widescreen game's corner HUD does (4: pieces of both sides in
 // one draw; 5: part of the way, pica_wide_weight). 0: the rest, fitted in around
 // the centre. (Both rules are TriAevum-Switch's ideas for its 16:9 menus and HUD.)
+typedef struct { float y0, y1, x0, x1, w; } WBox;
+static WBox g_wlast[96];        // the last frame's groups of touching HUD pieces, each with its place
+static unsigned g_nwlast;
 float pica_wide_weight;   // class 5: -1 (the clip -y edge) to 1 (the +y edge), 0 the middle
 static u32 msr_tgt_pending_a, msr_tgt_pending_dim;
 int pica_draw_wide_class(int indexed) {
@@ -652,9 +655,10 @@ int pica_draw_wide_class(int indexed) {
     // are gathered into groups of touching boxes, and a piece is placed as the group that it
     // touches in the LAST frame's result was: by that whole group's middle. A piece that touches
     // none (the first frame of something new) goes by its own middle.
-    typedef struct { float y0, y1, x0, x1, w; } WBox;
-    static WBox cur[96], last[96];
-    static unsigned ncur, nlast, wframe = ~0u;
+    static WBox cur[96];
+    static unsigned ncur, wframe = ~0u;
+#define last g_wlast
+#define nlast g_nwlast
     extern unsigned msr_top_swaps(void);
     extern int interp_replaying;
 #define WTOUCH(a, b) ((((a).x0 > (b).x0 ? (a).x0 : (b).x0) - ((a).x1 < (b).x1 ? (a).x1 : (b).x1)) <= 0.06f && (((a).y0 > (b).y0 ? (a).y0 : (b).y0) - ((a).y1 < (b).y1 ? (a).y1 : (b).y1)) <= 0.04f)
@@ -692,6 +696,8 @@ int pica_draw_wide_class(int indexed) {
     }
 #undef WTOUCH
 #undef WWEIGHT
+#undef last
+#undef nlast
     if (w == 0) return 0;
     pica_wide_weight = w;
     return 5;
@@ -706,7 +712,7 @@ float pica_draw_side_weight(int indexed) {
     u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
     if (!n || (indexed && !idx)) return 0;
     u32 step = n > 48 ? n / 48 : 1;
-    float y0 = 9, y1 = -9;
+    float y0 = 9, y1 = -9, x0 = 9, x1 = -9;
     for (u32 i = 0; i < n; i += step) {
         u32 index;
         if (!indexed) index = first + i;
@@ -716,11 +722,23 @@ float pica_draw_side_weight(int indexed) {
         shade(index, &v);
         if (!(v.pos.w > 1e-6f)) return 0;
         float y = v.pos.y / v.pos.w;
+        float x = v.pos.x / v.pos.w;
         if (y < y0) y0 = y;
         if (y > y1) y1 = y;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
     }
-    float c = (y0 + y1) * 0.5f;   // inside a corner HUD ring: placed as the ring is (pica_draw_wide_class)
+    float c = (y0 + y1) * 0.5f, cx = (x0 + x1) * 0.5f;
     if (y1 - y0 > 0.45f) return 0;
+    // inside a 2D HUD piece (the ring): placed exactly as that piece's group was, whatever rule
+    // placed it (the smallest group around the item's middle); else by its own middle
+    int in = -1;
+    for (unsigned g = 0; g < g_nwlast; g++) {
+        const WBox* b = &g_wlast[g];
+        if (c < b->y0 || c > b->y1 || cx < b->x0 || cx > b->x1) continue;
+        if (in < 0 || (b->y1 - b->y0) * (b->x1 - b->x0) < (g_wlast[in].y1 - g_wlast[in].y0) * (g_wlast[in].x1 - g_wlast[in].x0)) in = (int)g;
+    }
+    if (in >= 0) return g_wlast[in].w;
     return c >= 0.6f ? 1.f : c <= -0.6f ? -1.f : 0.f;
 }
 static void draw_inner(int indexed) {
