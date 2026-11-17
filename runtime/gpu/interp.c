@@ -504,7 +504,9 @@ unsigned interp_join_waits; unsigned long long interp_join_ns, interp_thread_ns;
 unsigned interp_async_kicks, interp_no_bottom;
 static pthread_mutex_t g_tm = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_tc_go = PTHREAD_COND_INITIALIZER, g_tc_done = PTHREAD_COND_INITIALIZER;
-static int g_busy, g_thread_ok;
+static int g_busy, g_thread_ok, g_thread_quit;
+static pthread_t g_thread;
+static u32 g_top_unlatched;            // the top picture transferred last, until the game shows it
 static volatile int g_busy_v;          // g_busy for readers without the lock
 static int g_expect_bottom, g_bottom_run;
 static void run_pending(void);
@@ -513,7 +515,8 @@ static void* replay_thread(void* arg) {
     if (interp_thread_hook) interp_thread_hook();
     pthread_mutex_lock(&g_tm);
     for (;;) {
-        while (!g_busy) pthread_cond_wait(&g_tc_go, &g_tm);
+        while (!g_busy && !g_thread_quit) pthread_cond_wait(&g_tc_go, &g_tm);
+        if (g_thread_quit) break;
         pthread_mutex_unlock(&g_tm);
         unsigned long long t0 = msr_now_ns();
         run_pending();
@@ -523,7 +526,29 @@ static void* replay_thread(void* arg) {
         g_busy = 0; g_busy_v = 0;
         pthread_cond_broadcast(&g_tc_done);
     }
+    pthread_mutex_unlock(&g_tm);
     return 0;
+}
+// The quit (main_nx.c, the game threads ended): the thread ends before the renderer goes.
+void interp_shutdown(void) {
+    if (!g_thread_ok) return;
+    interp_join();
+    pthread_mutex_lock(&g_tm);
+    g_thread_quit = 1;
+    pthread_cond_signal(&g_tc_go);
+    pthread_mutex_unlock(&g_tm);
+    pthread_join(g_thread, 0);
+    g_thread_ok = 0;
+}
+// The game shows the top picture at fb (a VBlank's latch, on a game thread between GX commands). A
+// picture still waiting for the bottom screen's transfer then is too late: its frame ended without
+// one (or the bottom screen is drawn first in this scene), so the next ones are handed over at once.
+void interp_latched(u32 fb) {
+    if (fb == g_top_unlatched) g_top_unlatched = 0;
+    if (interp_async && g_pending && fb == g_pend_fb) {
+        drop_pending();
+        g_expect_bottom = 0; g_bottom_run = 0; interp_no_bottom++;
+    }
 }
 // The game's side waits here before it uses the PICA state or the renderer.
 void interp_join(void) {
@@ -540,11 +565,11 @@ int interp_waiting_for(u32 fb) { return fb && g_wait_fb == fb; }
 // Hands the waiting picture to the thread (the GX thread, between two live commands).
 static void kick(void) {
     if (!g_thread_ok) {
-        pthread_t th; pthread_attr_t at;
+        pthread_attr_t at;
         pthread_attr_init(&at);
         pthread_attr_setstacksize(&at, 1u << 20);
-        if (pthread_create(&th, &at, replay_thread, 0)) { interp_async = 0; run_pending(); return; }
-        pthread_detach(th);
+        g_thread_quit = 0;
+        if (pthread_create(&g_thread, &at, replay_thread, 0)) { interp_async = 0; run_pending(); return; }
         g_thread_ok = 1;
     }
     if (interp_kick_hook) interp_kick_hook();
@@ -675,7 +700,9 @@ void interp_gx_done(u32 id, const u32* d, int top_left, int other_out) {
     if (other_out && !top_left) {   // a new window begins after it
         if (interp_async) {
             if (other_out == 2) {
-                if (g_bottom_run < 8 && ++g_bottom_run == 8) g_expect_bottom = 1;
+                // expected after the top picture when it came there, before the picture was shown, 8 frames in a row
+                if (!g_top_unlatched) { g_bottom_run = 0; g_expect_bottom = 0; }
+                else if (g_bottom_run < 8 && ++g_bottom_run == 8) g_expect_bottom = 1;
                 if (g_pending) { window_start(); kick(); return; }   // the frame's last live command is done
             }
         } else if (other_out == 2 && g_pending) g_pend_after_bottom = 1;
@@ -695,6 +722,7 @@ void interp_gx_done(u32 id, const u32* d, int top_left, int other_out) {
     }
     int done = g_rec;
     int ok = g_win_ok && g_set[done].n > 0;
+    g_top_unlatched = d[1];
     drop_pending();
     if (ok && g_last >= 0) {
         g_pa = g_last; g_pb = done;

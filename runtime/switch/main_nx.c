@@ -1694,6 +1694,12 @@ int main(int argc, char** argv) {
                     if (t0 && now > t0) {
                         double per = (now - t0) / 1e6, busy = per - (idle - idle0) / 1e6;
                         msr_receipt("  game threads busy %.0f ms of %.0f ms (%.0f%%)", busy, per, 100.0 * busy / per);
+                        {   extern unsigned long long msr_gx_ns, msr_gx_ns_ready0, msr_gx_ns_ready1;
+                            static unsigned long long a, b, c;
+                            msr_receipt("    GX commands %.0f ms; another game thread could have run: from the start of the command %.0f ms, by its end %.0f ms",
+                                        (msr_gx_ns - a) / 1e6, (msr_gx_ns_ready0 - b) / 1e6, (msr_gx_ns_ready1 - c) / 1e6);
+                            a = msr_gx_ns; b = msr_gx_ns_ready0; c = msr_gx_ns_ready1;
+                        }
                     }
                     idle0 = idle; t0 = now;
                 }
@@ -1867,6 +1873,7 @@ int main(int argc, char** argv) {
             void sched_shutdown(void);
             sched_shutdown();
             pthread_join(g_game_th, 0);
+            { void interp_shutdown(void); interp_shutdown(); }   // the in-between pictures' thread
             msr_receipt("quit: game threads ended");
         }
         extern char port_menu_restore_path[300];

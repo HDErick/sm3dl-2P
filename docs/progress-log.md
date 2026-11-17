@@ -882,3 +882,9 @@ baton for 5 to 7 ms of every frame.
   old way, 41% now; 150 of 150 in-between pictures shown, the game's commands waited 2 times in
   5 s (8 ms). Moving run (vidrun.sh): no errors, no flash frames in the clip.
 - tohb.sh (scratchpad): the hbmenu host tile is looked for among the first three HOME tiles.
+- Later the same morning: the thread ends at the quit (interp_shutdown); a top picture shown
+  before any bottom transfer gives up its waiting in-between picture and the next ones are handed
+  over at once (interp_latched). Meter "GX commands ... another game thread could have run": in
+  the test scene 1220 ms of GX commands per 5 s, of which another game thread was ready for only
+  250 ms: the game's main thread waits for its GPU commands, so drawing the frame's own draws on
+  another core as well would shorten nothing while it waits. Not done.

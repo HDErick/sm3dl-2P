@@ -173,6 +173,19 @@ static GThread* pick(void) {
     return best;
 }
 
+// Meter: other game threads that could run now (ready, or a timed wait that is over), while the
+// calling thread keeps the baton (hle_hid_gsp.c: during a GX command).
+int sched_others_ready(void) {
+    int n = 0;
+    u64 now = sched_realtime ? wall_ns() - g_rt_start : g_now_ns;
+    for (int k = 0; k < MAX_THREADS; k++) {
+        GThread* t = &g_threads[k];
+        if (t == g_cur) continue;
+        if (t->state == T_READY || (t->state == T_WAIT && t->deadline && t->deadline <= now)) n++;
+    }
+    return n;
+}
+
 static void dump_threads(void) {
     for (int k = 0; k < MAX_THREADS; k++) {
         GThread* t = &g_threads[k];

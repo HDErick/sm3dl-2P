@@ -594,6 +594,7 @@ static void gsp_interrupt(int id) {
 }
 
 unsigned msr_gx_counts[8];
+unsigned long long msr_gx_ns, msr_gx_ns_ready0, msr_gx_ns_ready1;
 
 unsigned gx_stat[4];
 // MSR_GXTRACE=N: every GX command and draw of top-screen pictures N and N+1 goes to the receipt.
@@ -619,7 +620,16 @@ static void gx_command(u32 entry) {
     int other_out = id == 0x03 && !top_left && !(d[1] >= 0x1F000000u && d[1] < 0x1F600000u)
                     ? (eye_in(d[1], g_top_right, g_nright) ? 1 : 2) : 0;
     { void interp_gx(u32 id, const u32* d, int top_left, int other_out); interp_gx(id, d, top_left, other_out); }
+    int sched_others_ready(void);
+    int r0 = sched_others_ready();
+    unsigned long long t0 = msr_now_ns();
     gx_execute(id, d);
+    {   // meter: the GX thread's time in commands, and how much of it another game thread could have run
+        unsigned long long dt = msr_now_ns() - t0;
+        msr_gx_ns += dt;
+        if (r0) msr_gx_ns_ready0 += dt;
+        if (sched_others_ready()) msr_gx_ns_ready1 += dt;
+    }
     { void interp_gx_done(u32 id, const u32* d, int top_left, int other_out); interp_gx_done(id, d, top_left, other_out); }
     if (top_left && msr_frame_boundary_hook) msr_frame_boundary_hook();
 }
@@ -809,6 +819,7 @@ static void gsp_latch_framebuffers(void) {
             msr_log("gsp: screen %d shows %08X (stride %u, format %X)", screen, msr_fb[screen].left,
                     msr_fb[screen].stride, msr_fb[screen].format);
         wr8(rec + 1, 0);
+        if (screen == 0) { void interp_latched(u32 fb); interp_latched(msr_fb[0].left); }
         pica_frame_shown(screen, msr_fb[screen].left, msr_fb[screen].stride, msr_fb[screen].format);
         if (pica_latch_hook) pica_latch_hook(screen);
         if (screen == 0) msr_capture_latch();
