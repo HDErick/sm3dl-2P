@@ -7,6 +7,15 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-17: shimmer confirmed gone (0.9.17)
+
+- User, on the TV in 60 fps mode: scrolling in 1-2 is clean and the butterflies in its last area
+  look right. Cause: the far-turned rule left such draws out of the in-between picture, so they
+  stood still for one refresh; they now keep the new rotation and take the halfway position.
+- A clip from the Switch's recorder (30 s, every other frame) goes to the user with each such test.
+- Still on the SD to remove (console was offline): /switch/sm3dl-old-0.9.8, -0.9.10, -0.9.11.nro
+  and /switch/sm3dl/burst.txt.
+
 ## 2026-11-16 (day): shimmer, the user's clue; the port menu's new look
 
 - User: the shimmer was not there before the butterfly fix was tried (builds of 11-15, 19:49 to 22:32).
