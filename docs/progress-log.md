@@ -20,8 +20,14 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 - Frame capture: with in-between pictures a latch comes twice a frame, so a capture held half a
   frame; it now runs for three more latches. Replay: MSR_DUMPRT saves the top target at each
   display transfer.
-- Next: runs with HD textures, 60 fps and smooth textures off (scratchpad set_no_*.ini), each
-  with six pictures of the castle's first seconds.
+- Cause found (console, six pictures of the castle's first seconds each): squares in half the
+  pictures with HD textures on or off, none at 30 fps: the in-between pictures. The flames pick a
+  cell of a sheet of pictures by a texture offset (probe MSR_INTERP_LOG: c10/c19/c28
+  0.25,0,0.25,0.5 -> 0.5,0,0.25,0.5; texture matrix rows' w 1 -> 0.75), and the blend slid it
+  halfway: four flames' corners. interp_draw_pre now leaves a register as in B when all its
+  values are within 2.5, one changes by 0.1 or more and it is not a row of a rotation (bones and
+  objects stay blended). Console: 6 of 6 pictures with round flames; a clip of 1-1 play looks as
+  before. Fire seen through walls: not looked at yet.
 - Test scripts now stop before touching any file when a title is running (the user was running
   another homebrew when two test launches were tried; their save and settings were put back
   unchanged and checked).

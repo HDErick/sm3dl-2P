@@ -169,6 +169,9 @@ static void window_start(void) {
 }
 
 static int turned(const Snap* a, const Snap* b, unsigned char* mask);
+static int rot3(const Vec4* m, float* s2);
+unsigned interp_jumps;         // registers left as in B because a small value jumped
+int interp_jump_on = 1;        // test switch (dbg 32768 turns it off)
 // Called by pica_cmd.c before each draw (indexed or not).
 void interp_draw_pre(void) {
     if (interp_on <= 0) return;
@@ -188,9 +191,30 @@ void interp_draw_pre(void) {
         unsigned char keep[96];   // rows of a rotation that turned far: B's direction, only the place (w) blended
         int tk = g_turn && g_turn[k];
         if (tk) { memset(keep, 0, sizeof keep); turned(a, &g_set[g_pb].s[k], keep); }
+        // A small value that jumps (the cell of a sheet of animation pictures picked by a texture
+        // offset or a texture matrix's shift: 0.25 to 0.5; a scroll wrapping from 1 to 0) must not
+        // slide: halfway it shows parts of two cells (World 1's castle: every flame a square made
+        // of four flames' corners, user 11-17). Such a register stays as in B. Rows of a rotation
+        // (bones, objects: they do move this much) are left to the blend.
+        unsigned char rot[96];
+        memset(rot, 0, sizeof rot);
+        for (int i = 0; i + 2 < 96; i++) {
+            float s2;
+            if (rot3(&a->f[i], &s2) || rot3(&g_pica.vs.f[i], &s2)) { rot[i] = rot[i + 1] = rot[i + 2] = 1; i += 2; }
+        }
         for (int i = 0; i < 96; i++) {
             const float* x = &a->f[i].x;
             float* o = &g_pica.vs.f[i].x;
+            if (!rot[i] && interp_jump_on) {
+                float big = 0, d = 0;
+                for (int c = 0; c < 4; c++) {
+                    float u = fabsf(x[c]), v = fabsf(o[c]), e = fabsf(o[c] - x[c]);
+                    if (u > big) big = u;
+                    if (v > big) big = v;
+                    if (e > d) d = e;
+                }
+                if (big <= 2.5f && d >= 0.1f) { interp_jumps++; continue; }
+            }
             for (int c = tk && keep[i] ? 3 : 0; c < 4; c++) {
                 float y = o[c];
                 // integers kept as bit patterns (a light's kind, counts): denormal floats; B's stays
