@@ -515,6 +515,8 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
                 r[0x11D] << 3, r[0x11E] & 0x7FF, ((r[0x11E] >> 12) & 0x3FF) + 1, (r[0x117] >> 16) & 7, count / 3,
                 g_st_frag - f0, g_st_alpha - a0, g_st_depth - d0, g_st_written - w0, r[0x80] & 7, r[0x8E] & 15, r[0x96] & 15, r[0x9E] & 15,
                 r[0x8F] & 1);
+        msr_log("raster:   tex0 %08X %ux%u tex1 %08X %ux%u tex2 %08X %ux%u blend %08X logic %08X alpha %08X colormask %08X", r[0x85] << 3, (r[0x82] >> 16) & 0x7FF, r[0x82] & 0x7FF,
+                r[0x95] << 3, (r[0x92] >> 16) & 0x7FF, r[0x92] & 0x7FF, r[0x9D] << 3, (r[0x9A] >> 16) & 0x7FF, r[0x9A] & 0x7FF, r[0x101], r[0x100], r[0x104], r[0x107]);
         msr_log("raster:   depth scale %g offset %g map %u depthreg %08X stencil %08X v0 z/w %g w %g", pica_f24(r[0x4D]), pica_f24(r[0x4E]),
                 r[0x6D] & 1, r[0x107], r[0x105], v[0].pos.z / v[0].pos.w, v[0].pos.w);
         if (getenv("MSR_DRAWVS") && count / 3 >= 200 && (r[0x8F] & 1) && r[0x11D] == 0x18000080u >> 3 && g_st_frag - f0 > 200000) {
@@ -661,6 +663,7 @@ static inline __attribute__((always_inline)) void transfer_body(const u8* in, u8
 }
 
 void pica_display_transfer(u32 in_v, u32 out_v, u32 in_dim, u32 out_dim, u32 flags) {
+    { void pica_debug_dump_target(u32, const char*); if (in_v == 0x1F000080u) pica_debug_dump_target(in_v, "xfer"); }
     u32 iw = in_dim & 0xFFFF, ih = in_dim >> 16;
     int flip = flags & 1, in_linear = (flags >> 1) & 1, same = (flags >> 5) & 1;
     int out_tiled = in_linear != same;

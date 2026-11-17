@@ -7,6 +7,25 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-17 (late): fire in World 1's castle (open)
+
+- User (run351, album 09:21 to 09:23): binoculars much better with the right eye left out. In
+  World 1's castle fire bars and lava bubbles sit in a square patch that shows a lava-like
+  texture, and some fire shows through walls. The user had seen it before tonight's change.
+- Console, castle as the first course loaded (world_swap "1 2 7", the 20:33 save; scratchpad
+  castle.sh): on the first load of the castle the fire bar was a band of squares at the start
+  (378 on the clock) and round flames 5 s later; on later loads (shaders in the cache) no squares
+  in view. Not yet explained: the user's squares stay for a whole 30 s clip. No draw of the frame
+  samples a framebuffer (probe replay, MSR_DRAWLOG now prints texture addresses and blend).
+- Frame capture: with in-between pictures a latch comes twice a frame, so a capture held half a
+  frame; it now runs for three more latches. Replay: MSR_DUMPRT saves the top target at each
+  display transfer.
+- Next: runs with HD textures, 60 fps and smooth textures off (scratchpad set_no_*.ini), each
+  with six pictures of the castle's first seconds.
+- Test scripts now stop before touching any file when a title is running (the user was running
+  another homebrew when two test launches were tried; their save and settings were put back
+  unchanged and checked).
+
 ## 2026-11-17 (night): the game no longer builds the right eye
 
 - Found with probe stack logs (MSR_CL_STACK: who submits each command list; MSR_CAM_STACK: who

@@ -64,6 +64,10 @@ void msr_capture_latch(void) {
         { extern int msr_draw_this_frame; msr_draw_this_frame = 1; }   // the reference renderer draws this one
         msr_receipt("capture: recording one frame");
     } else if (g_state == 2) {
+        // with in-between pictures a latch comes twice a frame: three more latches hold a whole frame
+        static int more;
+        if (++more < 3) return;
+        more = 0;
         u32 base[256], size[256];
         int n = msr_mem_regions(base, size, 256);
         vram_record(7);
