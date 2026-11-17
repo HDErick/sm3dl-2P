@@ -488,7 +488,7 @@ static int fs_file(Ipc* q, KObject* o) {
               msr_fs_read_ns += msr_now_ns() - msr_perf_t0_PERF_FS_READ; msr_fs_reads++; }
             MSR_PERF_END(PERF_FS_READ);
             msr_fs_bytes += got;
-            { extern void (*pica_invalidate_hook)(u32, u32); if (pica_invalidate_hook) pica_invalidate_hook(dst, got); }
+            { extern void (*pica_invalidate_hook)(u32, u32); void interp_join(void); if (pica_invalidate_hook) { interp_join(); pica_invalidate_hook(dst, got); } }
         }
         msr_log("fs: read %X bytes at %llX -> %08X (%X read)", size, (unsigned long long)off, dst, got);
         ipc_set(q, 0, IPC_HDR(0x0802, 2, 2));

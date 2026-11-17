@@ -858,3 +858,27 @@ Ideas from TriAevum-Switch's port notes (GPL-3, read only; no code taken).
 - PC probe on Linux (tools/build_probe.sh, tools/pipeline.sh): whole game compiles in under
   3 minutes on 7 jobs. Runs reached: srv, 5 threads, APT wakeup, ndm, cfg, fs (RomFS opened,
   hundreds of reads), gsp (interrupt queue registered), mic, dsp.
+
+## 2026-11-18 (early): in-between pictures on a thread of their own
+
+Asked by the user ("do whatever is necessary to improve performance"). The replay that draws the
+in-between picture ran on the game's GX thread right after the top screen's transfer and kept the
+baton for 5 to 7 ms of every frame.
+
+- gpu/interp.c: a thread (Switch: core 2, priority 0x2A, between audio and the shader compiler)
+  draws the waiting picture. The GX thread hands it over after the frame's last live command, the
+  bottom screen's transfer (`kick`); a frame with no bottom transfer hands over right after the top
+  transfer (learned: 8 bottom transfers in a row make it expected again).
+- Until the thread is done the PICA state and the renderer are its: `interp_join()` at the top of
+  every live GX command (hle_hid_gsp.c gx_command), before a file read's invalidate and a capture.
+  The latch only notes the GPU work up to the hand-over (dk_pica.c dk_kick / dk_latch).
+- dk_pica.c: draw records in two banks by the window's number, so the bottom screen's draws do not
+  take the top's records before its in-between picture is drawn; a change of size is never taken
+  in the middle of an in-between picture and gives up the waiting one.
+- main_nx.c: a new top picture whose in-between picture is not made yet waits a refresh (at most
+  two); the screen output's queue waits for the in-between picture's fence. interp_sync.txt in the
+  game folder keeps the old way. Receipt: "on their own thread: ...".
+- Measured on the console, same scene (the 1-2 slot course, standing): game threads busy 63% the
+  old way, 41% now; 150 of 150 in-between pictures shown, the game's commands waited 2 times in
+  5 s (8 ms). Moving run (vidrun.sh): no errors, no flash frames in the clip.
+- tohb.sh (scratchpad): the hbmenu host tile is looked for among the first three HOME tiles.

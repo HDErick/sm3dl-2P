@@ -35,6 +35,7 @@ static void rec(u32 type, const void* a, u32 na, const void* b, u32 nb) {
 }
 
 static void vram_record(u32 type) {
+    { void interp_join(void); interp_join(); }   // an in-between picture on its thread has the renderer until it is done
     if (pica_sync_hook) pica_sync_hook(VRAM_BASE, VRAM_SIZE);   // the GPU's VRAM reaches guest memory
     rec(type, g_mem + VRAM_BASE, VRAM_SIZE, 0, 0);
 }

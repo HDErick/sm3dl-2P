@@ -21,6 +21,7 @@
 // writes a PNG). VRAM is left as the replay made it: the next frame clears and redraws what it
 // uses. Then the live PICA state comes back.
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -484,7 +485,78 @@ static void replay_op(const GxOp* o, int last) {
     }
 }
 
-static void drop_pending(void) { if (g_pending) { g_pending = 0; interp_dropped++; } }
+static volatile u32 g_wait_fb;         // the framebuffer whose in-between picture is waiting or being drawn
+static void drop_pending(void) { if (g_pending) { g_pending = 0; g_wait_fb = 0; interp_dropped++; } }
+
+// ---- the in-between picture on a thread of its own (Switch: core 2) --------------------------------
+// Drawn on the game's core right after B's transfer, the replay kept the baton for about 5 ms of
+// every frame: in heavy scenes the game's core was full (user 11-17: sound slowing down). Now the
+// GX thread only hands the waiting picture to this thread, once the frame's last live command (the
+// bottom screen's transfer) is done, and the game goes on to its next frame. The PICA state and
+// the renderer belong to this thread until it is done: every live GX command (hle_hid_gsp.c
+// gx_command), and anything else of the game's side that uses the renderer, waits in interp_join;
+// the latch of a picture only notes the GPU work up to the hand-over (dk_pica.c dk_latch). The
+// screen output holds B back while its in-between picture is on the way (interp_waiting_for).
+int interp_async;              // Switch: 1 (main_nx.c; interp_sync.txt in the game folder keeps the old way)
+void (*interp_kick_hook)(void);        // the renderer: the live work so far goes to the GPU (dk_pica.c)
+void (*interp_thread_hook)(void);      // the thread's core and priority (main_nx.c)
+unsigned interp_join_waits; unsigned long long interp_join_ns, interp_thread_ns;
+unsigned interp_async_kicks, interp_no_bottom;
+static pthread_mutex_t g_tm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_tc_go = PTHREAD_COND_INITIALIZER, g_tc_done = PTHREAD_COND_INITIALIZER;
+static int g_busy, g_thread_ok;
+static volatile int g_busy_v;          // g_busy for readers without the lock
+static int g_expect_bottom, g_bottom_run;
+static void run_pending(void);
+static void* replay_thread(void* arg) {
+    (void)arg;
+    if (interp_thread_hook) interp_thread_hook();
+    pthread_mutex_lock(&g_tm);
+    for (;;) {
+        while (!g_busy) pthread_cond_wait(&g_tc_go, &g_tm);
+        pthread_mutex_unlock(&g_tm);
+        unsigned long long t0 = msr_now_ns();
+        run_pending();
+        interp_thread_ns += msr_now_ns() - t0;
+        pthread_mutex_lock(&g_tm);
+        g_wait_fb = 0;
+        g_busy = 0; g_busy_v = 0;
+        pthread_cond_broadcast(&g_tc_done);
+    }
+    return 0;
+}
+// The game's side waits here before it uses the PICA state or the renderer.
+void interp_join(void) {
+    if (!g_busy_v) return;
+    unsigned long long t0 = msr_now_ns();
+    pthread_mutex_lock(&g_tm);
+    while (g_busy) pthread_cond_wait(&g_tc_done, &g_tm);
+    pthread_mutex_unlock(&g_tm);
+    interp_join_waits++; interp_join_ns += msr_now_ns() - t0;
+}
+int interp_busy(void) { return g_busy_v; }
+// The screen output: 1 while the in-between picture leading into the picture at fb is not made yet.
+int interp_waiting_for(u32 fb) { return fb && g_wait_fb == fb; }
+// Hands the waiting picture to the thread (the GX thread, between two live commands).
+static void kick(void) {
+    if (!g_thread_ok) {
+        pthread_t th; pthread_attr_t at;
+        pthread_attr_init(&at);
+        pthread_attr_setstacksize(&at, 1u << 20);
+        if (pthread_create(&th, &at, replay_thread, 0)) { interp_async = 0; run_pending(); return; }
+        pthread_detach(th);
+        g_thread_ok = 1;
+    }
+    if (interp_kick_hook) interp_kick_hook();
+    interp_async_kicks++;
+    g_pending = 0;
+    pthread_mutex_lock(&g_tm);
+    g_busy = 1; g_busy_v = 1;
+    pthread_cond_signal(&g_tc_go);
+    pthread_mutex_unlock(&g_tm);
+}
+// The waiting picture is given up (the renderer changes size between two frames).
+void interp_cancel(void) { interp_join(); drop_pending(); }
 
 // Draws the waiting in-between picture.
 static void run_pending(void) {
@@ -570,7 +642,7 @@ static void run_pending(void) {
 // The game's idle time (os/sched.c, every game thread waiting; Switch): draws the waiting picture
 // when it fits before the VBlank that shows B, else drops it (B is then shown twice).
 int interp_idle(void) {
-    if (!g_pending) return 0;
+    if (!g_pending || interp_async) return 0;
     u64 msr_next_vblank_ns(void);
     if (msr_fb[0].left == g_pend_fb) { drop_pending(); return 0; }   // B is shown already
     u64 now = msr_now_ns(), vb = msr_next_vblank_ns();
@@ -588,6 +660,10 @@ void interp_gx(u32 id, const u32* d, int top_left, int other_out) {
     if (!g_start_pica) window_start();
     if (!was_on) { was_on = 1; g_win_ok = 0; g_last = -1; }   // turned on mid-window: wait for a whole one
     if (g_pending && g_pend_after_bottom) drop_pending();   // the next frame begins: too late for it
+    if (interp_async && g_pending && top_left) {   // no bottom-screen transfer came after the last frame: not waited for again
+        drop_pending();
+        g_expect_bottom = 0; g_bottom_run = 0; interp_no_bottom++;
+    }
     if (g_nops >= MAX_OPS) g_win_ok = 0;
     else { g_ops[g_nops].id = id; memcpy(g_ops[g_nops].d, d, 28); g_nops++; }
     (void)top_left; (void)other_out;
@@ -597,7 +673,12 @@ void interp_gx(u32 id, const u32* d, int top_left, int other_out) {
 void interp_gx_done(u32 id, const u32* d, int top_left, int other_out) {
     if (interp_on <= 0) return;
     if (other_out && !top_left) {   // a new window begins after it
-        if (other_out == 2 && g_pending) g_pend_after_bottom = 1;
+        if (interp_async) {
+            if (other_out == 2) {
+                if (g_bottom_run < 8 && ++g_bottom_run == 8) g_expect_bottom = 1;
+                if (g_pending) { window_start(); kick(); return; }   // the frame's last live command is done
+            }
+        } else if (other_out == 2 && g_pending) g_pend_after_bottom = 1;
         window_start();
         return;
     }
@@ -625,10 +706,12 @@ void interp_gx_done(u32 id, const u32* d, int top_left, int other_out) {
         g_pend_fb = d[1];
         g_pend_after_bottom = 0;
         g_pending = 1;
-        if (!interp_defer) run_pending();   // at once (the idle time comes too late in SM3DL)
+        if (interp_async) g_wait_fb = d[1];
+        else if (!interp_defer) run_pending();   // at once (the idle time comes too late in SM3DL)
     }
     g_last = ok ? done : -1;
     // record the next window in the set that is neither the last one nor the waiting picture's A
     for (int k = 0; k < 3; k++) if (k != g_last && k != (g_pending ? g_pa : -1) && k != done) { g_rec = k; break; }
     window_start();
+    if (interp_async && g_pending && !g_expect_bottom) kick();   // nothing more of this frame to wait for
 }

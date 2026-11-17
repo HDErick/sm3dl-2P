@@ -121,7 +121,11 @@ void dkr_drs_request(int halves) { g_drs_target = halves; }
 int dkr_scale_now(void) { return g_scale; }
 static void dk_frame_boundary(void) {
     int t = g_drs_target;
-    if (t >= 2 && t <= 6 && t != g_scale_req) g_scale_req = t;
+    if (t >= 2 && t <= 6 && t != g_scale_req) {
+        void interp_cancel(void);
+        interp_cancel();   // the in-between picture still to be drawn is given up: its frame was drawn at the old size
+        g_scale_req = t;
+    }
     g_drs_target = 0;
 }
 static int scale_fits(u32 w, u32 h) { return g_scale != 2 && w == 240 && h == 400; }
@@ -1230,7 +1234,7 @@ static const u32 k_texregs[3][5] = {{0x81, 0x82, 0x83, 0x85, 0x8E}, {0x91, 0x92,
 // and its shaders are kept by its index in the window, and the replay of that draw uses them.
 typedef struct { u32 key, n, epoch, voff, vbytes, ioff, doff, lo, count, win; DkGpuAddr prog; const DkShader* sh[2]; int ez, ok, wc; float ww; } DrawRec;
 #define NREC 2048
-static DrawRec g_drec[NREC];
+static DrawRec g_drec[2][NREC];   // by the window's number, odd or even: the bottom screen's draws (the next window) leave the top's records for its in-between picture
 unsigned dkr_rec_hits, dkr_rec_miss;
 static u32 draw_key(const u32* r) { return r[0x200] * 31u ^ r[0x227] * 17u ^ r[0x22A] * 7u ^ r[0x2BA] ^ r[0x228] << 16 ^ r[0x85] * 13u; }
 unsigned g_desc_reused;
@@ -1279,7 +1283,7 @@ static int dk_draw_inner(int indexed) {
     u32 W = r[0x11E] & 0x7FF, H = ((r[0x11E] >> 12) & 0x3FF) + 1;
     u32 cva = pica_vaddr(r[0x11D] << 3), dva = r[0x11C] ? pica_vaddr(r[0x11C] << 3) : 0;
     if (!cva || !W || !H) return 1;
-    if (g_scale_req != g_scale) {   // the scaler changed: every render target starts over at the new size
+    if (g_scale_req != g_scale && !interp_replaying) {   // the scaler changed (never in the middle of an in-between picture): every render target starts over at the new size
         u64 c0 = armGetSystemTick();
         dkr_hires_gen++;   // main_nx.c: the large pictures it still shows are of the old size
         surf_reset_all();
@@ -1340,7 +1344,7 @@ static int dk_draw_inner(int indexed) {
     extern volatile int interp_on;
     int di = interp_draw_index;
     extern int pica_draw_no_rec;   // an immediate-mode draw (pica_cmd.c): no draw number of its own, so no record to reuse in an in-between picture
-    DrawRec* rec = (!pica_draw_no_rec && interp_on > 0 && di >= 0 && di < NREC) ? &g_drec[di] : 0;
+    DrawRec* rec = (!pica_draw_no_rec && interp_on > 0 && di >= 0 && di < NREC) ? &g_drec[(interp_replaying ? interp_replay_win : interp_win_id) & 1][di] : 0;
     u32 key = draw_key(r);
     int reuse = interp_replaying && rec && rec->ok && rec->key == key && rec->n == n && rec->win == interp_replay_win && g_dyn_epoch - rec->epoch < DYN_SEGS - 1;
     if (interp_replaying) { if (reuse) dkr_rec_hits++; else dkr_rec_miss++; }
@@ -2114,18 +2118,26 @@ static int dk_gx(int op, const u32* d) {
 // (on the main thread, the same queue) sees it.
 typedef struct { u32 left, right, stride, format; unsigned swaps; } DkMsrFb;   // hle_hid_gsp.c MsrFramebuffer
 extern DkMsrFb msr_fb[2];
+static DkFence g_kick_fence;      // the live GPU work up to the hand-over of an in-between picture to its thread
+static void dk_kick(void) { flush(0); mutexLock(g_qlock); g_kick_fence = g_last_fence; mutexUnlock(g_qlock); }
 static DkFence g_latch_fence[2];   // the GPU work up to the last latch [0] and the one before [1]
 static int g_latch_fence_ok[2];
 static void dk_latch(int screen) {
-    fbsh_confirm(msr_fb[screen].left);
-    // the top screen's right-eye image: never shown here, but SM3DL draws and transfers it every
-    // frame even with the 3D slider at 0; on the CPU way each such transfer waited for the GPU
-    if (screen == 0 && msr_fb[0].right && msr_fb[0].right != msr_fb[0].left) fbsh_confirm(msr_fb[0].right);
-    flush(0);
+    // An in-between picture is being drawn on its own thread (gpu/interp.c), which has the command
+    // buffer: the live work went to the GPU at the hand-over (dk_kick), and its fence is the latch's.
+    int interp_busy(void);
+    int busy = interp_busy();
+    if (!busy) {
+        fbsh_confirm(msr_fb[screen].left);
+        // the top screen's right-eye image: never shown here, but SM3DL draws and transfers it every
+        // frame even with the 3D slider at 0; on the CPU way each such transfer waited for the GPU
+        if (screen == 0 && msr_fb[0].right && msr_fb[0].right != msr_fb[0].left) fbsh_confirm(msr_fb[0].right);
+        flush(0);
+    }
     if (screen != 0) return;   // one fence a refresh (the top screen latches with the bottom one)
     mutexLock(g_qlock);
     g_latch_fence[1] = g_latch_fence[0]; g_latch_fence_ok[1] = g_latch_fence_ok[0];
-    g_latch_fence[0] = g_last_fence; g_latch_fence_ok[0] = 1;
+    g_latch_fence[0] = busy ? g_kick_fence : g_last_fence; g_latch_fence_ok[0] = 1;
     mutexUnlock(g_qlock);
 }
 // main_nx.c's own queue (high priority, so a flip is not stuck behind the next frame's draws)
@@ -2154,9 +2166,19 @@ static void dk_interp_out(const u32* d) {
     e[1] = INTERP_FB;
     if (!dk_gx(3, e)) return;
     flush(0);
+    mutexLock(g_qlock);
     g_interp_fence = g_last_fence;
     g_interp_for = d[1];
     g_interp_seq++;
+    mutexUnlock(g_qlock);
+}
+// The screen output's queue waits for the GPU to finish the in-between picture it is about to show
+// (made on its own thread, it may come after the latch that dkr_wait_latched covers).
+void dkr_wait_interp(DkQueue q) {
+    mutexLock(g_qlock);
+    DkFence f = g_interp_fence;
+    mutexUnlock(g_qlock);
+    dkQueueWaitFence(q, &f);
 }
 // The in-between picture made for framebuffer addr and not taken yet: its address (0: none), and
 // in *ready whether the GPU has finished it. take: it counts as taken.
@@ -2739,6 +2761,7 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     pica_gx_hook = dk_gx;
     pica_latch_hook = dk_latch;
     { extern void (*interp_out_hook)(const u32* d); interp_out_hook = dk_interp_out; }
+    { extern void (*interp_kick_hook)(void); interp_kick_hook = dk_kick; }
     { extern void (*msr_frame_boundary_hook)(void); msr_frame_boundary_hook = dk_frame_boundary; }
     msr_receipt("gpu: deko3d PICA renderer ready (shaders %u + %u bytes)", (unsigned)pica_vsh_dksh_size, (unsigned)pica_fsh_dksh_size);
 }

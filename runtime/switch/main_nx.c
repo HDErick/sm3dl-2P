@@ -354,6 +354,7 @@ static int g_gpu_render;
 static int g_debug;   // sdmc:/switch/msr/debug exists: a test run
 static int g_shot_request, g_shots_left = 6;   // pictures of both screens when the pause view first comes up
 static unsigned g_hires_shown, g_native_shown, g_interp_shown, g_interp_late;
+static unsigned g_interp_held; static int g_interp_wait;
 
 static unsigned g_distinct;   // different top-screen pictures shown (the frame counter)
 static unsigned g_pace_n, g_pace_late;
@@ -604,6 +605,13 @@ static void present(void) {
     static int last_layout = -1, menu_was_open;
     int fresh = !(msr_fb[0].swaps == seen[0] && msr_fb[1].swaps == seen[1]);
     int redraw = g_menu_open || menu_was_open || last_layout != g_set.layout;
+    {   // the new top picture's in-between picture is still on its way (drawn on its own thread): the
+        // new picture waits a refresh, so the in-between one is shown first, as when it was drawn at once
+        int interp_waiting_for(u32 fb);
+        static int held;
+        if (fresh && !redraw && g_gpu_render && g_set.fps60 && msr_fb[0].swaps != seen[0] && interp_waiting_for(msr_fb[0].left) && held < 2) { held++; g_interp_held++; return; }
+        held = 0;
+    }
     if (!fresh && !redraw) return;
     menu_was_open = g_menu_open;
     last_layout = g_set.layout;
@@ -632,7 +640,7 @@ static void present(void) {
         int ready;
         if (is_new) {
             u32 ia = dkr_interp_take(cur_left, &ready);
-            if (ia) { top_addr = ia; g_interp_shown++; if (!ready) g_interp_late++; }
+            if (ia) { top_addr = ia; g_interp_shown++; if (!ready) g_interp_late++; g_interp_wait = 1; }
             g_last_kind = ia ? 1 : 2;   // 1 an in-between picture is shown now, 2 a new frame with none
         }
     }
@@ -932,6 +940,7 @@ static void present(void) {
     // whole queue under the lock made the game thread stop until the GPU was idle (test 6c).
     DkFence done;
     if (g_pqueue != g_queue && g_gpu_render) { void dkr_wait_latched(DkQueue q, int back); dkr_wait_latched(g_pqueue, back); }
+    if (g_interp_wait) { g_interp_wait = 0; if (g_pqueue != g_queue && g_gpu_render) { void dkr_wait_interp(DkQueue q); dkr_wait_interp(g_pqueue); } }
     mutexLock(&g_qlock);
     dkQueueSubmitCommands(g_pqueue, dkCmdBufFinishList(g_cmd));
     dkQueueSignalFence(g_pqueue, &done, false);
@@ -1045,6 +1054,14 @@ static void rec_write(const char* dir) {
     fwrite("data", 1, 4, f); fwrite(&bytes, 4, 1, f); fwrite(g_rec, 4, g_rec_n, f);
     fclose(f);
     msr_receipt("sound recording: %.1f s written to sound.wav", g_rec_n / 48000.0);
+}
+// The in-between pictures' thread (gpu/interp.c): core 2, between the audio thread and the compiler.
+static void interp_thread_setup(void) {
+    if (g_cores_on) {
+        msr_pin_core(2);
+        svcSetThreadPriority(CUR_THREAD_HANDLE, 0x2A);
+    }
+    msr_receipt("threads: in-between pictures on core %d", svcGetCurrentProcessorNumber());
 }
 static pthread_t g_game_th;
 static int g_audio_started;
@@ -1541,6 +1558,14 @@ int main(int argc, char** argv) {
             msr_no_right_eye = f == 0;
             msr_receipt("right eye: the game %s", msr_no_right_eye ? "does not build it" : "builds it, the renderer skips it (right_eye.txt)");
         }
+        {   // in-between pictures are drawn on a thread of their own (gpu/interp.c); interp_sync.txt keeps them on the game's core (for comparisons)
+            extern int interp_async; extern void (*interp_thread_hook)(void);
+            FILE* f = fopen(DIR "/interp_sync.txt", "r");
+            if (f) fclose(f);
+            interp_async = f == 0;
+            interp_thread_hook = interp_thread_setup;
+            msr_receipt("60 fps: in-between pictures are drawn %s", interp_async ? "on their own thread" : "on the game's core (interp_sync.txt)");
+        }
         {   // threads_default.txt in the game folder keeps the default layout (for comparisons)
             FILE* f = fopen(DIR "/threads_default.txt", "r");
             if (f) { fclose(f); g_cores_on = 0; }
@@ -1729,6 +1754,14 @@ int main(int argc, char** argv) {
                         msr_receipt("  in-between frames: %u made, %u shown (%u still being drawn at the latch), %u left out at scene changes; %u draws again, %u of them blended",
                                     interp_frames - lf, g_interp_shown, g_interp_late, interp_cuts - lc,
                                     interp_draws - ld, interp_matched - lm);
+                    {   // the thread of their own: how long it drew, and how long the game's GPU commands waited for it
+                        extern int interp_async; extern unsigned interp_join_waits, interp_async_kicks, interp_no_bottom; extern unsigned long long interp_join_ns, interp_thread_ns;
+                        static unsigned lw, lk, lb; static unsigned long long ln, lt;
+                        if (interp_async && interp_on > 0)
+                            msr_receipt("    on their own thread: %u handed over, drawn in %.0f ms; the game's commands waited %u times, %.1f ms; a new picture held back a refresh for its in-between picture %u times; %u frames without a bottom-screen picture",
+                                        interp_async_kicks - lk, (interp_thread_ns - lt) / 1e6, interp_join_waits - lw, (interp_join_ns - ln) / 1e6, g_interp_held, interp_no_bottom - lb);
+                        lw = interp_join_waits; lk = interp_async_kicks; lb = interp_no_bottom; ln = interp_join_ns; lt = interp_thread_ns; g_interp_held = 0;
+                    }
                     { extern unsigned interp_jumps; static unsigned lj; if (interp_jumps != lj) { msr_receipt("    small values that jumped, kept as in the new frame: %u", interp_jumps - lj); lj = interp_jumps; } }
                     { extern unsigned interp_turned; static unsigned lt; if (interp_turned != lt) { msr_receipt("    placed halfway with the new rotation (it turned far): %u draws", interp_turned - lt); lt = interp_turned; } }
                     {   // the frames left out: why their draws found no partner

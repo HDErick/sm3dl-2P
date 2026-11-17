@@ -613,6 +613,7 @@ void (*msr_frame_boundary_hook)(void);
 static void gx_command(u32 entry) {
     u32 id = rd32(entry) & 0xFF, d[7];
     for (int k = 0; k < 7; k++) d[k] = rd32(entry + 4 + 4 * k);
+    { void interp_join(void); interp_join(); }   // an in-between picture being drawn on its own thread: the PICA state and the renderer are its until it is done
     msr_capture_gx(id, d);
     int top_left = id == 0x03 && eye_in(d[1], g_top_left, g_nleft);
     int other_out = id == 0x03 && !top_left && !(d[1] >= 0x1F000000u && d[1] < 0x1F600000u)
