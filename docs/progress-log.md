@@ -15,7 +15,14 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 - Item box: seen in our own map pictures since the corner rule became all-or-nothing (0.9.12): the
   ring is no longer placed from the edge, the item (narrow camera, placed by its own middle) still
   was. pica_draw_side_weight now takes the place of the last frame's smallest HUD group around the
-  item's middle, and only without one its own rule. Built, NOT yet tried on the console.
+  item's middle, and only without one its own rule. Console (run348, test launch, the user's save
+  and settings restored and checked): the item sits in its ring. Installed on the SD.
+- The user's run347: "the stream read went back" every ~33 s in 1-3 is the tune's own loop (the
+  BCSTM at romfs 0xBD5FA00: 4 channels, loop 9.4 s to 43.1 s), not a fault. Binoculars (200 to
+  228 s): game threads 84 to 100% busy at 1785 MHz, frames of 33 ms, 520 draws a frame of which
+  nearly half are the right eye's (built by the game, skipped by us). Normal play there is 63 to
+  76% busy. The DSP timer fires at kernel calls, so with the game thread full the sound frames
+  come in bursts: the likely stutter. The old test builds and burst.txt are off the SD.
 
 ## 2026-11-17: shimmer confirmed gone (0.9.17)
 
