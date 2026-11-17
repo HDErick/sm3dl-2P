@@ -404,6 +404,30 @@ static void load_watch(void) {
     t0 = now; idle0 = msr_sched_idle_ns; rns0 = msr_fs_read_ns; by0 = msr_fs_bytes; rd0 = msr_fs_reads;
 }
 
+// The in-between pictures cost the game's core about a third of a heavy frame (they are drawn on
+// it). When that core is full the game itself slows down, and its sound with it (World 1's castle,
+// user 11-17): the in-between pictures are then left out until the load is well down again. The
+// game keeps its speed; the picture is shown 30 times a second meanwhile.
+static void interp_governor(void) {
+    extern volatile u64 msr_sched_idle_ns;
+    extern volatile int interp_on;
+    static u64 t0, idle0, off_at;
+    static int full, calm, held;
+    u64 now = msr_now_ns();
+    if (!g_set.fps60 || g_menu_open) { if (held && g_set.fps60) interp_on = 1; held = 0; t0 = 0; full = calm = 0; return; }
+    if (!t0) { t0 = now; idle0 = msr_sched_idle_ns; return; }
+    if (now - t0 < 500000000ull) return;
+    double busy = 1.0 - (double)(msr_sched_idle_ns - idle0) / (double)(now - t0);
+    t0 = now; idle0 = msr_sched_idle_ns;
+    if (!held) {
+        full = busy > 0.95 ? full + 1 : 0;
+        if (full >= 2) { held = 1; interp_on = 0; off_at = now; calm = 0; full = 0; msr_receipt("60 fps: the game's core is full (%.0f%%): in-between pictures left out for now", busy * 100); }
+    } else {
+        calm = busy < 0.60 ? calm + 1 : 0;
+        if (calm >= 4 && now - off_at > 3000000000ull) { held = 0; interp_on = 1; calm = 0; msr_receipt("60 fps: load down (%.0f%%): in-between pictures again", busy * 100); }
+    }
+}
+
 static void drs_tick(void) {
     void dkr_drs_request(int halves);
     int dkr_scale_now(void);
@@ -572,6 +596,7 @@ static void present(void) {
     { extern volatile int dkr_smooth_tex; dkr_smooth_tex = g_set.smooth_tex; }
     { extern volatile int dkr_wide; extern float msr_wide_cull_k; dkr_wide = g_set.wide && g_set.layout == LAYOUT_TOP_ONLY; msr_wide_cull_k = dkr_wide ? 16.f / 15.f : 1.f; }   // widescreen: the world camera 16/15 wider (os/hle_hid_gsp.c), other top draws squeezed (dk_pica.c)
     if (g_gpu_render) drs_tick();
+    if (g_gpu_render) interp_governor();
     port_menu_cheats_apply();   // the cheats, once per refresh
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
     // or just closed) and a layout change redraw the output from the last pictures
@@ -1727,10 +1752,16 @@ int main(int argc, char** argv) {
                         c0 = interp_cut_draws; c1 = interp_cut_nosig; c2 = interp_cut_far; c3 = interp_cut_sigfar;
                     }
                     lf = interp_frames; ld = interp_draws; lm = interp_matched; lc = interp_cuts; g_interp_shown = g_interp_late = 0;
-                    extern unsigned long long dkr_tick[6];
+                    extern unsigned long long dkr_tick[8], dkr_tick_live[8];
                     if (dkr_tick[5]) msr_receipt("    replay draws: %llu, per draw %.1f us: setup %.1f, data %.1f, commands %.1f, shaders %.1f",
                         dkr_tick[5], armTicksToNs(dkr_tick[4]) / 1000.0 / dkr_tick[5], armTicksToNs(dkr_tick[0]) / 1000.0 / dkr_tick[5],
                         armTicksToNs(dkr_tick[1]) / 1000.0 / dkr_tick[5], armTicksToNs(dkr_tick[2]) / 1000.0 / dkr_tick[5], armTicksToNs(dkr_tick[3]) / 1000.0 / dkr_tick[5]);
+                    if (dkr_tick_live[5]) msr_receipt("    the frame's own draws: %llu, per draw %.1f us: setup %.1f, vertices %.1f, descriptors %.1f, commands %.1f, widescreen class %.1f, shaders %.1f",
+                        dkr_tick_live[5], armTicksToNs(dkr_tick_live[4]) / 1000.0 / dkr_tick_live[5], armTicksToNs(dkr_tick_live[0]) / 1000.0 / dkr_tick_live[5],
+                        armTicksToNs(dkr_tick_live[7]) / 1000.0 / dkr_tick_live[5],
+                        armTicksToNs(dkr_tick_live[1]) / 1000.0 / dkr_tick_live[5], armTicksToNs(dkr_tick_live[2]) / 1000.0 / dkr_tick_live[5],
+                        armTicksToNs(dkr_tick_live[6]) / 1000.0 / dkr_tick_live[5], armTicksToNs(dkr_tick_live[3]) / 1000.0 / dkr_tick_live[5]);
+                    memset(dkr_tick_live, 0, sizeof dkr_tick_live);
                     memset(dkr_tick, 0, sizeof dkr_tick);
                     extern unsigned dkr_rec_hits, dkr_rec_miss;
                     if (dkr_rec_hits + dkr_rec_miss) msr_receipt("    replay draws using the live draw's data: %u of %u", dkr_rec_hits, dkr_rec_hits + dkr_rec_miss);

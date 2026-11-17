@@ -7,6 +7,27 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
 
 
+## 2026-11-17 (night, 2): the game's core in heavy scenes
+
+- User (run364): fire much better; where the frame rate drops the sound slows and the music
+  glitches and repeats. Log: the castle's heavy scenes, 43,000 to 48,000 draws per 5 s, game
+  threads 92 to 100% busy, every in-between picture late; GPU 80%.
+- New meters (receipt "time per"): "command lists" (pica_run_list), "their matching"
+  (match_sets), "draw records and blends" (interp_draw_pre), "draws in the renderer" (the draw
+  hook), and the frame's own draws by phase like the replayed ones. A scripted scene with
+  31,000 draws per 5 s: game threads 3,440 ms busy, of which command lists 1,460, in-between
+  pictures 810 and their matching 300: three quarters is the port's drawing, a quarter the game.
+  A frame's own draw 31.5 us (replayed 8): 18.9 of it making four image and four sampler
+  descriptors.
+- Descriptors: the last 16 sets are kept and used again while textures, sampler settings and the
+  dynamic segment are the same: 31.5 -> 22.7 us a draw. snap_dist walks only the registers both
+  draws use: matching 300 -> 200 ms. Game threads 70% -> 63% in that scene.
+- interp_governor (main_nx.c): game threads over 95% busy for a second: in-between pictures off
+  (the game and its sound keep their speed, 30 pictures a second shown); on again after 2 s under
+  60% busy. Receipt lines "60 fps: ...". Not seen firing in the scripted scenes (63%).
+- Left for later: the in-between picture drawn off the game's core (it blocks the baton for
+  about 7 ms a frame); command list parsing (13 us a draw).
+
 ## 2026-11-17 (late, 2): flames in the wrong place, one scrambled picture
 
 - User (run360, album 10:27 to 10:32): flames better, but on the World map the castle's torch

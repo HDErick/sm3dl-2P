@@ -1233,18 +1233,20 @@ typedef struct { u32 key, n, epoch, voff, vbytes, ioff, doff, lo, count, win; Dk
 static DrawRec g_drec[NREC];
 unsigned dkr_rec_hits, dkr_rec_miss;
 static u32 draw_key(const u32* r) { return r[0x200] * 31u ^ r[0x227] * 17u ^ r[0x22A] * 7u ^ r[0x2BA] ^ r[0x228] << 16 ^ r[0x85] * 13u; }
-unsigned long long dkr_tick[6];   // replay profile (temporary): ticks in phases A, B, C, shaders, total; draws
+unsigned g_desc_reused;
+unsigned long long dkr_tick_live[8];   // the same for the frame's own draws; 6: the widescreen class
+unsigned long long dkr_tick[8];   // replay profile (temporary): ticks in phases A, B, C, shaders, total; draws
 static int dk_draw_inner(int indexed);
 static int dk_draw(int indexed) {
     extern int interp_replaying;
-    if (!interp_replaying) return dk_draw_inner(indexed);
     u64 t0 = armGetSystemTick();
     int rr = dk_draw_inner(indexed);
-    dkr_tick[4] += armGetSystemTick() - t0;
-    dkr_tick[5]++;
+    unsigned long long* tk = interp_replaying ? dkr_tick : dkr_tick_live;
+    tk[4] += armGetSystemTick() - t0;
+    tk[5]++;
     return rr;
 }
-#define PROF(k, t) do { extern int interp_replaying; if (interp_replaying) { u64 _n = armGetSystemTick(); dkr_tick[k] += _n - (t); (t) = _n; } } while (0)
+#define PROF(k, t) do { extern int interp_replaying; u64 _n = armGetSystemTick(); (interp_replaying ? dkr_tick : dkr_tick_live)[k] += _n - (t); (t) = _n; } while (0)
 static int g_dbgsw, g_dbg_k, g_dbg_k2;
 static int dbg = -1;
 static int dk_draw_inner(int indexed) {
@@ -1398,7 +1400,33 @@ static int dk_draw_inner(int indexed) {
         memcpy(g_dyn_cpu + po + 4096 * 4, g_pica.vs.swizzle, 128 * 4);
         g_program_addr = g_dyn_gpu + po;
     }
+    PROF(7, pt);
+    // The four image and sampler descriptors: most draws use the same textures and settings as the
+    // draw before them (a course's scenery, a batch of particles), and making the eight descriptors
+    // was most of a draw's time here. The last set is used again while everything it was made
+    // from is the same and its piece of the dynamic area is still current.
+    typedef struct { DkImage* im[4]; DkImage img[4]; u32 par[3], lod[3], bc[3]; u8 mip[3]; int smooth, scaled, depth, sw; float aniso; } DescKey;
+    static DescKey dnow;
+    #define NDESC 16
+    static DescKey dkeys[NDESC];
+    static u32 doffs[NDESC], depochs[NDESC], dnext;
+    static int dinit;
+    if (!dinit) { dinit = 1; for (int q = 0; q < NDESC; q++) depochs[q] = ~0u; }
+    memset(&dnow, 0, sizeof dnow);
+    for (int u = 0; u < 3; u++) {
+        static const u32 k_lodreg2[3] = {0x84, 0x94, 0x9C};
+        dnow.im[u] = tex[u];
+        if (tex[u]) dnow.img[u] = *tex[u];
+        if (tex[u]) { dnow.par[u] = r[k_texregs[u][2]]; dnow.lod[u] = r[k_lodreg2[u]]; dnow.bc[u] = r[k_texregs[u][0]]; dnow.mip[u] = (u8)tex_mip[u]; }
+    }
+    dnow.im[3] = &g_lut_img; dnow.img[3] = g_lut_img; dnow.smooth = dkr_smooth_tex; dnow.scaled = cs->scaled; dnow.depth = r[0x107] & 1; dnow.sw = g_dbgsw; dnow.aniso = dkr_aniso;
+    int dhit = -1;
+    for (int q = 0; q < NDESC; q++)
+        if (depochs[q] == g_dyn_epoch && dkeys[q].im[0] == dnow.im[0] && dkeys[q].im[1] == dnow.im[1] && dkeys[q].im[2] == dnow.im[2] && !memcmp(&dnow, &dkeys[q], sizeof dnow)) { dhit = q; break; }
+    if (dhit >= 0) { doff = doffs[dhit]; g_desc_reused++; }
+    else {
     doff = dyn_alloc(4 * sizeof(DkImageDescriptor) + 4 * sizeof(DkSamplerDescriptor), 64);
+    dkeys[dnext] = dnow; doffs[dnext] = doff; depochs[dnext] = g_dyn_epoch; dnext = (dnext + 1) % NDESC;
     DkImageDescriptor* idesc = (DkImageDescriptor*)(g_dyn_cpu + doff);
     DkSamplerDescriptor* sdesc = (DkSamplerDescriptor*)(g_dyn_cpu + doff + 4 * sizeof(DkImageDescriptor));
     for (int u = 0; u < 4; u++) {
@@ -1445,6 +1473,7 @@ static int dk_draw_inner(int indexed) {
         dkImageViewDefaults(&iv, im);
         dkImageDescriptorInitialize(&idesc[u], &iv, false, false);
         dkSamplerDescriptorInitialize(&sdesc[u], &smp);
+    }
     }
 
     if (rec && !interp_replaying) {
@@ -1524,6 +1553,7 @@ phase_c:
     // The world camera is widened in the game (os/hle_hid_gsp.c msr_wide_world): its draws already
     // fill the wider picture and are culled with it. Every other draw into the top screen (2D, the
     // layouts' own cameras, icons) is squeezed in its vertex shader.
+    PROF(2, pt);
     if (wide_top && !wide_part) {
         int pica_world_draw(void);
         int pica_draw_wide_class(int);
@@ -1547,6 +1577,7 @@ phase_c:
         else if (wc >= 2 && dkr_wide_corners) { g_corner_draws++; if (wc == 4) wide_both = 1; wide_off = (float)H * (1.f / 32.f) * (1.f + ww); }   // squeezed by its viewport, placed between the middle and its edge (below)   // squeezed by its viewport, from that edge (below)
         else { g_other_draws++; float k = 15.f / 16.f; memcpy(&vs.base[0], &k, 4); vs.base[1] = (r[0x107] & 1) ? 0 : 1; }
     }
+    PROF(6, pt);
     for (int k = 0; k < 16; k++) {
         vs.attr[k][0] = vsrc[k].mode;
         vs.attr[k][1] = vsrc[k].offset;

@@ -539,7 +539,7 @@ void interp_draw_pre(void);
 void interp_draw_post(void);
 extern int interp_replaying;   // gpu/interp.c: an in-between frame is being drawn
 static void draw(int indexed) {
-    interp_draw_pre();
+    { MSR_PERF_BEGIN(PERF_SNAP); interp_draw_pre(); MSR_PERF_END(PERF_SNAP); }
     draw_inner(indexed);
     interp_draw_post();
     if (!interp_replaying) eye_draw_done();   // a right eye draw sent to the left eye's images: its targets back
@@ -860,7 +860,7 @@ static void draw_inner(int indexed) {
     if (pica_vtime) vtime_draw(indexed);
     if (g_vfc < 0) g_vfc = getenv("MSR_VFETCH_CHECK") ? 1 : 0;
     if (g_vfc) vfetch_check(indexed);
-    if (pica_draw_hook && pica_draw_hook(indexed)) { g_pica.vertices += n; if (indexed) g_pica.draws_indexed++; return; }
+    if (pica_draw_hook) { MSR_PERF_BEGIN(PERF_HOOK); int dn = pica_draw_hook(indexed); MSR_PERF_END(PERF_HOOK); if (dn) { g_pica.vertices += n; if (indexed) g_pica.draws_indexed++; return; } }
     if (indexed) g_pica.draws_indexed++;
     g_pica.vertices += n;
     if ((r[0x229] & 3) == 2) g_pica.gs_draws++;

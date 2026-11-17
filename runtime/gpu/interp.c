@@ -286,14 +286,23 @@ void interp_draw_post(void) {
 // or flicker value the game sets for all its shaders, World 2-2's c62): left out of the distance,
 // or every draw would look moved and the frame a scene change. Set per frame by match_sets.
 static unsigned char g_global[96];
+static u32 g_global_not[3] = {~0u, ~0u, ~0u};   // the same as a mask: registers that are not frame-wide
 static float snap_dist(const Snap* a, const Snap* b) {
     float sd = 0, sm = 0;
-    const float* x = &a->f[0].x; const float* y = &b->f[0].x;
-    for (int i = 0; i < 96 * 4; i++) {
-        if (g_global[i >> 2] || !(a->used[i >> 7] & b->used[i >> 7] & (1u << ((i >> 2) & 31)))) continue;
-        float u = x[i], v = y[i];
-        if (u - u != 0 || v - v != 0) continue;   // NaN or infinite
-        sd += fabsf(u - v); sm += fabsf(v);
+    // only the registers both draws use and that are not frame-wide values: a shader reads 20 to 40
+    // of the 96 (g_global_not: match_sets)
+    for (int w = 0; w < 3; w++) {
+        u32 m = a->used[w] & b->used[w] & g_global_not[w];
+        while (m) {
+            int r = w * 32 + __builtin_ctz(m);
+            m &= m - 1;
+            const float* x = &a->f[r].x; const float* y = &b->f[r].x;
+            for (int c = 0; c < 4; c++) {
+                float u = x[c], v = y[c];
+                if (u - u != 0 || v - v != 0) continue;   // NaN or infinite
+                sd += fabsf(u - v); sm += fabsf(v);
+            }
+        }
     }
     return sd / (sm + 1e-9f);
 }
@@ -358,6 +367,7 @@ static void match_sets(void) {
         for (unsigned k = 0; k < b->n; k++) nb += !memcmp(&b->s[k].f[r], &vb, sizeof vb);
         g_global[r] = na * 10 >= a->n * 9 && nb * 10 >= b->n * 9;
     }
+    for (int w = 0; w < 3; w++) { u32 m = 0; for (int i = 0; i < 32; i++) if (!g_global[w * 32 + i]) m |= 1u << i; g_global_not[w] = m; }
     g_match = (int*)realloc(g_match, sizeof(int) * (b->n ? b->n : 1));
     g_turn = (unsigned char*)realloc(g_turn, b->n ? b->n : 1);
     // Each B draw names the A draw with its signature (within WINDOW places of its own) whose
@@ -479,7 +489,7 @@ static void drop_pending(void) { if (g_pending) { g_pending = 0; interp_dropped+
 // Draws the waiting in-between picture.
 static void run_pending(void) {
     g_pending = 0;
-    match_sets();
+    { MSR_PERF_BEGIN(PERF_MATCH); match_sets(); MSR_PERF_END(PERF_MATCH); }
     {   // a scene change or camera cut: too little in common to blend; no in-between picture
         unsigned m = 0, n = g_set[g_pb].n;
         for (unsigned k = 0; k < n; k++) if (g_match[k] >= 0) m++;
