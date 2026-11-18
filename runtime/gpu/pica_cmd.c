@@ -1012,6 +1012,7 @@ static void flush_immediate(void) {
 static int g_jump;
 static u32 g_jump_addr, g_jump_size;
 
+unsigned long long pica_words[4];   // meter: register words run, by kind: other, float uniforms, shader program, lighting tables
 static void write_reg(u32 id, u32 value, u32 mask) {
     static const u32 k_bytes[16] = {
         0, 0xFF, 0xFF00, 0xFFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF, 0xFF000000u, 0xFF0000FFu,
@@ -1027,6 +1028,7 @@ static void write_reg(u32 id, u32 value, u32 mask) {
     int shader_block = (id >= 0x280 && id < 0x2AE) || (id >= 0x2B0 && id < 0x2DE);
     int mirror = id >= 0x2B0 && !(r[0x244] & 1);   // the geometry unit takes the vertex unit's uploads
     if (shader_block) {
+        pica_words[off >= 0x11 && off <= 0x18 ? 1 : (off >= 0x1C && off <= 0x23) || (off >= 0x26 && off <= 0x2D) ? 2 : 0]++;
         switch (off) {
         case 0x10: u->f_index = value & 0x7F; u->f_wide = value >> 31; u->f_pos = 0; return;
         case 0x11: case 0x12: case 0x13: case 0x14: case 0x15: case 0x16: case 0x17: case 0x18:
@@ -1047,7 +1049,8 @@ static void write_reg(u32 id, u32 value, u32 mask) {
         }
         return;
     }
-    if (id >= 0x1C8 && id <= 0x1CF) { void pica_light_lut_write(u32 v); pica_light_lut_write(value); return; }
+    if (id >= 0x1C8 && id <= 0x1CF) { void pica_light_lut_write(u32 v); pica_words[3]++; pica_light_lut_write(value); return; }
+    pica_words[0]++;
     if (id >= 0xE8 && id <= 0xEF) { void pica_fog_lut_write(u32 v); pica_fog_lut_write(value); return; }
     switch (id) {
     case 0x22E: draw(0); return;   // DRAWARRAYS
@@ -1100,6 +1103,44 @@ void pica_run_list(u32 vaddr, u32 size) {
         i += 2;
         u32 id = hdr & 0xFFFF, mask = (hdr >> 16) & 0xF, extra = (hdr >> 20) & 0xFF, cons = hdr >> 31;
         if (id >= PICA_REGS) break;
+        // Fast paths for whole commands (all bytes written, no immediate-mode vertices waiting, the
+        // data inside the list): what write_reg does for them, without its tests for every word.
+        if (mask == 0xF && !g_imm_n && i + extra <= n) {
+            u32 last = cons ? id + extra : id;
+            if (id >= 0x1C8 && last <= 0x1CF) {   // lighting table words
+                void pica_light_lut_words(const u8* p, u32 count);
+                u32 w;
+                g_pica.reg[id] = data;
+                pica_light_lut_words((const u8*)&data, 1);
+                if (extra) {
+                    pica_light_lut_words(base + 4 * i, extra);
+                    if (cons) for (u32 k = 0; k < extra; k++) { memcpy(&w, base + 4 * (i + k), 4); g_pica.reg[id + 1 + k] = w; }
+                    else { memcpy(&w, base + 4 * (i + extra - 1), 4); g_pica.reg[id] = w; }
+                }
+                pica_words[3] += 1 + extra;
+                i += extra;
+                if (extra & 1) i++;
+                continue;
+            }
+            if (id >= 0x2C0 && last <= 0x2C8 && (id != 0x2C0 || cons || !extra)) {   // the vertex shader's float uniform words (after their index, 0x2C0)
+                u32 w;
+                write_reg(id, data, mask);
+                for (u32 k = 0; k < extra; k++) { memcpy(&w, base + 4 * (i + k), 4); g_pica.reg[cons ? id + 1 + k : id] = w; uniform_word(&g_pica.vs, w); }
+                pica_words[1] += 1 + extra;
+                i += extra;
+                if (extra & 1) i++;
+                continue;
+            }
+            if (last < 0x22E && !(last >= 0xE8 && id <= 0xEF) && !(last >= 0x1C8 && id <= 0x1CF)) {   // registers that only hold their value
+                u32 w;
+                g_pica.reg[id] = data;
+                for (u32 k = 0; k < extra; k++) { memcpy(&w, base + 4 * (i + k), 4); g_pica.reg[cons ? id + 1 + k : id] = w; }
+                pica_words[0] += 1 + extra;
+                i += extra;
+                if (extra & 1) i++;
+                continue;
+            }
+        }
         write_reg(id, data, mask);
         for (u32 k = 0; k < extra && i < n; k++, i++) {
             u32 w;

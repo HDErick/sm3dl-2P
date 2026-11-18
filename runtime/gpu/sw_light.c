@@ -29,6 +29,33 @@ void pica_light_lut_write(u32 value) {
     r[0x1C5] = (idx & ~0xFFu) | ((entry + 1) & 0xFF);
 }
 
+// A run of lighting table words from a command list (pica_cmd.c pica_run_list): the same values
+// as pica_light_lut_write, from tables instead of two divisions a word. The game sends its
+// materials' tables again and again within a frame: half of all command words (11-18).
+void pica_light_lut_words(const u8* p, u32 count) {
+    static float kv[4096], ks[2048];
+    static int init;
+    if (!init) { init = 1; for (int i = 0; i < 4096; i++) kv[i] = i / 4095.0f; for (int i = 0; i < 2048; i++) ks[i] = i / 2047.0f; }
+    u32* r = g_pica.reg;
+    u32 idx = r[0x1C5];
+    u32 entry = idx & 0xFF, table = (idx >> 8) & 0x1F;
+    if (table < 24) {
+        float (*t)[2] = g_lut[table];
+        for (u32 k = 0; k < count; k++) {
+            u32 value;
+            memcpy(&value, p + 4 * k, 4);
+            float step = ks[(value >> 12) & 0x7FF];
+            if (value & (1u << 23)) step = -step;
+            t[entry][0] = kv[value & 0xFFF];
+            t[entry][1] = step;
+            entry = (entry + 1) & 0xFF;
+        }
+        pica_lut_version++;
+        pica_lut_dirty[table] = 1;
+    } else entry = (entry + count) & 0xFF;
+    r[0x1C5] = (idx & ~0xFFu) | entry;
+}
+
 // The fog table (registers 0xE6 index, 0xE8-0xEF data): 128 entries of a value (11 bits, bits 13-23)
 // and the difference to the next (13 bits, signed), both over 2047. Row 24 of the tables.
 void pica_fog_lut_write(u32 value) {
