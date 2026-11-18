@@ -1311,12 +1311,18 @@ static const u32 k_texregs[3][5] = {{0x81, 0x82, 0x83, 0x85, 0x8E}, {0x91, 0x92,
 // In-between frames (gpu/interp.c) draw the window's draws a second time with other float
 // uniforms only: each live draw's vertex, index, program and descriptor data in the dynamic area
 // and its shaders are kept by its index in the window, and the replay of that draw uses them.
-typedef struct { u32 key, n, epoch, voff, vbytes, ioff, doff, lo, count, win; DkGpuAddr prog; const DkShader* sh[2]; int ez, ok, wc; float ww; } DrawRec;
+typedef struct { u32 key, n, epoch, voff, vbytes, ioff, doff, lo, count, win, dgen; const DkImage* lut; DkGpuAddr prog; const DkShader* sh[2]; int ez, ok, wc; float ww; } DrawRec;
 #define NREC 2048
 static DrawRec g_drec[2][NREC];   // by the window's number, odd or even: the bottom screen's draws (the next window) leave the top's records for its in-between picture
 unsigned dkr_rec_hits, dkr_rec_miss;
 static u32 draw_key(const u32* r) { return r[0x200] * 31u ^ r[0x227] * 17u ^ r[0x22A] * 7u ^ r[0x2BA] ^ r[0x228] << 16 ^ r[0x85] * 13u; }
 unsigned g_desc_reused;
+#define NDSET 4096
+#define DSET_BYTES 512
+static DkMemBlock g_dset_mem;
+static void* g_dset_keys;
+static u8 g_dset_used[NDSET];
+static u32 g_dset_n, g_desc_gen;
 unsigned long long dkr_tick_live[8];   // the same for the frame's own draws; 6: the widescreen class
 unsigned long long dkr_tick[8];   // replay profile (temporary): ticks in phases A, B, C, shaders, total; draws
 static int dk_draw_inner(int indexed);
@@ -1425,7 +1431,7 @@ static int dk_draw_inner(int indexed) {
     extern int pica_draw_no_rec;   // an immediate-mode draw (pica_cmd.c): no draw number of its own, so no record to reuse in an in-between picture
     DrawRec* rec = (!pica_draw_no_rec && interp_on > 0 && di >= 0 && di < NREC) ? &g_drec[(interp_replaying ? interp_replay_win : interp_win_id) & 1][di] : 0;
     u32 key = draw_key(r);
-    int reuse = interp_replaying && rec && rec->ok && rec->key == key && rec->n == n && rec->win == interp_replay_win && g_dyn_epoch - rec->epoch < DYN_SEGS - 1;
+    int reuse = interp_replaying && rec && rec->ok && rec->key == key && rec->n == n && rec->win == interp_replay_win && g_dyn_epoch - rec->epoch < DYN_SEGS - 1 && rec->dgen == g_desc_gen && rec->lut == g_lut_cur;
     if (interp_replaying) { if (reuse) dkr_rec_hits++; else dkr_rec_miss++; }
     if (!interp_replaying && rec) rec->ok = 0;
     u32 voff, vbytes, ioff = 0, doff;
@@ -1488,30 +1494,41 @@ static int dk_draw_inner(int indexed) {
     // draw before them (a course's scenery, a batch of particles), and making the eight descriptors
     // was most of a draw's time here. The last set is used again while everything it was made
     // from is the same and its piece of the dynamic area is still current.
-    typedef struct { DkImage* im[4]; DkImage img[4]; u32 par[3], lod[3], bc[3]; u8 mip[3]; int smooth, scaled, depth, sw; float aniso; } DescKey;
+    typedef struct { DkImage img[4]; u32 par[3], lod[3], bc[3]; u8 mip[3]; int smooth, scaled, depth, sw; float aniso; } DescKey;
     static DescKey dnow;
-    #define NDESC 16
-    static DescKey dkeys[NDESC];
-    static u32 doffs[NDESC], depochs[NDESC], dnext;
-    static int dinit;
-    if (!dinit) { dinit = 1; for (int q = 0; q < NDESC; q++) depochs[q] = ~0u; }
     memset(&dnow, 0, sizeof dnow);
     for (int u = 0; u < 3; u++) {
         static const u32 k_lodreg2[3] = {0x84, 0x94, 0x9C};
-        dnow.im[u] = tex[u];
         if (tex[u]) dnow.img[u] = *tex[u];
         if (tex[u]) { dnow.par[u] = r[k_texregs[u][2]]; dnow.lod[u] = r[k_lodreg2[u]]; dnow.bc[u] = r[k_texregs[u][0]]; dnow.mip[u] = (u8)tex_mip[u]; }
     }
-    dnow.im[3] = g_lut_cur; dnow.img[3] = *g_lut_cur; dnow.smooth = dkr_smooth_tex; dnow.scaled = cs->scaled; dnow.depth = r[0x107] & 1; dnow.sw = g_dbgsw; dnow.aniso = dkr_aniso;
-    int dhit = -1;
-    for (int q = 0; q < NDESC; q++)
-        if (depochs[q] == g_dyn_epoch && dkeys[q].im[0] == dnow.im[0] && dkeys[q].im[1] == dnow.im[1] && dkeys[q].im[2] == dnow.im[2] && !memcmp(&dnow, &dkeys[q], sizeof dnow)) { dhit = q; break; }
-    if (dhit >= 0) { doff = doffs[dhit]; g_desc_reused++; }
+    dnow.img[3] = *g_lut_cur; dnow.smooth = dkr_smooth_tex; dnow.scaled = cs->scaled; dnow.depth = r[0x107] & 1; dnow.sw = g_dbgsw; dnow.aniso = dkr_aniso;
+    // The sets are kept for good in a table of their own (not in the dynamic area, which starts
+    // over several times a frame): a set depends only on its images (by place and layout) and the
+    // sampler settings, all in the key, so the same textures cost one lookup in every later frame.
+    if (!g_dset_keys) g_dset_keys = malloc(NDSET * sizeof(DescKey));
+    u64 dh = 0xCBF29CE484222325ull;
+    { const u64* x = (const u64*)&dnow; for (u32 i = 0; i < sizeof dnow / 8; i++) dh = (dh ^ x[i]) * 0x100000001B3ull; dh ^= dh >> 31; }
+    u32 di2 = (u32)dh & (NDSET - 1);
+    int dhit = 0;
+    while (g_dset_used[di2]) {
+        if (!memcmp(&dnow, (DescKey*)g_dset_keys + di2, sizeof dnow)) { dhit = 1; break; }
+        di2 = (di2 + 1) & (NDSET - 1);
+    }
+    if (!dhit && g_dset_n >= NDSET * 3 / 4) {   // full: everything recorded so far is drawn first, then the table starts over
+        flush(1);
+        memset(g_dset_used, 0, sizeof g_dset_used);
+        g_dset_n = 0; g_desc_gen++;
+        di2 = (u32)dh & (NDSET - 1);
+    }
+    doff = di2;
+    if (dhit) g_desc_reused++;
     else {
-    doff = dyn_alloc(4 * sizeof(DkImageDescriptor) + 4 * sizeof(DkSamplerDescriptor), 64);
-    dkeys[dnext] = dnow; doffs[dnext] = doff; depochs[dnext] = g_dyn_epoch; dnext = (dnext + 1) % NDESC;
-    DkImageDescriptor* idesc = (DkImageDescriptor*)(g_dyn_cpu + doff);
-    DkSamplerDescriptor* sdesc = (DkSamplerDescriptor*)(g_dyn_cpu + doff + 4 * sizeof(DkImageDescriptor));
+    g_dset_used[di2] = 1; g_dset_n++;
+    ((DescKey*)g_dset_keys)[di2] = dnow;
+    u8* dbase = (u8*)dkMemBlockGetCpuAddr(g_dset_mem) + (size_t)di2 * DSET_BYTES;
+    DkImageDescriptor* idesc = (DkImageDescriptor*)dbase;
+    DkSamplerDescriptor* sdesc = (DkSamplerDescriptor*)(dbase + 4 * sizeof(DkImageDescriptor));
     for (int u = 0; u < 4; u++) {
         DkImage* im = u < 3 ? tex[u] : g_lut_cur;
         DkSampler smp;
@@ -1561,7 +1578,7 @@ static int dk_draw_inner(int indexed) {
 
     if (rec && !interp_replaying) {
         rec->key = key; rec->n = n; rec->epoch = g_dyn_epoch; rec->voff = voff; rec->vbytes = vbytes;
-        rec->ioff = ioff; rec->doff = doff; rec->prog = g_program_addr; rec->sh[0] = rec->sh[1] = 0; rec->wc = 0; rec->ok = 1;
+        rec->ioff = ioff; rec->doff = doff; rec->dgen = g_desc_gen; rec->lut = g_lut_cur; rec->prog = g_program_addr; rec->sh[0] = rec->sh[1] = 0; rec->wc = 0; rec->ok = 1;
         rec->lo = lo; rec->count = count; rec->win = interp_win_id;
     }
     }
@@ -1676,8 +1693,10 @@ phase_c:
     DkBufExtents ub0 = {ubo, VS_UBO_SIZE}, ub1 = {ubo + VS_UBO_SIZE, FS_UBO_SIZE};
     dkCmdBufBindUniformBuffers(g_cmd, DkStage_Vertex, 0, &ub0, 1);
     dkCmdBufBindUniformBuffers(g_cmd, DkStage_Fragment, 1, &ub1, 1);
-    dkCmdBufBindImageDescriptorSet(g_cmd, g_dyn_gpu + doff, 4);
-    dkCmdBufBindSamplerDescriptorSet(g_cmd, g_dyn_gpu + doff + 4 * sizeof(DkImageDescriptor), 4);
+    {   DkGpuAddr da = dkMemBlockGetGpuAddr(g_dset_mem) + (DkGpuAddr)doff * DSET_BYTES;
+        dkCmdBufBindImageDescriptorSet(g_cmd, da, 4);
+        dkCmdBufBindSamplerDescriptorSet(g_cmd, da + 4 * sizeof(DkImageDescriptor), 4);
+    }
     DkResHandle th[4] = {dkMakeTextureHandle(0, 0), dkMakeTextureHandle(1, 1), dkMakeTextureHandle(2, 2), dkMakeTextureHandle(3, 3)};
     dkCmdBufBindTextures(g_cmd, DkStage_Fragment, 0, th, 4);
 
@@ -2775,6 +2794,9 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     dkMemBlockMakerDefaults(&mm, dev, 0x2000);
     mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
     g_ubo = dkMemBlockCreate(&mm);
+    dkMemBlockMakerDefaults(&mm, dev, NDSET * DSET_BYTES);
+    mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+    g_dset_mem = dkMemBlockCreate(&mm);
 
     dkMemBlockMakerDefaults(&mm, dev, IMG_SIZE);
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
