@@ -9,6 +9,9 @@
 // 24 lookup tables of 256 entries: value and difference to the next entry.
 float pica_lut[PICA_LUT_ROWS][256][2];
 unsigned pica_lut_version;
+// Rows written since the Switch renderer last looked (dk_pica.c lut_update hashes only those).
+unsigned char pica_lut_dirty[PICA_LUT_ROWS];
+void pica_lut_all_dirty(void) { memset(pica_lut_dirty, 1, sizeof pica_lut_dirty); }
 #define g_lut pica_lut
 
 void pica_light_lut_write(u32 value) {
@@ -19,6 +22,7 @@ void pica_light_lut_write(u32 value) {
         float step = ((value >> 12) & 0x7FF) / 2047.0f;
         if (value & (1u << 23)) step = -step;
         pica_lut_version++;
+        pica_lut_dirty[table] = 1;
         g_lut[table][entry][0] = (value & 0xFFF) / 4095.0f;
         g_lut[table][entry][1] = step;
     }
@@ -33,6 +37,7 @@ void pica_fog_lut_write(u32 value) {
     s32 diff = (s32)(value << 19) >> 19;
     g_lut[24][idx][0] = ((value >> 13) & 0x7FF) / 2047.0f;
     g_lut[24][idx][1] = diff / 2047.0f;
+    pica_lut_dirty[24] = 1;
     pica_lut_version++;
     r[0xE6] = (idx + 1) & 0x7F;
 }

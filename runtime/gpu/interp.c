@@ -634,6 +634,7 @@ static void run_pending(void) {
     memcpy(live_lut, pica_lut, sizeof pica_lut);
     memcpy(&g_pica, g_pend_pica, sizeof(Pica));
     memcpy(pica_lut, g_pend_lut, sizeof pica_lut);
+    pica_lut_all_dirty();
     pica_lut_version++;
     interp_frames++;
     unsigned long long t0 = msr_now_ns();
@@ -660,6 +661,7 @@ static void run_pending(void) {
             interp_frames, g_pend_nops, g_set[g_pb].n, g_set[g_pa].n, g_replay_k, interp_matched - m0);
     memcpy(&g_pica, live, sizeof(Pica));
     memcpy(pica_lut, live_lut, sizeof pica_lut);
+    pica_lut_all_dirty();
     pica_lut_version++;
     pica_program_version++;   // the renderer's copy of the program is the replay's last one
     interp_draw_index = -1;

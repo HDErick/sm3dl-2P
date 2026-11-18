@@ -116,7 +116,7 @@ int msr_replay(const char* path, const char* out_dir) {
         if (h[1] > cap) { cap = h[1]; buf = (u8*)realloc(buf, cap); }
         if (fread(buf, 1, h[1], f) != h[1]) break;
         if (h[0] == 1 && h[1] == sizeof g_pica) memcpy(&g_pica, buf, h[1]);
-        else if (h[0] == 2 && h[1] == sizeof pica_lut) { memcpy(pica_lut, buf, h[1]); pica_lut_version++; }
+        else if (h[0] == 2 && h[1] == sizeof pica_lut) { memcpy(pica_lut, buf, h[1]); pica_lut_all_dirty(); pica_lut_version++; }
         else if (h[0] == 3 && h[1] == VRAM_SIZE) memcpy(g_mem + VRAM_BASE, buf, VRAM_SIZE);
         else if (h[0] == 6) {
             u32 base, size;

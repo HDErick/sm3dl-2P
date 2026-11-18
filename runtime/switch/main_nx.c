@@ -1744,6 +1744,7 @@ int main(int argc, char** argv) {
                 msr_receipt("  VRAM on the GPU: %u fills, %u copies (%u from images), %u transfers (%u from images), %u stores, %u loads, %u texture decodes",
                             vo[0], vo[1] + vo[8], vo[8], vo[2] + vo[7], vo[7], vo[3], vo[4], vo[5]);
                 { void dkr_decode_report(void); dkr_decode_report(); }
+                { extern unsigned dkr_lut_uploads, dkr_lut_binds; static unsigned lu, lb; msr_receipt("    lighting table sets: %u uploaded, %u bound again from the kept ones", dkr_lut_uploads - lu, dkr_lut_binds - lb); lu = dkr_lut_uploads; lb = dkr_lut_binds; }
                 { extern unsigned dkr_decodes_spared; static unsigned l; if (dkr_decodes_spared != l) { msr_receipt("    texture decodes spared (only other bytes of its pages were written): %u", dkr_decodes_spared - l); l = dkr_decodes_spared; } }
                 {
                     unsigned dkr_hires_count(void), dkr_shadow_count(void);

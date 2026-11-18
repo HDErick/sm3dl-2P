@@ -842,6 +842,18 @@ static Tex g_tex[MAX_TEX];
 static unsigned g_frame;
 static DkImage g_lut_img;
 static unsigned g_lut_uploaded = ~0u;
+// The game loads other lighting tables for other materials within a frame, and goes back to the
+// same few sets frame after frame. One image took each change: about 19000 uploads of 51 KB per
+// 5 s, each between two full barriers, which was most of the GPU's time per draw (11-18: the time
+// hardly changed with the resolution). Now a set of tables keeps its image: a set seen before is
+// only bound.
+#define NLUT 32
+static DkImage g_lut_set[NLUT];
+static u64 g_lut_key[NLUT];
+static u32 g_lut_used[NLUT], g_lut_tick;
+static DkImage* g_lut_cur = &g_lut_img;
+static u64 g_lut_row[PICA_LUT_ROWS];
+unsigned dkr_lut_uploads, dkr_lut_binds;
 
 static u64 hash_mem(const u8* p, u32 n) {
     u64 h = 0xCBF29CE484222325ull;
@@ -1154,10 +1166,31 @@ static DkImage* tex_final(DkImage* base, int* mip) {
 static void lut_update(void) {
     if (g_lut_uploaded == pica_lut_version) return;
     g_lut_uploaded = pica_lut_version;
+    u64 key = 0x9E3779B97F4A7C15ull;
+    for (int t = 0; t < PICA_LUT_ROWS; t++) {
+        if (pica_lut_dirty[t]) {
+            pica_lut_dirty[t] = 0;
+            u64 h = 0xCBF29CE484222325ull;
+            const u64* x = (const u64*)pica_lut[t];
+            for (int i = 0; i < 256; i++) h = (h ^ x[i]) * 0x100000001B3ull;
+            g_lut_row[t] = h ^ (h >> 29);
+        }
+        key = (key ^ g_lut_row[t]) * 0x100000001B3ull + (u64)t;
+    }
+    key |= 1;
+    g_lut_tick++;
+    int slot = 0;
+    for (int k = 0; k < NLUT; k++) {
+        if (g_lut_key[k] == key) { g_lut_cur = &g_lut_set[k]; g_lut_used[k] = g_lut_tick; dkr_lut_binds++; return; }
+        if (g_lut_used[k] < g_lut_used[slot]) slot = k;   // the one bound longest ago (or never)
+    }
+    g_lut_key[slot] = key; g_lut_used[slot] = g_lut_tick;
+    g_lut_cur = &g_lut_set[slot];
+    dkr_lut_uploads++;
     u32 off = dyn_alloc(256 * PICA_LUT_ROWS * 8, 256);
     memcpy(g_dyn_cpu + off, pica_lut, 256 * PICA_LUT_ROWS * 8);
     DkImageView iv;
-    dkImageViewDefaults(&iv, &g_lut_img);
+    dkImageViewDefaults(&iv, g_lut_cur);
     DkCopyBuf cb = {g_dyn_gpu + off, 0, 0};
     DkImageRect r = {0, 0, 0, 256, PICA_LUT_ROWS, 1};
     gpu_barrier();   // the draws before it read the old tables
@@ -1469,7 +1502,7 @@ static int dk_draw_inner(int indexed) {
         if (tex[u]) dnow.img[u] = *tex[u];
         if (tex[u]) { dnow.par[u] = r[k_texregs[u][2]]; dnow.lod[u] = r[k_lodreg2[u]]; dnow.bc[u] = r[k_texregs[u][0]]; dnow.mip[u] = (u8)tex_mip[u]; }
     }
-    dnow.im[3] = &g_lut_img; dnow.img[3] = g_lut_img; dnow.smooth = dkr_smooth_tex; dnow.scaled = cs->scaled; dnow.depth = r[0x107] & 1; dnow.sw = g_dbgsw; dnow.aniso = dkr_aniso;
+    dnow.im[3] = g_lut_cur; dnow.img[3] = *g_lut_cur; dnow.smooth = dkr_smooth_tex; dnow.scaled = cs->scaled; dnow.depth = r[0x107] & 1; dnow.sw = g_dbgsw; dnow.aniso = dkr_aniso;
     int dhit = -1;
     for (int q = 0; q < NDESC; q++)
         if (depochs[q] == g_dyn_epoch && dkeys[q].im[0] == dnow.im[0] && dkeys[q].im[1] == dnow.im[1] && dkeys[q].im[2] == dnow.im[2] && !memcmp(&dnow, &dkeys[q], sizeof dnow)) { dhit = q; break; }
@@ -1480,7 +1513,7 @@ static int dk_draw_inner(int indexed) {
     DkImageDescriptor* idesc = (DkImageDescriptor*)(g_dyn_cpu + doff);
     DkSamplerDescriptor* sdesc = (DkSamplerDescriptor*)(g_dyn_cpu + doff + 4 * sizeof(DkImageDescriptor));
     for (int u = 0; u < 4; u++) {
-        DkImage* im = u < 3 ? tex[u] : &g_lut_img;
+        DkImage* im = u < 3 ? tex[u] : g_lut_cur;
         DkSampler smp;
         dkSamplerDefaults(&smp);
         if (u < 3 && im) {
@@ -1518,7 +1551,7 @@ static int dk_draw_inner(int indexed) {
             u32 bc = r[k_texregs[u][0]];
             for (int c = 0; c < 4; c++) smp.borderColor[c].value_f = ((bc >> (8 * c)) & 0xFF) / 255.f;
         }
-        if (!im) im = &g_lut_img;   // anything valid; the shader does not read a disabled unit
+        if (!im) im = g_lut_cur;   // anything valid; the shader does not read a disabled unit
         DkImageView iv;
         dkImageViewDefaults(&iv, im);
         dkImageDescriptorInitialize(&idesc[u], &iv, false, false);
@@ -2800,6 +2833,8 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     lm.dimensions[1] = PICA_LUT_ROWS;
     dkImageLayoutInitialize(&lay, &lm);
     dkImageInitialize(&g_lut_img, &lay, g_img, img_alloc(&lay));
+    for (int k = 0; k < NLUT; k++) dkImageInitialize(&g_lut_set[k], &lay, g_img, img_alloc(&lay));
+    pica_lut_all_dirty();
     g_img_floor = g_img_pos;   // render targets go after the lighting tables
 
     pica_draw_hook = dk_draw;
