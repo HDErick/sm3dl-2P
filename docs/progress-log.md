@@ -960,3 +960,15 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   copies 4.8 us, setup 3.0, widescreen class 2.7, commands 2.3, shaders 1.1) is each a percent or
   two of the core at most.
 - settings.ini "scale" is an index (0 1x, 1 1.5x, 2 2x, 3 3x, 4 2.5x).
+
+## 2026-11-18 afternoon: CPU clock test
+
+- The menu's "Stock" CPU clock only leaves the clock alone. On the dev console an overclock service
+  holds it at 1785 MHz either way, so "Stock" and "Boost" measured the same there.
+- New test option `cpu_mhz.txt` (a clock in MHz in the game folder): set at start and checked on every
+  pass of the main loop. The service put 1785 MHz back about 3.4 times a second and the option set
+  1020 MHz again each time, so the run was at 1020 MHz nearly all the time.
+- Test course at 2.5x fixed, 1020 MHz: game threads 53-55% busy (34-36% at 1785 MHz), 60 pictures a
+  second with no late pictures in steady play. The two one-frame stalls of the run (probably the course
+  restarting after a fall, 14 small reads) took 350 ms instead of 220 ms.
+- Not measured at 1020 MHz: the castle fire rooms, the binoculars, load times.

@@ -1626,6 +1626,8 @@ int main(int argc, char** argv) {
     void dkr_force_general(int vs, int fs);
     if (g_gpu_render) dkr_force_general(0, 0);   // the shader pack, with the general shaders only for misses
     while (appletMainLoop()) {
+        unsigned port_menu_clock_test(void);
+        port_menu_clock_test();
         input_poll();
         present();
         unsigned long long now = msr_now_ns();
@@ -1689,6 +1691,7 @@ int main(int argc, char** argv) {
                 msr_receipt("  right eye: %u images not drawn, %u times the order changed", msr_eye_skipped - s0, msr_eye_broken - b0);
                 s0 = msr_eye_skipped; b0 = msr_eye_broken;
             }
+            if (port_menu_clock_test()) msr_receipt("  test clock: set again %u times so far", port_menu_clock_test());
             port_menu_clocks_refresh();
             if (g_gpu_render) {
                 void dkr_vs_stats(unsigned* hits, unsigned* misses);

@@ -121,9 +121,12 @@ static int clk_open(void) {
     }
     return g_clk_ok;
 }
+// Test option: cpu_mhz.txt in the game folder holds a CPU clock in MHz, set at start and kept
+// whatever the menu says (an overclock service may hold the clock above stock on its own).
+static u32 g_cpu_test;
 static void clock_apply(void) {
     if (!clk_open()) return;
-    u32 hz = g_set.clock == CLOCK_BOOST ? 1785000000u : 1020000000u;
+    u32 hz = g_cpu_test ? g_cpu_test : g_set.clock == CLOCK_BOOST ? 1785000000u : 1020000000u;
     clkrstSetClockRate(&g_cpu, hz);
     u32 now = 0;
     clkrstGetClockRate(&g_cpu, &now);
@@ -143,7 +146,17 @@ void port_menu_clocks_refresh(void) {
     if (g_clk_ok != 1) return;
     u32 now = 0;
     if (g_set.gpu) { clkrstGetClockRate(&g_gpu, &now); if (now != k_gpu_hz[g_set.gpu]) clkrstSetClockRate(&g_gpu, k_gpu_hz[g_set.gpu]); }
-    if (g_set.clock == CLOCK_BOOST) { clkrstGetClockRate(&g_cpu, &now); if (now != 1785000000u) clkrstSetClockRate(&g_cpu, 1785000000u); }
+    u32 want = g_cpu_test ? g_cpu_test : g_set.clock == CLOCK_BOOST ? 1785000000u : 0;
+    if (want) { clkrstGetClockRate(&g_cpu, &now); if (now != want) clkrstSetClockRate(&g_cpu, want); }
+}
+// The test clock checked on every pass of the main loop; how often it had to be set again.
+unsigned port_menu_clock_test(void) {
+    static unsigned again;
+    if (g_clk_ok != 1 || !g_cpu_test) return 0;
+    u32 now = 0;
+    clkrstGetClockRate(&g_cpu, &now);
+    if (now != g_cpu_test) { clkrstSetClockRate(&g_cpu, g_cpu_test); again++; }
+    return again;
 }
 void port_menu_clocks_restore(void) {
     if (g_clk_ok != 1) return;
@@ -271,7 +284,9 @@ void port_menu_init(const char* settings_path) {
     { extern volatile int dkr_hd_on; dkr_hd_on = g_set.hd; }
     msr_receipt("menu: settings %s: layout %s, CPU clock %s", found ? "loaded" : "default", k_layout_names[g_set.layout],
                 k_clock_names[g_set.clock]);
-    if (g_set.clock != CLOCK_STOCK) clock_apply();
+    { FILE* t = fopen("sdmc:/switch/sm3dl/cpu_mhz.txt", "r"); unsigned m = 0;
+      if (t) { if (fscanf(t, "%u", &m) == 1 && m >= 600 && m <= 1785) g_cpu_test = m * 1000000u; fclose(t); } }
+    if (g_set.clock != CLOCK_STOCK || g_cpu_test) clock_apply();
     if (g_set.gpu) gpu_apply();
 }
 
