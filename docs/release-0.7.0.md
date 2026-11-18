@@ -11,7 +11,7 @@ A speed release. In the test scene the game's core went from 42% to 34% busy, an
 **For development**
 - Receipt: lighting table sets uploaded and bound, command words by kind.
 - `gpu_profile.txt` (a second to start at) in the game folder times 20000 draws one by one.
-- The receipt's "GPU time: draws" runs from mark to mark in the command stream, so it includes the GPU waiting for the CPU's next piece; it is not the GPU's load.
+- (Corrected later: the receipt's "GPU time: draws" is the GPU's time in the draws; it looked independent of the resolution because of the per-draw overhead this release removes.)
 
 ## Measured
 - 3x holds 60 pictures a second inside a course now, not on the World map; 2.5x with automatic resolution stays the default.

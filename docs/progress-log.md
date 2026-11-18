@@ -933,3 +933,30 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   inside the course now, not on the World map (104 late pictures in 5 s): 2.5x stays the default.
 - Note: "GPU time: draws" counts from mark to mark in the command stream, so it includes the GPU
   waiting for the CPU's next piece; it is not the GPU's load.
+
+## 2026-11-18 (midday): in-between pictures made and not shown; automatic resolution; 3x
+
+- Correction: the receipt's "GPU time: draws" IS the GPU's time in the game's draws (marks at the
+  start and end of every command list, flush(): the time between lists is not counted). What made
+  it look independent of the resolution was the per-draw overhead removed this morning (table
+  uploads and barriers); since then it grows with the size (2.5x 2850 ms, 3x 3600 ms per 5 s in
+  the test course). The note of this morning that it "includes the GPU waiting for the CPU" was
+  wrong, and so is that sentence in the 0.7.0 release notes.
+- Bug found at 3x: for 15 s "150 in-between pictures made, 0 shown" (30 pictures a second, every
+  picture counted late; taken at first for the World map being too heavy at 3x). The game shows
+  its top pictures from three buffers in turn and in some rhythms shows a picture a frame after
+  drawing it; the single in-between slot then held the next frame's picture already. Each top
+  buffer now has an in-between slot of its own (dk_pica.c g_is, four at most), given up when the
+  game draws the buffer again (interp_new_hook); six large top pictures are kept instead of four.
+  Not reproduced on demand (one run in three before, none in five after); the receipt's
+  "no in-between picture for ..." lines stay to show the reason if it comes back.
+- With that fixed, fixed 3x holds 60 through the test run, World map included.
+- Automatic resolution: a step up was allowed only if busy x (pixel ratio, 1.44 for 2.5x -> 3x)
+  stayed under 65%, so after a step down it did not come back above 45% busy. The growth is now
+  measured at each change (r_est, 1.17 to 1.25 seen) and the limit is 85%. Tested with drs_test
+  thresholds: steps down and up as meant, the back-off holds, no extra late pictures.
+- The game's core, further: sending the fragment uniform block only when it changed (40% of the
+  draws) made no measurable difference and was taken out again. What is left per draw (vertex
+  copies 4.8 us, setup 3.0, widescreen class 2.7, commands 2.3, shaders 1.1) is each a percent or
+  two of the core at most.
+- settings.ini "scale" is an index (0 1x, 1 1.5x, 2 2x, 3 3x, 4 2.5x).
