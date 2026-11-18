@@ -906,3 +906,30 @@ baton for 5 to 7 ms of every frame.
   declaration; the build script's error went unnoticed and the older NRO was sent). Fixed; this
   morning's runs (run376 to run378) are the first with that code: quit clean, no flash frames.
   Check the NRO's time after every build.
+
+## 2026-11-18 (late morning): the GPU's time per draw, the game's core again
+
+Asked by the user: cheaper in-between pictures on the GPU, and less work per draw on the game's core.
+
+- Measured first (gpu_profile.txt, fixed sizes): in the test scene every draw goes to the main
+  picture (no off-screen passes to reuse), and the GPU's time hardly changed between 2x and 2.5x:
+  the cost was per draw, not per pixel. The receipt showed 40500 barriers per 5 s for 58000 draws.
+- Cause: the game loads other lighting tables for other materials inside a frame (13.8 million
+  table words per 5 s, half of all command words), and the renderer uploaded the whole table image
+  (51 KB) between two full barriers at every change: about 19000 times per 5 s. Now each set of
+  tables keeps an image of its own (32 kept, found by a hash of the rows that were written; dk_pica.c
+  lut_update, sw_light.c pica_lut_dirty): 0 uploads, 18000 binds, barriers 40500 -> 2400. The
+  screen output's wait for the GPU fell from 4340 to 1570 ms per 5 s.
+- Descriptor sets (four images, four samplers) are kept for good in a hashed table of their own
+  instead of 16 per piece of the dynamic area: a draw's descriptors 6.5 -> 0.7 us. A replayed
+  draw reuses its record only while its table set is still the bound one.
+- Command lists: whole commands of lighting table words, vertex float uniform words and plain
+  registers run in short loops (pica_run_list); table values come from tables instead of two
+  divisions a word. Command lists 1190 -> 816 ms per 5 s.
+- Same scene, fixed 2.5x: game threads 42% -> 34% busy (63% two days ago), GX commands 1230 ->
+  824 ms per 5 s, the in-between thread 1090 -> 891 ms. Pictures the same (differences only in
+  animated things and the timer); moving run: no errors, no flash frames.
+- 3x (scale=3 in settings.ini: the value is an index, 0 1x, 1 1.5x, 2 2x, 3 3x, 4 2.5x) holds 60
+  inside the course now, not on the World map (104 late pictures in 5 s): 2.5x stays the default.
+- Note: "GPU time: draws" counts from mark to mark in the command stream, so it includes the GPU
+  waiting for the CPU's next piece; it is not the GPU's load.
