@@ -243,11 +243,31 @@ static void fbsh_confirm(u32 a) {
 
 static void hires_written(u32 a, u32 n);
 static void shadow_written(u32 a, u32 n);
+// The last writes to VRAM, one per tick: a texture whose pages changed is decoded again only when
+// a write since its decode overlaps its own bytes. (1-2's start: a 64x64 texture shared a 4 KB page
+// with something written every frame and was decoded, with its mip levels, twice a frame.)
+#define NWR 256
+static struct { u32 a, n, tick; } g_wr[NWR];
+static int written_since(u32 a, u32 n, u32 since) {
+    u32 now = g_vram_tick;
+    if (now - since >= NWR) return 1;   // more writes than are kept
+    for (u32 t = since + 1; t <= now; t++) {
+        u32 k = t % NWR;
+        if (g_wr[k].tick != t) return 1;
+        if (g_wr[k].a < a + n && a < g_wr[k].a + g_wr[k].n) return 1;
+    }
+    return 0;
+}
+unsigned dkr_decodes_spared;
+static u8 g_page_up[VRAM_PAGES];   // meter: the page's last write was an upload from guest memory (the CPU's copy is what the GPU has)
+static void mark_uploaded(u32 a, u32 n) { for (u32 p = (a - VRAM_BASE) >> 12; n && p <= (a - VRAM_BASE + n - 1) >> 12 && p < VRAM_PAGES; p++) g_page_up[p] = 1; }
 static void vram_touch(u32 a, u32 n) {   // the GPU wrote [a, a + n) of VRAM
     if (!n) return;
+    for (u32 p = (a - VRAM_BASE) >> 12; p <= (a - VRAM_BASE + n - 1) >> 12 && p < VRAM_PAGES; p++) g_page_up[p] = 0;
     hires_written(a, n);
     shadow_written(a, n);
     g_vram_tick++;
+    g_wr[g_vram_tick % NWR].a = a; g_wr[g_vram_tick % NWR].n = n; g_wr[g_vram_tick % NWR].tick = g_vram_tick;
     for (u32 p = (a - VRAM_BASE) >> 12; p <= (a - VRAM_BASE + n - 1) >> 12 && p < VRAM_PAGES; p++) {
         g_vram_ver[p] = g_vram_tick;
         g_cpu_stale[p] = 1;
@@ -802,8 +822,20 @@ typedef struct {
     int rep_idx;
     unsigned rep_gen;
     int levels;   // mip levels of img (made on the GPU from level 0, tex_mips)
+    u64 content;  // meter: the bytes' hash at the last decode after an upload
     DkImage img;
 } Tex;
+// Meter: what is decoded again and why (the receipt's "texture decodes by texture").
+typedef struct { u32 addr, w, h, fmt, n, same, diff, gpu; } DecStat;
+static DecStat g_dec[24];
+void dkr_decode_report(void) {
+    for (int k = 0; k < 24; k++) {
+        DecStat* d = &g_dec[k];
+        if (d->n) msr_receipt("    decoded again: texture %08X %ux%u format %u: %u times; after an upload of the same bytes %u, of other bytes %u; after the GPU wrote there %u",
+                              d->addr, d->w, d->h, d->fmt, d->n, d->same, d->diff, d->gpu);
+    }
+    memset(g_dec, 0, sizeof g_dec);
+}
 
 #define MAX_TEX 512
 static Tex g_tex[MAX_TEX];
@@ -962,6 +994,10 @@ static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
     if (vr) {   // decoded on the GPU from its VRAM whenever those pages changed
         u32 ver = vram_version(v, size);
         if (hit && hit->hash == ver && hit->checked_frame != ~0u) { g_tex_last = hit; return &hit->img; }
+        if (hit && hit->checked_frame != ~0u && ver > hit->hash && !written_since(v, size, (u32)hit->hash)) {   // only its neighbours in the page changed
+            hit->hash = ver; dkr_decodes_spared++;
+            g_tex_last = hit; return &hit->img;
+        }
         if (!hit) {
             if (!free_t) {
                 flush(1);
@@ -973,6 +1009,16 @@ static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
             memset(hit, 0, sizeof *hit);
             hit->used = 1; hit->addr = v; hit->w = w; hit->h = h; hit->fmt = fmt;
             tex_create(hit, w, h);
+        }
+        {   // meter
+            int up = 1;
+            for (u32 p = (v - VRAM_BASE) >> 12; p <= (v - VRAM_BASE + size - 1) >> 12 && p < VRAM_PAGES; p++) up &= g_page_up[p];
+            u64 c = 0;
+            if (up) { c = 0xCBF29CE484222325ull; const u64* x = (const u64*)(g_mem + v); for (u32 i = 0; i < size / 8; i++) c = (c ^ x[i]) * 0x100000001B3ull; c |= 1; }
+            DecStat* d = 0;
+            for (int k = 0; k < 24 && !d; k++) if ((g_dec[k].n && g_dec[k].addr == v && g_dec[k].w == w && g_dec[k].fmt == fmt) || !g_dec[k].n) d = &g_dec[k];
+            if (d) { d->addr = v; d->w = w; d->h = h; d->fmt = fmt; d->n++; if (!up) d->gpu++; else if (c == hit->content) d->same++; else d->diff++; }
+            hit->content = c;
         }
         hit->hash = ver;
         hit->checked_frame = g_frame;
@@ -1764,6 +1810,7 @@ static void dk_invalidate(u32 a, u32 n) {
         vram_will_write(a, n);
         vram_upload(a, n);
         vram_touch(a, n);
+        mark_uploaded(a, n);
         return;
     }
     for (int k = 0; k < MAX_SURF; k++)
@@ -2109,6 +2156,7 @@ static int dk_gx(int op, const u32* d) {
         vram_will_write(dst, n);
         vram_upload(dst, n);
         vram_touch(dst, n);
+        mark_uploaded(dst, n);
         return 1;
     }
     return 0;

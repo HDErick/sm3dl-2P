@@ -888,3 +888,21 @@ baton for 5 to 7 ms of every frame.
   the test scene 1220 ms of GX commands per 5 s, of which another game thread was ready for only
   250 ms: the game's main thread waits for its GPU commands, so drawing the frame's own draws on
   another core as well would shorten nothing while it waits. Not done.
+
+## 2026-11-18 (morning): a look at Okxmir/super-mario-3d-land-recompiled; texture decodes
+
+- The user found github.com/Okxmir/super-mario-3d-land-recompiled (MIT; Windows, European game, a
+  patch layer over the Clockwork runtime; title, opening, first map and early 1-1 checked by its
+  author). Read for ideas only. Nothing there this port lacks: logic op 6 is handled here
+  (dk_pica.c logic_op), its 60 Hz is a whole-screen shift, its Mii/StreetPass/microphone are stubs.
+  One idea followed up: it decodes only the changed blocks of a texture sheet rewritten each frame.
+- Meter "decoded again" (dk_pica.c, receipt): in the test scene the two decodes a frame were one
+  64x64 ETC1 texture at 1F35DC80 whose 4 KB page the GPU writes every frame (not its own bytes).
+  Now the last 256 VRAM writes are kept (g_wr) and a texture is decoded again only when a write
+  since its decode overlaps its bytes: 300 decodes per 5 s -> 0, GPU "VRAM work" 383 -> 361 ms per
+  5 s, 5% fewer barriers. Picture unchanged.
+- Correction to the entry before: the build tested and installed at 05:40 was the one WITHOUT
+  interp_shutdown / interp_latched (interp.c did not compile: interp_join used before its
+  declaration; the build script's error went unnoticed and the older NRO was sent). Fixed; this
+  morning's runs (run376 to run378) are the first with that code: quit clean, no flash frames.
+  Check the NRO's time after every build.

@@ -510,6 +510,7 @@ static u32 g_top_unlatched;            // the top picture transferred last, unti
 static volatile int g_busy_v;          // g_busy for readers without the lock
 static int g_expect_bottom, g_bottom_run;
 static void run_pending(void);
+void interp_join(void);
 static void* replay_thread(void* arg) {
     (void)arg;
     if (interp_thread_hook) interp_thread_hook();
