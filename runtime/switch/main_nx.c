@@ -438,7 +438,13 @@ static void drs_tick(void) {
     static int cur, maxh_was, on_was = -1, over;
     // late pictures with the GPU under 75% busy came from elsewhere (shader compiles, loads): a lower
     // resolution did not help them (runs 107-141), so that rule needs 75% (was 65%)
-    static float k_down = 0.92f, k_late = 0.75f, k_up = 0.65f;   // (down was 0.80 before the draws went to the GPU as they come)
+    // up: the busy share expected at the next size must stay under k_up. That share was taken from
+    // the pixel count (2.5x -> 3x: 1.44 times), far more than the GPU's time really grows (measured
+    // 1.22: much of a draw's cost is not per pixel), so after a step down at a load the size never
+    // came back while the GPU was over 45% busy. The growth is measured now at each change (r_est).
+    static float k_down = 0.92f, k_late = 0.75f, k_up = 0.85f;   // (down was 0.80 before the draws went to the GPU as they come)
+    static double r_est = 1.25, busy_before;
+    static int changed_dir, since_change;
     static int read_test;
     if (!read_test) {   // sdmc:/switch/sm3dl/drs_test "down late up" thresholds, for testing the switching
         read_test = 1;
@@ -465,21 +471,30 @@ static void drs_tick(void) {
     double busy = (double)(dkr_busy_ns - b0) / (double)(now - t0);
     unsigned late = g_late_total - late0;
     t0 = now; b0 = dkr_busy_ns; late0 = g_late_total;
+    if (changed_dir && ++since_change == 2) {   // the second half second at the new size: how the GPU's time changed with it
+        double r = changed_dir > 0 ? busy / busy_before : busy_before / busy;
+        if (busy > 0.1 && busy_before > 0.1 && r > 0.8 && r < 2.5) {
+            if (r < 1.02) r = 1.02;
+            if (r > 1.8) r = 1.8;
+            r_est = 0.5 * r_est + 0.5 * r;
+        }
+        changed_dir = 0;
+    }
     int want = cur;
     if (busy > k_down || (busy > k_late && late >= 3)) {
         if (++over >= 1 && cur > 3) want = cur - 1;
     } else {
         over = 0;
-        double ratio = (double)(cur + 1) * (cur + 1) / ((double)cur * cur);
-        if (cur < maxh && now - last_change > up_wait && busy * ratio < k_up) want = cur + 1;
+        if (cur < maxh && now - last_change > up_wait && busy * r_est < k_up) want = cur + 1;
     }
     if (want == cur) return;
     if (want < cur && last_up && now - last_up < 5000000000ull) {   // a step up that did not hold
         up_wait = up_wait * 2 > 60000000000ull ? 60000000000ull : up_wait * 2;
     } else if (want < cur) up_wait = up_wait > 3000000000ull ? up_wait - 1000000000ull : 3000000000ull;
     if (want > cur) last_up = now; else last_up = 0;
-    msr_receipt("auto resolution: %d.%dx -> %d.%dx (GPU busy %.0f%%, %u late)", cur / 2, cur & 1 ? 5 : 0, want / 2, want & 1 ? 5 : 0,
-                busy * 100, late);
+    msr_receipt("auto resolution: %d.%dx -> %d.%dx (GPU busy %.0f%%, %u late; a size up is taken to cost %.2f times)", cur / 2, cur & 1 ? 5 : 0, want / 2, want & 1 ? 5 : 0,
+                busy * 100, late, r_est);
+    changed_dir = want > cur ? 1 : -1; since_change = 0; busy_before = busy;
     cur = want;
     last_change = now;
     g_drs_changes++;
@@ -638,9 +653,15 @@ static void present(void) {
         cur_left = msr_fb[0].left;
         u32 dkr_interp_take(u32 addr, int* ready);
         int ready;
+        if (!is_new) { extern volatile int interp_on; static unsigned nl2; if (interp_on > 0 && nl2 < 20) { nl2++; msr_receipt("top swap %u to the same picture %08X at %.2f s", msr_fb[0].swaps, cur_left, (msr_now_ns() - g_start_ns) / 1e9); } }
         if (is_new) {
             u32 ia = dkr_interp_take(cur_left, &ready);
             if (ia) { top_addr = ia; g_interp_shown++; if (!ready) g_interp_late++; g_interp_wait = 1; }
+            else {   // why not: for the hunt of in-between pictures made and not shown
+                extern volatile int interp_on; static unsigned nl;
+                if (interp_on > 0 && nl < 40) { nl++; u32 sq, sn, fo; void dkr_interp_state(u32*, u32*, u32*); dkr_interp_state(&sq, &sn, &fo); int interp_waiting_for(u32); int interp_busy(void);
+                    msr_receipt("no in-between picture for %08X at %.2f s: made %u, taken %u, the last one was for %08X; waiting %d, thread busy %d; top swaps %u (before %u)", cur_left, (msr_now_ns() - g_start_ns) / 1e9, sq, sn, fo, interp_waiting_for(cur_left), interp_busy(), msr_fb[0].swaps, seen_top_swaps); }
+            }
             g_last_kind = ia ? 1 : 2;   // 1 an in-between picture is shown now, 2 a new frame with none
         }
     }

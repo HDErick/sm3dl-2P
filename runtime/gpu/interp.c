@@ -73,6 +73,7 @@ static unsigned char* g_turn;   // per B draw: a rotation of its turned far (mat
 static Vec4 g_saved_f[96];
 static int g_swapped;
 unsigned interp_frames, interp_draws, interp_matched, interp_skipped, interp_flat;
+void (*interp_new_hook)(u32 addr);      // the game drew a new picture into that top buffer (Switch)
 void (*interp_out_hook)(const u32* d);   // the final transfer of the replay (Switch); 0: probe PNG
 
 static int vram(u32 a, u32 n) { return a >= VRAM_BASE && n <= VRAM_SIZE && a - VRAM_BASE <= VRAM_SIZE - n; }
@@ -699,6 +700,7 @@ void interp_gx(u32 id, const u32* d, int top_left, int other_out) {
 
 // After a GX command ran (live only).
 void interp_gx_done(u32 id, const u32* d, int top_left, int other_out) {
+    if (top_left && interp_new_hook) interp_new_hook(d[1]);   // also while in-between pictures are off
     if (interp_on <= 0) return;
     if (other_out && !top_left) {   // a new window begins after it
         if (interp_async) {

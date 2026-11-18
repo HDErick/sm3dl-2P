@@ -224,7 +224,7 @@ static int in_vram(u32 a, u32 n) { return a >= VRAM_BASE && n <= VRAM_SIZE && a 
 // and the screen output reads the slot, instead of each transfer waiting for the GPU and copying
 // to guest memory (2.2 s of every 5 in World 1-1). The guest's copy of such a framebuffer is not
 // updated; the game does not read its framebuffers back.
-#define FBSH_SLOTS 12
+#define FBSH_SLOTS 16
 #define FBSH_BYTES 0x60000u   // 400 x 240 x 4 fits
 #define GPU_SIZE (VRAM_SIZE + FBSH_SLOTS * FBSH_BYTES)
 static u32 g_fbsh_addr[FBSH_SLOTS];
@@ -1919,7 +1919,7 @@ static Surf* img_source(u32 a, u32 n) {
 // last step of each eye's picture) also makes the screen-sized picture from the large image, kept
 // per framebuffer address. main_nx.c shows it in place of the framebuffer while that framebuffer's
 // VRAM is still what the transfer wrote (its version), and falls back to the framebuffer otherwise.
-#define HIRES_N 4
+#define HIRES_N 6   // three top buffers and an in-between picture for each
 static DkMemBlock g_hires_mem;
 static DkImage g_hires_img[HIRES_N];
 static int g_hires_scale;                       // the size the images were set up for
@@ -2255,43 +2255,70 @@ void dkr_wait_latched(DkQueue q, int back) {
 // The in-between picture (gpu/interp.c): the replay's final display transfer goes to a GPU slot of
 // its own under a guest address nothing uses, and main_nx.c shows it for one refresh before the
 // picture it leads into.
+// The game shows its top pictures from three buffers in turn and, at times, a picture a frame after
+// drawing it: by then the next frame's in-between picture was made too. With one slot that one had
+// replaced it, and for as long as the game kept that rhythm no in-between picture was shown at all
+// (3x, 11-18: 150 made, 0 shown, 30 pictures a second). Each buffer's in-between picture has a
+// slot of its own now, given up when the game draws that buffer again.
 #define INTERP_FB 0xFFF00000u
-static volatile u32 g_interp_for, g_interp_seq;
-static DkFence g_interp_fence;   // signalled when the GPU has drawn it
+#define NIS 4
+static struct { u32 for_; volatile u32 made, seen; DkFence fence; } g_is[NIS];
+static int g_is_n, g_is_last = -1;
+static volatile u32 g_interp_for, g_interp_seq, g_interp_seen;   // the last one made (for the diagnostic line)
+static int is_slot(u32 addr) { for (int k = 0; k < g_is_n; k++) if (g_is[k].for_ == addr) return k; return -1; }
 static void dk_interp_out(const u32* d) {
-    static int slot_made;
-    if (!slot_made) { slot_made = 1; fbsh_confirm(INTERP_FB); }
+    int k = is_slot(d[1]);
+    if (k < 0) {
+        if (g_is_n < NIS) { k = g_is_n; fbsh_confirm(INTERP_FB + (u32)k * 0x10000u); }
+        else { static int rr; k = rr++ % NIS; }   // more buffers than slots: the oldest goes
+    }
     u32 e[7];
     memcpy(e, d, sizeof e);
-    e[1] = INTERP_FB;
+    e[1] = INTERP_FB + (u32)k * 0x10000u;
     if (!dk_gx(3, e)) return;
     flush(0);
     mutexLock(g_qlock);
-    g_interp_fence = g_last_fence;
-    g_interp_for = d[1];
-    g_interp_seq++;
+    g_is[k].fence = g_last_fence;
+    g_is[k].for_ = d[1];
+    g_is[k].made++;
+    if (k >= g_is_n) g_is_n = k + 1;
+    g_interp_for = d[1]; g_interp_seq++;
+    mutexUnlock(g_qlock);
+}
+// The game drew a new picture into the buffer at addr (interp.c, at its transfer): an in-between
+// picture still kept for that buffer led into the old one.
+static void dk_interp_new(u32 addr) {
+    mutexLock(g_qlock);
+    int k = is_slot(addr);
+    if (k >= 0) g_is[k].seen = g_is[k].made;
     mutexUnlock(g_qlock);
 }
 // The screen output's queue waits for the GPU to finish the in-between picture it is about to show
 // (made on its own thread, it may come after the latch that dkr_wait_latched covers).
 void dkr_wait_interp(DkQueue q) {
     mutexLock(g_qlock);
-    DkFence f = g_interp_fence;
+    int k = g_is_last;
+    DkFence f;
+    if (k >= 0) f = g_is[k].fence;
     mutexUnlock(g_qlock);
-    dkQueueWaitFence(q, &f);
+    if (k >= 0) dkQueueWaitFence(q, &f);
 }
 // The in-between picture made for framebuffer addr and not taken yet: its address (0: none), and
 // in *ready whether the GPU has finished it. take: it counts as taken.
-static u32 g_interp_seen;
 static u32 interp_look(u32 addr, int* ready, int take) {
     *ready = 0;
-    u32 seq = g_interp_seq;
-    if (seq == g_interp_seen || g_interp_for != addr) return 0;
-    *ready = dkFenceWait(&g_interp_fence, 0) == DkResult_Success;
-    if (take) g_interp_seen = seq;
-    return INTERP_FB;
+    mutexLock(g_qlock);
+    int k = is_slot(addr);
+    u32 made = k >= 0 ? g_is[k].made : 0;
+    if (k < 0 || made == g_is[k].seen) { mutexUnlock(g_qlock); return 0; }
+    DkFence f = g_is[k].fence;
+    if (take) { g_is[k].seen = made; g_is_last = k; g_interp_seen = g_interp_seq; }
+    mutexUnlock(g_qlock);
+    *ready = dkFenceWait(&f, 0) == DkResult_Success;
+    return INTERP_FB + (u32)k * 0x10000u;
 }
 u32 dkr_interp_take(u32 addr, int* ready) { return interp_look(addr, ready, 1); }
+void dkr_interp_state(u32* seq, u32* seen, u32* for_) { *seq = g_interp_seq; *seen = g_interp_seen; *for_ = g_interp_for; }
 
 unsigned dkr_fbsh_transfers(void) { unsigned n = g_fbsh_transfers; g_fbsh_transfers = 0; return n; }
 
@@ -2801,7 +2828,7 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     dkMemBlockMakerDefaults(&mm, dev, IMG_SIZE);
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_img = dkMemBlockCreate(&mm);
-    dkMemBlockMakerDefaults(&mm, dev, 24u << 20);   // the scaler's pictures: 4 top ones at 1200 x 720 and 2 bottom ones at 960 x 720 at most
+    dkMemBlockMakerDefaults(&mm, dev, 32u << 20);   // the scaler's pictures: 6 top ones at 1200 x 720 and 2 bottom ones at 960 x 720 at most
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_hires_mem = dkMemBlockCreate(&mm);
     {   // render target compression, unless sdmc:/switch/sm3dl/no_compress exists
@@ -2867,6 +2894,7 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     pica_latch_hook = dk_latch;
     { extern void (*interp_out_hook)(const u32* d); interp_out_hook = dk_interp_out; }
     { extern void (*interp_kick_hook)(void); interp_kick_hook = dk_kick; }
+    { extern void (*interp_new_hook)(u32 addr); interp_new_hook = dk_interp_new; }
     { extern void (*msr_frame_boundary_hook)(void); msr_frame_boundary_hook = dk_frame_boundary; }
     msr_receipt("gpu: deko3d PICA renderer ready (shaders %u + %u bytes)", (unsigned)pica_vsh_dksh_size, (unsigned)pica_fsh_dksh_size);
 }
