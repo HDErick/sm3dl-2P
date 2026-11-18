@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <switch.h>
 #include "boot.h"
-#define MSR_VERSION "0.5.0 + 60 fps test"
+#define MSR_VERSION "0.6.0"
 #include "frame_plan.h"
 #include "audio_stretch.h"
 #include "msr_cpu.h"
