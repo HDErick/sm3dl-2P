@@ -177,6 +177,7 @@ unsigned interp_jumps;         // registers left as in B because a small value j
 unsigned interp_pic_stat[4];    // in-between pictures: fine, mostly unpaired, equal to their frame
 unsigned interp_reads_made;     // draws whose shader was run to see what it reads
 unsigned interp_far_paired;     // draws paired although far: nothing else they could be
+unsigned interp_part_same, interp_part_moved;   // particles that went far: the same one by its speed; found in another slot
 unsigned interp_slides;        // small values that stepped a tenth or more and were blended
 unsigned interp_rot_blends;    // rotations blended as rotations (they had turned 15 degrees or more)
 // test (burst.txt on the Switch): which registers each rule took, with an example (A's row, B's row)
@@ -218,8 +219,40 @@ void interp_draw_pre(void) {
             float s2;
             if (rot3(&a->f[i], &s2) || rot3(&g_pica.vs.f[i], &s2)) { rot[i] = rot[i + 1] = rot[i + 2] = 1; i += 2; }
         }
+        // Particles are drawn in batches: nine registers each (its place, then life and size,
+        // ... its speed in the seventh), and a slot may hold another particle in the next frame.
+        // A place that went 60 or more is looked at: the same particle when it went the way its
+        // own speed points (W1-3's waterfall foam falls 74 a frame: kept as in B it fell 30 times
+        // a second, user 11-19; a torch's flame put in the next torch's slot goes sideways, its
+        // speed up); else it stays as in B (far[]).
+        // (Taking a partner from another slot of A, nine registers at a time, was tried: draws
+        // that are not particle batches have far rows too, and got other registers' values:
+        // "major glitching", user 11-19.)
+        unsigned char src[96], far[96];
+        for (int i = 0; i < 96; i++) { src[i] = (unsigned char)i; far[i] = 0; }
+        for (int i = 0; i < 96 && interp_jump_on; i++) {
+            if (rot[i]) continue;
+            const float* x = &a->f[i].x; const float* o = &g_pica.vs.f[i].x;
+            float dv[3] = {o[0] - x[0], o[1] - x[1], o[2] - x[2]};
+            float d3 = fabsf(dv[0]) > fabsf(dv[1]) ? fabsf(dv[0]) : fabsf(dv[1]);
+            if (fabsf(dv[2]) > d3) d3 = fabsf(dv[2]);
+            if (!(d3 >= 60.f)) continue;
+            {   // one of the entry's other rows points the way it went (its speed, in whatever unit),
+                // and it went no further than twice that
+                int same = 0;
+                float ld = sqrtf(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]);
+                for (int r = 1; r < 9 && i + r < 96 && !same; r++) {
+                    const float* v = &a->f[i + r].x;
+                    float lv = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                    if (!(lv > 1e-3f) || lv - lv != 0 || ld > 2 * lv) continue;
+                    if (dv[0] * v[0] + dv[1] * v[1] + dv[2] * v[2] >= 0.9f * ld * lv) same = 1;
+                }
+                if (same) { interp_part_same++; continue; }
+            }
+            far[i] = 1;
+        }
         for (int i = 0; i < 96; i++) {
-            const float* x = &a->f[i].x;
+            const float* x = &a->f[src[i]].x;
             float* o = &g_pica.vs.f[i].x;
             if (!rot[i] && interp_jump_on) {
                 float big = 0, d = 0;
@@ -248,18 +281,7 @@ void interp_draw_pre(void) {
                     }
                     continue;
                 }
-                // and a place that jumps: particles are drawn in batches, each one's place, size and
-                // picture in registers of its own, and a slot holds another particle in the next
-                // frame (a torch's flame halfway to the next torch, in front of the wall between
-                // them: the World map's castle, user 11-17). Flames rise 15 a frame, torches stand
-                // 100 and more apart; objects (rotation rows) are not judged here.
-                // (only x, y, z: a matrix's row that is not a rotation's, a projection times a view,
-                // has its shift in w, and that moves this far with the camera)
-                {
-                    float d3 = 0;
-                    for (int c = 0; c < 3; c++) { float e = fabsf(o[c] - x[c]); if (e > d3) d3 = e; }
-                    if (d3 >= 60.f) { interp_jumps++; JUMPLOG(1); continue; }
-                }
+                if (far[i]) { interp_jumps++; JUMPLOG(1); continue; }
             }
             for (int c = 0; c < 4; c++) {
                 float y = o[c];

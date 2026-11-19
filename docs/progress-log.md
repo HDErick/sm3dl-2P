@@ -1066,3 +1066,21 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   as far) is now paired, once at least half the frame pairs strictly (not at a cut).
   W1-3 run: 20 to 25 such draws a second, pictures evenly spaced, nothing misplaced seen.
 - Not seen by me: the waterfall and the plant themselves.
+
+## 2026-11-19, last: particles that go far
+
+- User on b570dab: waterfall still glitching; asked about the dust (not done until now).
+- Their receipt at the waterfall: "far place, kept" c26/c35/c44/c53/c62, e.g. (-1887.6 -9322.1
+  -8971.4 50) > (-1886.8 -9396.4 -8971.8 50): the foam falls 74 a frame, over the 60 that marks
+  a slot holding another particle. So it was kept as in B.
+- Now: a place that went 60 or more is still blended when one of the entry's next eight rows
+  points the way it went (its speed; the units differ: a mist particle goes 18 a frame at a
+  "speed" of 82) and it went no further than twice that row's length.
+- Tried and removed: giving such a row a partner from another slot of A (nearest place, nine
+  registers moved together), for dust whose slots move up. It ran while the user watched a test
+  run: "major glitching". Draws that are not particle batches have far rows too. Needs the batch
+  recognised first.
+- Two W1-3 bursts (walking, the fall): evenly spaced, nothing misplaced; 40 to 200 particles a
+  5 s "blended by their speed".
+- A command that dies mid-run leaves the test game open on the console with the test save in
+  place: seen by the user twice today.
