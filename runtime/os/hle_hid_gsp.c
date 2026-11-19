@@ -634,6 +634,27 @@ static void gx_command(u32 entry) {
     if (top_left && msr_frame_boundary_hook) msr_frame_boundary_hook();
 }
 
+// A captured frame's GX command (gpu/capture.c msr_replay): as gx_command, with the screens told
+// apart by the transfer's size (the capture holds no framebuffer history), so the in-between
+// picture of a capture's two frames can be made and looked at on the PC.
+void msr_replay_gx(u32 id, u32* d) {
+    int fcram = id == 0x03 && !(d[1] >= 0x1F000000u && d[1] < 0x1F600000u);
+    int top_left = fcram && (d[3] & 0xFFFF) == 240 && (d[3] >> 16) == 400;
+    int other_out = fcram && !top_left ? 2 : 0;
+    if (top_left) msr_fb[0].left = d[1];
+    { void interp_gx(u32 id, const u32* d, int top_left, int other_out); interp_gx(id, d, top_left, other_out); }
+    gx_execute(id, d);
+    if (top_left) {
+        extern char msr_frames_dir[512];
+        void pica_write_screen_png(const char* path, u32 left_v, u32 stride, u32 format, int screen);
+        static unsigned n;
+        char path[700];
+        snprintf(path, sizeof path, "%s/top_%u.png", msr_frames_dir, ++n);
+        pica_write_screen_png(path, d[1], msr_fb[0].stride, msr_fb[0].format, 0);
+    }
+    { void interp_gx_done(u32 id, const u32* d, int top_left, int other_out); interp_gx_done(id, d, top_left, other_out); }
+}
+
 // A VRAM to VRAM copy outside the game's own commands: right eye reuse making the right eye real.
 static void eye_copy(u32 src, u32 dst, u32 n) {
     u32 dd[3] = {src, dst, n};

@@ -1084,3 +1084,34 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   5 s "blended by their speed".
 - A command that dies mid-run leaves the test game open on the console with the test save in
   place: seen by the user twice today.
+
+## 2026-11-19/20 night: captures replayed on the PC; particle batches, shadows, swapped meshes
+
+- A capture holds two consecutive frames. `MSR_INTERP=1 MSR_REPLAY=<capture> sm3dl_probe extract
+  <run>` now makes the in-between picture of the pair on the reference renderer
+  (frames/top_1.png, interp_00001.png, top_2.png) and, with `MSR_INTERP_DRAWS=1`, logs every
+  draw's partner, the registers that differ and the rows kept as in B (msr_replay_gx,
+  interp_replay_begin). The user's eleven captures (waterfalls, piranha plants) are the test set;
+  nothing here needed the console.
+- Waterfall "sides": foam, batches of eight particles (entry 0, 48 vertices). Three faults:
+  the batches were "too different" from themselves (every particle falling 50 to 76, stray values
+  in x of the second row) and unpaired; a batch whose number of vertices changed had no
+  signature in A; and a place that went 60 was kept as in B. Now: batches are paired by their
+  place among the draws of their signature, or with the draw in the same place; a batch of another
+  size by a signature without the count (only the registers both read are blended); a far place
+  is blended when a row of its entry points along the way it went (either sign: the foam's row
+  is where it came from); a stray component alone is left as in B.
+- The far-place rule now applies only in particle batches (6 vertices each, entry 0). Elsewhere it
+  hit shadow volumes: their matrix is scaled by a hundred and sheared, two of three rows stayed
+  as in B when a plant swung: the shadow sheared and stepped (the user's "shimmering around the
+  plants", "shadow at 30").
+- Slots moving up in a batch (dust, the plant's smoke): the shift of whole slots (-2 to 2) that
+  keeps most particles' third row, or brings them nearest, gives each particle its partner; one
+  with none stays as in B.
+- The plant's head opening its mouth is another mesh (1224 and 1422 vertices, own buffers) or
+  another first texture: paired with the draw in the same place of A (same program and target,
+  A's own signature gone from B), or by a signature without the texture.
+- The interface is the draws after the last depth-tested draw when replaying a capture (no
+  camera there).
+- All eleven captures: no unpaired draw but new batches; pictures sane.
+- Not yet run on the console (in use until about 02:40); a one-shot timer is set.

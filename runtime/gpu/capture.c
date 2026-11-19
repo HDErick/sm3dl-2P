@@ -101,6 +101,7 @@ void msr_capture_gx(u32 id, const u32* d) {
 }
 
 // ---- replay (the probe) ------------------------------------------------------------------------
+int interp_enabled(void);
 int msr_replay(const char* path, const char* out_dir) {
     FILE* f = fopen(path, "rb");
     if (!f) { msr_receipt("replay: cannot open %s", path); return 1; }
@@ -131,6 +132,7 @@ int msr_replay(const char* path, const char* out_dir) {
             if (o) { fwrite(buf, 1, VRAM_SIZE, o); fclose(o); }
         } else if (h[0] == 8) {
             char p[600];
+            { typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb2; extern Fb2 msr_fb_replay[2] __asm__("msr_fb"); if (h[1] == sizeof(Fb2) * 2) memcpy(msr_fb_replay, buf, h[1]); }
             snprintf(p, sizeof p, "%s/fb_info.bin", out_dir);
             FILE* o = fopen(p, "wb");
             if (o) { fwrite(buf, 1, h[1], o); fclose(o); }
@@ -156,7 +158,8 @@ int msr_replay(const char* path, const char* out_dir) {
         } else if (h[0] == 4) {
             u32 w[8];
             memcpy(w, buf, 32);
-            gx_execute(w[0], w + 1);
+            if (interp_enabled() > 0) { void msr_replay_gx(u32 id, u32* d); if (!cmds) { void interp_replay_begin(void); interp_replay_begin(); } msr_replay_gx(w[0], w + 1); }
+            else gx_execute(w[0], w + 1);
             cmds++;
         } else if (h[0] == 6 || h[0] == 7) break;   // the end of the frame
     }
@@ -167,5 +170,8 @@ int msr_replay(const char* path, const char* out_dir) {
     FILE* o = fopen(p, "wb");
     if (o) { fwrite(g_mem + VRAM_BASE, 1, VRAM_SIZE, o); fclose(o); }
     msr_receipt("replay: %u GX commands replayed; VRAM written to %s", cmds, p);
+    {   extern unsigned interp_part_same, interp_jumps, interp_slides, interp_rot_blends, interp_far_paired, interp_ord_paired, interp_flat, interp_matched, interp_draws;
+        msr_receipt("replay: in-between picture: %u draws, %u blended, %u interface draws left; paired although far %u, by place %u; particles blended by their speed %u; registers kept as in B %u; slides blended %u; rotations %u",
+                    interp_draws, interp_matched, interp_flat, interp_far_paired, interp_ord_paired, interp_part_same, interp_jumps, interp_slides, interp_rot_blends); }
     return 0;
 }
