@@ -1799,6 +1799,9 @@ int main(int argc, char** argv) {
                         lw = interp_join_waits; lk = interp_async_kicks; lb = interp_no_bottom; ln = interp_join_ns; lt = interp_thread_ns; g_interp_held = 0;
                     }
                     { extern unsigned interp_jumps; static unsigned lj; if (interp_jumps != lj) { msr_receipt("    small values that jumped, kept as in the new frame: %u", interp_jumps - lj); lj = interp_jumps; } }
+                    {   extern unsigned interp_pic_stat[4]; static unsigned lp[4];
+                        { extern unsigned interp_reads_made; static unsigned lm; msr_receipt("    in-between pictures by outcome: %u blended, %u mostly unpaired, %u equal to their frame; shaders run to see what a draw reads: %u", interp_pic_stat[0] - lp[0], interp_pic_stat[1] - lp[1], interp_pic_stat[2] - lp[2], interp_reads_made - lm); lm = interp_reads_made; }
+                        memcpy(lp, interp_pic_stat, sizeof lp); }
                     {   extern unsigned interp_slides, interp_rot_blends; static unsigned ls, lr;
                         if (interp_slides != ls || interp_rot_blends != lr) { msr_receipt("    small values that slid, blended: %u; rotations blended as rotations: %u", interp_slides - ls, interp_rot_blends - lr); ls = interp_slides; lr = interp_rot_blends; }
                         extern int interp_stats; extern unsigned interp_jump_reg[3][96]; extern float interp_jump_ex[3][96][8];

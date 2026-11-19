@@ -1025,3 +1025,27 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   W1-3's start: the kept "far places" are the particle batches (c17 place, c18 life and size, one
   particle per table entry): a slot holds another particle in the next frame.
 - Not confirmed by me: the waterfall (not reachable by script), the fire piranha's fireballs.
+
+## 2026-11-19 night: whole pictures left unblended; what a draw's shader really reads
+
+- User: "not much has changed", objects still feel wrong, waterfall unchanged. Their bursts near
+  the fire piranhas: now and then one or two in-between pictures in a row equal to the next frame
+  (differences 10.4 2.1 10.4 1.3 among sixes).
+- New receipt line "in-between pictures by outcome" (blended / mostly unpaired / equal to their
+  frame) with details of the first 40 unpaired ones of 100 draws or more. My W1-3 run: about 3 to 8
+  mostly unpaired pictures in 6 s of play, around the moments things come into view.
+- Cause, again leftovers: `own` (direct reads plus the table's first entry) still held particle
+  places and stray values (1e33) for the scenery's shaders, whose branches read some registers only
+  for some materials. Read off the program, the set of registers a draw uses cannot be right.
+- Fix: the draw's shader is run on the CPU on up to eight of its vertices and the float uniforms
+  it reads are noted (pica_shader_reads, pica_draw_reads), kept per kind of draw (signature,
+  program, bool uniforms; 2048 slots). About 180 such runs a second in play (dynamic draws), no
+  change in the game threads' load (35%). Also: a draw that is the only one of its signature in
+  both frames may be judged by its direct reads alone.
+- Same run after it: 0 mostly unpaired pictures in play, burst evenly spaced, coins turn a little
+  in every picture.
+- Wrong on the way: the waterfall's edges are not its scroll values (those were always blended:
+  c12, c15, c18 step 0.017 to 0.05 a frame). Draws 17 and 18 of the capture are the waterfall
+  (three textures); why their edge layer stepped is not shown yet, the pairing is the suspect.
+- tools: scratchpad capu.py reads a capture's two frames into per-draw uniform lists (command
+  buffers jump into VRAM: record 7 is needed).

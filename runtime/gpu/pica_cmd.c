@@ -534,11 +534,34 @@ int pica_plan_draw(u32 nverts) {
                     dest_read, rd + 2 * tex0, nrd - tex0);
 }
 
+// The float uniforms this draw's vertex shader reads, found by running it on up to eight of the
+// draw's vertices (interp.c; kept per kind of draw there).
+int interp_cur_indexed;
+void pica_draw_reads(u32* m) {
+    extern u32* pica_shader_reads;
+    const u32* r = g_pica.reg;
+    u32 n = r[0x228], first = r[0x22A], ib = r[0x227];
+    int indexed = interp_cur_indexed;
+    u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
+    m[0] = m[1] = m[2] = 0;
+    if (!n || (indexed && !idx)) return;
+    pica_shader_reads = m;
+    for (u32 j = 0; j < 8 && j < n; j++) {
+        u32 at = n <= 8 ? j : (u32)((u64)j * (n - 1) / 7), index;
+        if (!indexed) index = first + at;
+        else if (ib >> 31) { u16 t; memcpy(&t, idx + 2 * at, 2); index = t; }
+        else index = idx[at];
+        PicaVertex v;
+        shade(index, &v);
+    }
+    pica_shader_reads = 0;
+}
 static void draw_inner(int indexed);
 void interp_draw_pre(void);
 void interp_draw_post(void);
 extern int interp_replaying;   // gpu/interp.c: an in-between frame is being drawn
 static void draw(int indexed) {
+    interp_cur_indexed = indexed;
     { MSR_PERF_BEGIN(PERF_SNAP); interp_draw_pre(); MSR_PERF_END(PERF_SNAP); }
     draw_inner(indexed);
     interp_draw_post();

@@ -35,7 +35,7 @@
 #define MAX_OPS 512
 #define WINDOW 48
 
-typedef struct { u64 sig; u32 used[3], own[3]; Vec4 f[96]; } Snap;
+typedef struct { u64 sig; u32 used[3], own[3], dir[3]; int one; Vec4 f[96]; } Snap;
 typedef struct { Snap* s; unsigned n; } SnapSet;
 typedef struct { u32 id, d[7]; } GxOp;
 typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb;   // hle_hid_gsp.c MsrFramebuffer
@@ -173,6 +173,8 @@ static void window_start(void) {
 static int turned(const Snap* a, const Snap* b, unsigned char* mask);
 static int rot3(const Vec4* m, float* s2);
 unsigned interp_jumps;         // registers left as in B because a small value jumped
+unsigned interp_pic_stat[4];    // in-between pictures: fine, mostly unpaired, equal to their frame
+unsigned interp_reads_made;     // draws whose shader was run to see what it reads
 unsigned interp_slides;        // small values that stepped a tenth or more and were blended
 unsigned interp_rot_blends;    // rotations blended as rotations (they had turned 15 degrees or more)
 // test (burst.txt on the Switch): which registers each rule took, with an example (A's row, B's row)
@@ -348,21 +350,23 @@ void interp_draw_pre(void) {
         extern u32 pica_vs_written[3];
         for (int i = 0; i < 3; i++) s->s[s->n].used[i] &= pica_vs_written[i];
     }
-    {   // A shader that reads through an address register (a table of matrices: bones, or one
-        // object's matrix at the table's start) could read every register from the table's start
-        // on, and the game uploads the whole table before the draw, with other objects' matrices
-        // left in the entries this one does not use: different leftovers in the next frame.
-        // Compared as this draw's own values they made the scenery "too different" from itself,
-        // so it was not blended while the characters were: the world stepped 30 times a second
-        // under them (W1-3's start, user 11-19). `own`: the registers read directly and the
-        // table's first entry (three rows); a draw is as far from another as the nearer of the
-        // two measures says (snap_dist).
-        u32 dm[3]; u32* um = s->s[s->n].used; u32* om = s->s[s->n].own;
-        g_direct_only = 1; vs_used(dm); g_direct_only = 0;
-        int first = -1;
-        for (int i = 0; i < 96 && first < 0; i++) if ((um[i >> 5] & ~dm[i >> 5]) >> (i & 31) & 1) first = i;
-        for (int i = 0; i < 3; i++) om[i] = um[i] & dm[i];
-        for (int i = first; first >= 0 && i < first + 3 && i < 96; i++) om[i >> 5] |= um[i >> 5] & (1u << (i & 31));
+    {   // What the draw's shader really reads. Read off the program alone (vs_used), a shader that
+        // reads through an address register (a table of matrices) could read every register from
+        // the table's start on, and one with branches everything in both: the game uploads whole
+        // tables, with other objects' matrices and particles left in the entries a draw does not
+        // use, different from frame to frame. Compared as the draw's own values they made
+        // scenery "too different" from itself, so it was not blended while the characters were:
+        // the world stepped 30 times a second under them, most when things came into view
+        // (W1-3, user 11-19). So the shader is run on a few of the draw's vertices and the
+        // registers it reads noted, once per kind of draw.
+        void pica_draw_reads(u32* m);
+        typedef struct { u64 key; u32 m[3]; } Rd;
+        static Rd rd[2048];
+        u64 key = fnv(fnv(s->s[s->n].sig ^ pica_vs_key(), g_pica.reg[0x2B0]), 0x51ED) | 1;
+        Rd* e = &rd[(key >> 20) & 2047];
+        if (e->key != key) { pica_draw_reads(e->m); e->key = key; interp_reads_made++; }
+        u32* um = s->s[s->n].used;
+        for (int i = 0; i < 3; i++) { um[i] &= e->m[i]; s->s[s->n].own[i] = s->s[s->n].dir[i] = um[i]; }
     }
     memcpy(s->s[s->n].f, g_pica.vs.f, sizeof g_pica.vs.f);
     interp_draw_index = (int)s->n;
@@ -383,6 +387,12 @@ static float snap_dist(const Snap* a, const Snap* b) {
     float d = snap_dist1(a, b, a->used, b->used);
     if (d <= 0) return d;
     if (memcmp(a->used, a->own, 12) || memcmp(b->used, b->own, 12)) { float o = snap_dist1(a, b, a->own, b->own); if (o < d) d = o; }
+    // The only draw of its kind in both frames (a piece of scenery: its own vertex buffer) has no
+    // other partner to be mistaken for: it is judged by the registers its shader reads directly
+    // (the camera: a cut is still seen). Its table's first entry may be a leftover as well, a
+    // particle's place and a stray value of 1e33 (W1-3: a third of the frame's draws unpaired
+    // for a few pictures at a time, user 11-19).
+    if (d > 0 && a->one && b->one) { float o = snap_dist1(a, b, a->dir, b->dir); if (o < d) d = o; }
     return d;
 }
 static float snap_dist1(const Snap* a, const Snap* b, const u32* ua, const u32* ub) {
@@ -475,6 +485,14 @@ static void match_sets(void) {
     // between two unrelated places, and the neighbour not blended. 1-2's Koopa floor, user 11-15.)
     static int* own; static float* dist; static unsigned cap;
     if (cap < a->n + b->n + 1) { cap = a->n + b->n + 1; own = (int*)realloc(own, sizeof(int) * cap); dist = (float*)realloc(dist, sizeof(float) * cap); }
+    for (int w = 0; w < 2; w++) {   // the draws that are the only ones with their signature
+        SnapSet* q = w ? b : a;
+        for (unsigned k = 0; k < q->n; k++) q->s[k].one = 1;
+        for (unsigned k = 0; k < q->n; k++) {
+            if (!q->s[k].one) continue;
+            for (unsigned t = k + 1; t < q->n; t++) if (q->s[t].sig == q->s[k].sig) q->s[t].one = q->s[k].one = 0;
+        }
+    }
     for (unsigned t = 0; t < a->n; t++) own[t] = -1;
     for (unsigned k = 0; k < b->n; k++) {
         g_match[k] = -1;
@@ -685,6 +703,33 @@ void interp_cancel(void) { interp_join(); drop_pending(); }
 static void run_pending(void) {
     g_pending = 0;
     { MSR_PERF_BEGIN(PERF_MATCH); match_sets(); MSR_PERF_END(PERF_MATCH); }
+    {   // how each in-between picture came out: a picture with under 60% of its draws paired, or with
+        // nearly all of them equal to their partner (A is B: nothing to blend), shows as a stutter
+        extern unsigned interp_pic_stat[4];
+        unsigned bn = g_set[g_pb].n, mt = 0, same = 0;
+        for (unsigned k = 0; k < bn; k++) if (g_match[k] >= 0) { mt++; if (!memcmp(g_set[g_pa].s[g_match[k]].f, g_set[g_pb].s[k].f, sizeof g_set[g_pb].s[k].f)) same++; }
+        int kind = bn < 20 ? 0 : mt * 10 < bn * 6 ? 1 : same * 10 >= mt * 9 ? 2 : 0;
+        interp_pic_stat[kind]++;
+        static unsigned nl;
+        if (kind && bn >= 100 && nl < 40) { nl++;
+            // two of its unpaired draws against the draw of the same signature nearest in A
+            int shown = 0;
+            for (unsigned k = 0; k < bn && shown < 2; k++) {
+                if (g_match[k] >= 0 || (shown == 1 && k < bn / 2)) continue;
+                int bt = -1; float bd = 0;
+                for (unsigned t = 0; t < g_set[g_pa].n; t++) if (g_set[g_pa].s[t].sig == g_set[g_pb].s[k].sig) { float dd = snap_dist(&g_set[g_pa].s[t], &g_set[g_pb].s[k]); if (bt < 0 || dd < bd) { bt = (int)t; bd = dd; } }
+                if (bt < 0) continue;
+                const Snap* x = &g_set[g_pa].s[bt]; const Snap* y = &g_set[g_pb].s[k];
+                char buf[1100]; int q = 0; buf[0] = 0;
+                for (int r = 0; r < 96 && q < 1000; r++) {
+                    if (!((x->used[r >> 5] >> (r & 31)) & (y->used[r >> 5] >> (r & 31)) & 1) || !memcmp(&x->f[r], &y->f[r], sizeof(Vec4))) continue;
+                    q += snprintf(buf + q, sizeof buf - q, " c%d%s%s(%.5g %.5g %.5g %.5g>%.5g %.5g %.5g %.5g)", r, g_global[r] ? "G" : "", ((y->own[r >> 5] >> (r & 31)) & 1) ? "o" : "", x->f[r].x, x->f[r].y, x->f[r].z, x->f[r].w, y->f[r].x, y->f[r].y, y->f[r].z, y->f[r].w);
+                }
+                msr_receipt("  unpaired draw %u (best in A: %d, distance %.4f, own measure %.4f):%s", k, bt, bd, snap_dist1(x, y, x->own, y->own), buf);
+                shown++;
+            } msr_receipt("in-between picture %s: B %u draws (A %u), %u paired, %u of them the same as their partner, %u too different, %u without a partner; windows A %u B %u",
+                                                 kind == 1 ? "mostly unpaired" : "equal to its frame", bn, g_set[g_pa].n, mt, same, g_far, g_nosig, g_set_win[g_pa], g_set_win[g_pb]); }
+    }
     {   // a scene change or camera cut: too little in common to blend; no in-between picture
         unsigned m = 0, n = g_set[g_pb].n;
         for (unsigned k = 0; k < n; k++) if (g_match[k] >= 0) m++;

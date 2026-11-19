@@ -25,6 +25,7 @@ typedef struct {
     int cond[2];
 } Ctx;
 
+u32* pica_shader_reads;   // when set: a bit per float uniform read (interp.c: what a draw's shader really uses)
 static Vec4 src(Ctx* x, u32 reg, int rel, u32 sel, int neg) {
     Vec4 v;
     if (reg < 0x10) v = x->in[reg];
@@ -35,6 +36,7 @@ static Vec4 src(Ctx* x, u32 reg, int rel, u32 sel, int neg) {
         else if (rel == 2) i += x->a0y;
         else if (rel == 3) i += x->aL;
         i &= 0x7F;
+        if (pica_shader_reads && i < 96) pica_shader_reads[i >> 5] |= 1u << (i & 31);
         v = i < 96 ? x->u->f[i] : (Vec4){1, 1, 1, 1};
     }
     float c[4] = {v.x, v.y, v.z, v.w}, o[4];
