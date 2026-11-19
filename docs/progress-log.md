@@ -989,3 +989,23 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
 - Left: while panning fast at full zoom some in-between pictures are left out as scene changes
   (11 in 5 s), each one a 33 ms step. Not heard by script: whether the music still restarts.
 - Fire rooms, goal pole, fire through walls: fine in the user's session.
+
+## 2026-11-19 later: in-between pictures, scenery left unblended
+
+- User: the 60 fps "isn't perfect", frames can be felt when the screen scrolls. A burst of 24 output
+  pictures in W1-3 (walking forward off the start platform) showed it: for stretches the pictures
+  came in near-identical pairs (difference 6, 0.5, 6, 0.5), the characters blended and the camera
+  and scenery not, then evenly spaced again.
+- Cause: the scenery's shader reads its matrix through an address register, so every register from
+  the table's start counted as used by the draw. The game uploads the whole table before each
+  draw, with other objects' matrices left in the entries the draw does not use. Those leftovers
+  differ from frame to frame, the draw scored 0.14 to 1.0 against a limit of 0.12 ("too
+  different") and was left as in the new frame.
+- Fix (interp.c): each draw also keeps `own`, the registers read directly plus the table's first
+  entry, and the distance is the smaller of the two measures. Same run after it: 5.6 6.0 6.0 6.1
+  6.0 ..., every picture halfway.
+- A first attempt (table entries written last before the draw) did nothing: the leftovers are
+  written with the draw's own entry.
+- Still as in the new frame: particles whose slot holds another particle in the next frame.
+- Open: the waterfall's edges at W1-3's goal (user's clip shows a ragged, changing fringe); needs a
+  frame capture there. burst.txt "-1 24" is on the dev SD for that (right stick click).
