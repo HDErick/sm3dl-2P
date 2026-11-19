@@ -35,7 +35,7 @@
 #define MAX_OPS 512
 #define WINDOW 48
 
-typedef struct { u64 sig; u32 used[3], own[3], dir[3]; int one; Vec4 f[96]; } Snap;
+typedef struct { u64 sig; u32 used[3], own[3], dir[3]; int one, world; Vec4 f[96]; } Snap;
 typedef struct { Snap* s; unsigned n; } SnapSet;
 typedef struct { u32 id, d[7]; } GxOp;
 typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb;   // hle_hid_gsp.c MsrFramebuffer
@@ -172,9 +172,11 @@ static void window_start(void) {
 
 static int turned(const Snap* a, const Snap* b, unsigned char* mask);
 static int rot3(const Vec4* m, float* s2);
+static unsigned g_hud_from;   // B's draws from this one on are the interface (match_sets)
 unsigned interp_jumps;         // registers left as in B because a small value jumped
 unsigned interp_pic_stat[4];    // in-between pictures: fine, mostly unpaired, equal to their frame
 unsigned interp_reads_made;     // draws whose shader was run to see what it reads
+unsigned interp_far_paired;     // draws paired although far: nothing else they could be
 unsigned interp_slides;        // small values that stepped a tenth or more and were blended
 unsigned interp_rot_blends;    // rotations blended as rotations (they had turned 15 degrees or more)
 // test (burst.txt on the Switch): which registers each rule took, with an example (A's row, B's row)
@@ -195,7 +197,10 @@ void interp_draw_pre(void) {
         if (!g_match || k >= g_set[g_pb].n || g_match[k] < 0) return;
         // without depth testing (the 2D interface: a timer digit is picked by a texture offset that
         // must jump, not slide) the draw stays as in B
-        if (!(g_pica.reg[0x107] & 1)) { interp_flat++; return; }
+        // (only the interface: the draws after the last one made with the world camera. Sprites in
+        // the world are drawn without depth testing too: the foam beside W1-3's waterfalls fell 30
+        // times a second next to water scrolling 60, user 11-19.)
+        if (!(g_pica.reg[0x107] & 1) && k >= g_hud_from) { interp_flat++; return; }
         const Snap* a = &g_set[g_pa].s[g_match[k]];
         float t = interp_t;
         memcpy(g_saved_f, g_pica.vs.f, sizeof g_saved_f);
@@ -368,6 +373,7 @@ void interp_draw_pre(void) {
         u32* um = s->s[s->n].used;
         for (int i = 0; i < 3; i++) { um[i] &= e->m[i]; s->s[s->n].own[i] = s->s[s->n].dir[i] = um[i]; }
     }
+    { int pica_world_draw(void); s->s[s->n].world = pica_world_draw(); }
     memcpy(s->s[s->n].f, g_pica.vs.f, sizeof g_pica.vs.f);
     interp_draw_index = (int)s->n;
     s->n++;
@@ -484,7 +490,9 @@ static void match_sets(void) {
     // shadow or a butterfly coming into view, the partner of a neighbour: it was drawn halfway
     // between two unrelated places, and the neighbour not blended. 1-2's Koopa floor, user 11-15.)
     static int* own; static float* dist; static unsigned cap;
-    if (cap < a->n + b->n + 1) { cap = a->n + b->n + 1; own = (int*)realloc(own, sizeof(int) * cap); dist = (float*)realloc(dist, sizeof(float) * cap); }
+    static int* best_of; static float* second;
+    if (cap < a->n + b->n + 1) { cap = a->n + b->n + 1; own = (int*)realloc(own, sizeof(int) * cap); dist = (float*)realloc(dist, sizeof(float) * cap);
+                                 best_of = (int*)realloc(best_of, sizeof(int) * cap); second = (float*)realloc(second, sizeof(float) * cap); }
     for (int w = 0; w < 2; w++) {   // the draws that are the only ones with their signature
         SnapSet* q = w ? b : a;
         for (unsigned k = 0; k < q->n; k++) q->s[k].one = 1;
@@ -493,6 +501,8 @@ static void match_sets(void) {
             for (unsigned t = k + 1; t < q->n; t++) if (q->s[t].sig == q->s[k].sig) q->s[t].one = q->s[k].one = 0;
         }
     }
+    g_hud_from = 0;
+    for (unsigned k = 0; k < b->n; k++) if (b->s[k].world) g_hud_from = k + 1;
     for (unsigned t = 0; t < a->n; t++) own[t] = -1;
     for (unsigned k = 0; k < b->n; k++) {
         g_match[k] = -1;
@@ -506,6 +516,16 @@ static void match_sets(void) {
             if (dd == 0) break;
         }
         dist[k] = bd;
+        best_of[k] = best;
+        {   // the second nearest: how sure the nearest is
+            float s2 = -1;
+            for (unsigned t = t0; best >= 0 && t < a->n && t <= k + WINDOW; t++) {
+                if ((int)t == best || a->s[t].sig != b->s[k].sig) continue;
+                float dd = snap_dist(&a->s[t], &b->s[k]);
+                if (s2 < 0 || dd < s2) s2 = dd;
+            }
+            second[k] = s2;
+        }
         // A matrix row that turned far between the two frames (a butterfly's wing going from up to
         // down, 1-2's last area) blends to something flat or tiny halfway: the draw vanished in
         // every in-between picture.
@@ -537,6 +557,22 @@ static void match_sets(void) {
             g_nosig++;
             for (unsigned t = 0; t < a->n; t++) if (a->s[t].sig == b->s[k].sig) { g_sigfar++; break; }
         }
+    }
+    // A draw that is "too different" from its nearest partner but has no other it could be (the
+    // only one of its kind, or the nearest is twice as near as the next) is that object moving
+    // fast: a piranha plant's head swinging round to spit, its bones in the model's own space so
+    // the turn outweighs everything else (it stood in one pose for two pictures: user, 11-19).
+    // Paired too, once most of the frame pairs normally (so not at a camera cut).
+    {
+        unsigned strict = 0;
+        for (unsigned k = 0; k < b->n; k++) strict += g_match[k] >= 0;
+        if (b->n >= 8 && strict * 2 >= b->n)
+            for (unsigned k = 0; k < b->n; k++) {
+                int t = best_of[k];
+                if (g_match[k] >= 0 || t < 0 || own[t] >= 0 || !(dist[k] > FAR)) continue;
+                if (second[k] >= 0 && !(dist[k] * 2 < second[k])) continue;
+                own[t] = (int)k; g_match[k] = t; interp_far_paired++;
+            }
     }
 }
 

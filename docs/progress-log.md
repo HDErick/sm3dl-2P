@@ -1049,3 +1049,20 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   (three textures); why their edge layer stepped is not shown yet, the pairing is the suspect.
 - tools: scratchpad capu.py reads a capture's two frames into per-draw uniform lists (command
   buffers jump into VRAM: record 7 is needed).
+
+## 2026-11-19 late night: world sprites without depth testing; fast-turning objects
+
+- User's session on 5a54b58: 4782 in-between pictures blended, 62 mostly unpaired (scene changes),
+  73 equal to their frame (still screens). Better, but the waterfall's sides still glitch and the
+  piranha plant's own motion "feels off".
+- Waterfall: the capture's draws 17 and 18 (the water) pair and blend. Beside it, draw 64: a
+  particle batch (entry 0, 18 vertices, texture 32x256, sizes about 1000) drawn with depth testing
+  off. The rule "without depth testing the draw stays as in B" was meant for the interface; it
+  now applies only to the draws after the last one made with the world camera (g_hud_from).
+  In the old burst, with the camera still, the edges stepped 0/36 while the water stepped evenly.
+- Plant: in the user's burst its head holds one pose for two pictures while turning about 90
+  degrees a frame. Its draw was "too different" (bones in the model's own space, so the turn
+  outweighs the rest). A far draw whose nearest partner has no rival (none, or the next is twice
+  as far) is now paired, once at least half the frame pairs strictly (not at a cut).
+  W1-3 run: 20 to 25 such draws a second, pictures evenly spaced, nothing misplaced seen.
+- Not seen by me: the waterfall and the plant themselves.
