@@ -1009,3 +1009,19 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
 - Still as in the new frame: particles whose slot holds another particle in the next frame.
 - Open: the waterfall's edges at W1-3's goal (user's clip shows a ragged, changing fringe); needs a
   frame capture there. burst.txt "-1 24" is on the dev SD for that (right stick click).
+
+## 2026-11-19 evening: waterfall edges, spinning things
+
+- User's bursts at W1-3's goal: the waterfall's middle scrolls 5 to 6 rows per output picture, its
+  edge layers 0, 13, 0, 12: the edges stepped 30 times a second. Their shift went a tenth of the
+  texture or more per frame, which the "small value that jumps" rule kept as in the new frame.
+- The rule now keeps only steps that are whole sixteenths or thirds in every component (a sheet's
+  cells); other steps are blended, a wrap (1 to 0) blended through, any other step over a half
+  kept.
+- Rotations are blended as rotations (rows blended, made square, lengths restored) once they turn
+  15 degrees, and B's rotation is kept only past 140 degrees. Before, anything that had turned 60
+  degrees kept B's rotation and only its place was blended: coins turned 30 times a second.
+- burst.txt in the game folder also turns on a list of the registers each rule took (receipt).
+  W1-3's start: the kept "far places" are the particle batches (c17 place, c18 life and size, one
+  particle per table entry): a slot holds another particle in the next frame.
+- Not confirmed by me: the waterfall (not reachable by script), the fire piranha's fireballs.

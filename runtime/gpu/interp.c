@@ -173,6 +173,13 @@ static void window_start(void) {
 static int turned(const Snap* a, const Snap* b, unsigned char* mask);
 static int rot3(const Vec4* m, float* s2);
 unsigned interp_jumps;         // registers left as in B because a small value jumped
+unsigned interp_slides;        // small values that stepped a tenth or more and were blended
+unsigned interp_rot_blends;    // rotations blended as rotations (they had turned 15 degrees or more)
+// test (burst.txt on the Switch): which registers each rule took, with an example (A's row, B's row)
+int interp_stats;
+unsigned interp_jump_reg[3][96];
+float interp_jump_ex[3][96][8];
+#define JUMPLOG(rl) do { if (interp_stats && ((g_set[g_pb].s[k].own[i >> 5] >> (i & 31)) & 1) && !interp_jump_reg[rl][i]++) { memcpy(interp_jump_ex[rl][i], x, 16); memcpy(interp_jump_ex[rl][i] + 4, o, 16); } } while (0)
 int interp_jump_on = 1;        // test switch (dbg 32768 turns it off)
 // Called by pica_cmd.c before each draw (indexed or not).
 void interp_draw_pre(void) {
@@ -215,7 +222,25 @@ void interp_draw_pre(void) {
                     if (v > big) big = v;
                     if (e > d) d = e;
                 }
-                if (big <= 2.5f && d >= 0.1f) { interp_jumps++; continue; }
+                if (big <= 2.5f && d >= 0.1f) {
+                    // a cell of a sheet: every step a whole number of sixteenths or of thirds
+                    int cell = 1;
+                    for (int c = 0; c < 4; c++) { float e = (o[c] - x[c]) * 48.f; if (fabsf(e - roundf(e)) > 0.01f) cell = 0; }
+                    if (cell) { interp_jumps++; JUMPLOG(0); continue; }
+                    // else something that slides: a scrolling texture's shift (a waterfall's edge
+                    // went a tenth of its picture a frame, and stepped 30 times a second beside the
+                    // 60 of the water in the middle: W1-3's goal, user 11-19), a colour, a 2D turn.
+                    // Blended; a shift that wrapped (1 to 0) goes on through the wrap; any other
+                    // step over a half stays as in B.
+                    interp_slides++; JUMPLOG(2);
+                    for (int c = 0; c < 4; c++) {
+                        float y = o[c], e = y - x[c];
+                        if ((x[c] != 0 && fabsf(x[c]) < 1e-30f) || (y != 0 && fabsf(y) < 1e-30f)) continue;
+                        if (fabsf(e) > 0.5f) { if (fabsf(fabsf(e) - 1.f) >= 0.25f) continue; e += e > 0 ? -1.f : 1.f; o[c] = y - e * (1.f - t); }
+                        else o[c] = x[c] + e * t;
+                    }
+                    continue;
+                }
                 // and a place that jumps: particles are drawn in batches, each one's place, size and
                 // picture in registers of its own, and a slot holds another particle in the next
                 // frame (a torch's flame halfway to the next torch, in front of the wall between
@@ -226,15 +251,63 @@ void interp_draw_pre(void) {
                 {
                     float d3 = 0;
                     for (int c = 0; c < 3; c++) { float e = fabsf(o[c] - x[c]); if (e > d3) d3 = e; }
-                    if (d3 >= 60.f) { interp_jumps++; continue; }
+                    if (d3 >= 60.f) { interp_jumps++; JUMPLOG(1); continue; }
                 }
             }
-            for (int c = tk && keep[i] ? 3 : 0; c < 4; c++) {
+            for (int c = 0; c < 4; c++) {
                 float y = o[c];
                 // integers kept as bit patterns (a light's kind, counts): denormal floats; B's stays
                 if ((x[c] != 0 && fabsf(x[c]) < 1e-30f) || (y != 0 && fabsf(y) < 1e-30f)) continue;
                 o[c] = x[c] + (y - x[c]) * t;
             }
+        }
+        // A rotation is blended as one: its rows blended and made square and of the right length
+        // again. Blended as plain numbers a matrix that turned shrank halfway (by a seventh at 60
+        // degrees) and collapsed near 180, so anything that had turned 60 degrees kept B's
+        // rotation: coins and other spinning things turned 30 times a second while they moved 60
+        // (user, 11-19). Past 140 degrees B's rotation still stays (a butterfly's wing going from
+        // up to down has no halfway).
+        for (int i = 0; i + 2 < 96; i++) {
+            if (!rot[i]) continue;
+            const Vec4* ra = &a->f[i]; const Vec4* rb = &g_saved_f[i];
+            float sa, sb;
+            if (rot3(ra, &sa) && rot3(rb, &sb) && fabsf(sa - sb) <= 0.2f * sa) {
+                float md = 1;
+                for (int k = 0; k < 3; k++) { float dd = (ra[k].x * rb[k].x + ra[k].y * rb[k].y + ra[k].z * rb[k].z) / sqrtf(sa * sb); if (dd < md) md = dd; }
+                if (md < 0.966f) {
+                    Vec4* ro = &g_pica.vs.f[i];
+                    if (md > -0.766f) {
+                        float m[3][3], len[3];
+                        for (int k = 0; k < 3; k++) {
+                            const float* u = &ra[k].x; const float* v = &rb[k].x;
+                            float lu = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]), lv = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                            len[k] = lu + (lv - lu) * t;
+                            for (int c = 0; c < 3; c++) m[k][c] = u[c] + (v[c] - u[c]) * t;
+                        }
+                        // rows 0 and 1 made square to each other evenly, row 2 from them with B's handedness
+                        float l0 = sqrtf(m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[0][2] * m[0][2]), l1 = sqrtf(m[1][0] * m[1][0] + m[1][1] * m[1][1] + m[1][2] * m[1][2]);
+                        if (l0 > 1e-6f && l1 > 1e-6f) {
+                            float e0[3], e1[3], h[3], g[3], e2[3];
+                            for (int c = 0; c < 3; c++) { e0[c] = m[0][c] / l0; e1[c] = m[1][c] / l1; }
+                            for (int c = 0; c < 3; c++) { h[c] = e0[c] + e1[c]; g[c] = e0[c] - e1[c]; }
+                            float lh = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]), lg = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+                            if (lh > 1e-6f && lg > 1e-6f) {
+                                for (int c = 0; c < 3; c++) { h[c] /= lh; g[c] /= lg; }
+                                for (int c = 0; c < 3; c++) { e0[c] = (h[c] + g[c]) * 0.70710678f; e1[c] = (h[c] - g[c]) * 0.70710678f; }
+                                e2[0] = e0[1] * e1[2] - e0[2] * e1[1]; e2[1] = e0[2] * e1[0] - e0[0] * e1[2]; e2[2] = e0[0] * e1[1] - e0[1] * e1[0];
+                                float hb = (rb[0].y * rb[1].z - rb[0].z * rb[1].y) * rb[2].x + (rb[0].z * rb[1].x - rb[0].x * rb[1].z) * rb[2].y + (rb[0].x * rb[1].y - rb[0].y * rb[1].x) * rb[2].z;
+                                if (hb < 0) { e2[0] = -e2[0]; e2[1] = -e2[1]; e2[2] = -e2[2]; }
+                                for (int c = 0; c < 3; c++) { (&ro[0].x)[c] = e0[c] * len[0]; (&ro[1].x)[c] = e1[c] * len[1]; (&ro[2].x)[c] = e2[c] * len[2]; }
+                                for (int k = 0; k < 3; k++) ro[k].w = ra[k].w + (rb[k].w - ra[k].w) * t;
+                                interp_rot_blends++;
+                            }
+                        }
+                    } else {
+                        for (int k = 0; k < 3; k++) { ro[k].x = rb[k].x; ro[k].y = rb[k].y; ro[k].z = rb[k].z; }
+                    }
+                }
+            }
+            i += 2;
         }
         g_swapped = 1;
         interp_matched++;

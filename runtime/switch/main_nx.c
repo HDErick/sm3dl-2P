@@ -893,7 +893,7 @@ static void present(void) {
         // right stick is pressed in alone (burst.raw, burst1.raw, ... four a run). For looking at what
         // the display is given picture by picture (flicker, shimmer), which the console's 30 fps video hides.
         static int bst = -1; static float bt; static int bn;
-        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { if (fscanf(f, "%f %d", &bt, &bn) == 2 && bn > 0) { if (bn > 24) bn = 24; bst = 1; } fclose(f); } }
+        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { if (fscanf(f, "%f %d", &bt, &bn) == 2 && bn > 0) { if (bn > 24) bn = 24; bst = 1; { extern int interp_stats; interp_stats = 1; } } fclose(f); } }
         if (bst == 1 && !g_burst_want && g_burst_files < 4 && !g_out_shot && (bt < 0 ? g_burst_go : (msr_now_ns() - g_start_ns) / 1e9 >= bt)) {
             if (!g_burst) g_burst = malloc((size_t)bn * BURST_ROWS * FB_W * 4);
             if (g_burst && g_burst_n < bn) { g_out_shot = 1; g_burst_on = 1; }
@@ -1799,6 +1799,21 @@ int main(int argc, char** argv) {
                         lw = interp_join_waits; lk = interp_async_kicks; lb = interp_no_bottom; ln = interp_join_ns; lt = interp_thread_ns; g_interp_held = 0;
                     }
                     { extern unsigned interp_jumps; static unsigned lj; if (interp_jumps != lj) { msr_receipt("    small values that jumped, kept as in the new frame: %u", interp_jumps - lj); lj = interp_jumps; } }
+                    {   extern unsigned interp_slides, interp_rot_blends; static unsigned ls, lr;
+                        if (interp_slides != ls || interp_rot_blends != lr) { msr_receipt("    small values that slid, blended: %u; rotations blended as rotations: %u", interp_slides - ls, interp_rot_blends - lr); ls = interp_slides; lr = interp_rot_blends; }
+                        extern int interp_stats; extern unsigned interp_jump_reg[3][96]; extern float interp_jump_ex[3][96][8];
+                        static const char* rn[3] = {"sheet cell, kept", "far place, kept", "slide, blended"};
+                        for (int rl = 0; rl < 3 && interp_stats; rl++)
+                            for (int top = 0; top < 6; top++) {
+                                int bi = -1;
+                                for (int i = 0; i < 96; i++) if (interp_jump_reg[rl][i] && (bi < 0 || interp_jump_reg[rl][i] > interp_jump_reg[rl][bi])) bi = i;
+                                if (bi < 0) break;
+                                const float* e = interp_jump_ex[rl][bi];
+                                msr_receipt("      %s c%d: %u times, e.g. (%.4f %.4f %.4f %.4f) > (%.4f %.4f %.4f %.4f)", rn[rl], bi, interp_jump_reg[rl][bi], e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]);
+                                interp_jump_reg[rl][bi] = 0;
+                            }
+                        memset(interp_jump_reg, 0, sizeof(unsigned) * 3 * 96);
+                    }
                     { extern unsigned interp_turned; static unsigned lt; if (interp_turned != lt) { msr_receipt("    placed halfway with the new rotation (it turned far): %u draws", interp_turned - lt); lt = interp_turned; } }
                     {   // the frames left out: why their draws found no partner
                         extern unsigned interp_cut_draws, interp_cut_nosig, interp_cut_far, interp_cut_sigfar;
