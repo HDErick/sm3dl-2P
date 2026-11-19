@@ -35,7 +35,7 @@
 #define MAX_OPS 512
 #define WINDOW 48
 
-typedef struct { u64 sig; u32 used[3]; Vec4 f[96]; } Snap;
+typedef struct { u64 sig; u32 used[3], own[3]; Vec4 f[96]; } Snap;
 typedef struct { Snap* s; unsigned n; } SnapSet;
 typedef struct { u32 id, d[7]; } GxOp;
 typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb;   // hle_hid_gsp.c MsrFramebuffer
@@ -275,6 +275,22 @@ void interp_draw_pre(void) {
         extern u32 pica_vs_written[3];
         for (int i = 0; i < 3; i++) s->s[s->n].used[i] &= pica_vs_written[i];
     }
+    {   // A shader that reads through an address register (a table of matrices: bones, or one
+        // object's matrix at the table's start) could read every register from the table's start
+        // on, and the game uploads the whole table before the draw, with other objects' matrices
+        // left in the entries this one does not use: different leftovers in the next frame.
+        // Compared as this draw's own values they made the scenery "too different" from itself,
+        // so it was not blended while the characters were: the world stepped 30 times a second
+        // under them (W1-3's start, user 11-19). `own`: the registers read directly and the
+        // table's first entry (three rows); a draw is as far from another as the nearer of the
+        // two measures says (snap_dist).
+        u32 dm[3]; u32* um = s->s[s->n].used; u32* om = s->s[s->n].own;
+        g_direct_only = 1; vs_used(dm); g_direct_only = 0;
+        int first = -1;
+        for (int i = 0; i < 96 && first < 0; i++) if ((um[i >> 5] & ~dm[i >> 5]) >> (i & 31) & 1) first = i;
+        for (int i = 0; i < 3; i++) om[i] = um[i] & dm[i];
+        for (int i = first; first >= 0 && i < first + 3 && i < 96; i++) om[i >> 5] |= um[i >> 5] & (1u << (i & 31));
+    }
     memcpy(s->s[s->n].f, g_pica.vs.f, sizeof g_pica.vs.f);
     interp_draw_index = (int)s->n;
     s->n++;
@@ -289,12 +305,19 @@ void interp_draw_post(void) {
 // or every draw would look moved and the frame a scene change. Set per frame by match_sets.
 static unsigned char g_global[96];
 static u32 g_global_not[3] = {~0u, ~0u, ~0u};   // the same as a mask: registers that are not frame-wide
+static float snap_dist1(const Snap* a, const Snap* b, const u32* ua, const u32* ub);
 static float snap_dist(const Snap* a, const Snap* b) {
+    float d = snap_dist1(a, b, a->used, b->used);
+    if (d <= 0) return d;
+    if (memcmp(a->used, a->own, 12) || memcmp(b->used, b->own, 12)) { float o = snap_dist1(a, b, a->own, b->own); if (o < d) d = o; }
+    return d;
+}
+static float snap_dist1(const Snap* a, const Snap* b, const u32* ua, const u32* ub) {
     float sd = 0, sm = 0;
     // only the registers both draws use and that are not frame-wide values: a shader reads 20 to 40
     // of the 96 (g_global_not: match_sets)
     for (int w = 0; w < 3; w++) {
-        u32 m = a->used[w] & b->used[w] & g_global_not[w];
+        u32 m = ua[w] & ub[w] & g_global_not[w];
         while (m) {
             int r = w * 32 + __builtin_ctz(m);
             m &= m - 1;
