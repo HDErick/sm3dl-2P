@@ -1115,3 +1115,36 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   camera there).
 - All eleven captures: no unpaired draw but new batches; pictures sane.
 - Not yet run on the console (in use until about 02:40); a one-shot timer is set.
+
+## 2026-11-20 early morning: live PC runs find what the looser pairing broke
+
+- Live runs on the PC probe (the intro cinematic and the title demo, every picture written:
+  `MSR_INTERP=1 MSR_FRAME_EVERY=1 MSR_FRAMES_AFTER=<s>`) are scored by how much of an in-between
+  picture lies outside what its two frames span. The night's looser rules had faults the eleven
+  captures did not show; test switches `MSR_INTERP_OFF` (a sum: 1 rotations, 2 slides, 4 all looser
+  pairings, 8 slot shifts, 16 far particles, 32 sprites without depth, 64/128/256/512/1024 each
+  pairing pass), `MSR_INTERP_SKIP=a,b,c,d` (draws left as in B), `MSR_INTERP_DRAWS=N` (one
+  picture's draws) and `MSR_INTERP_OUT=picture,draw` (what its registers became) found them.
+- Light streaks in the intro, one picture every 21 frames: a batch that gained a particle. A
+  place row's fourth value is a register number and was blended (14 > 18.5); the rotation pass
+  took A's rows without the slot shift or the "A read it too" test, and turned the new particle's
+  texture matrix towards a leftover. A particle whose place stays as in B now keeps all of its
+  entry; the register before the first particle (c5) no longer passes the speed test; a shift of
+  slots with the count unchanged is found (shares of kept third rows compared, the cost eight
+  times lower).
+- Title demo, black ground for one picture: the "another shape in the same place" pass after a
+  draw had come or gone earlier in the frame. It now needs its neighbours paired in their own
+  places and B's signature new.
+- Storm scene: the "another size" and "another texture" passes took other effects' batches
+  (nearest free within 4 places). Size: the draw in its place among those the same but for the
+  count (or at its index); texture: models only, and near.
+- Three look-alike draws (the light shafts, one model at three sizes): the nearest of A was
+  another's; the one in the same place in their order is taken when about as near. Stray values
+  over 1e9 no longer count in the distance.
+- A block's hit flash getting its second particle, a pale stretched rectangle: registers c4 to c7
+  stay as in B when a batch's count changed.
+- After: intro worst picture 9.6% outside (was 26%), title demo 6.5% (was 35%), the rest chaotic
+  scenes; the eleven captures as before.
+- Console: not run. At 04:40 the screen showed a USB file transfer tool this work did not start
+  and a first test start was closed from outside after 5 s: the console was in use. Note: an empty
+  title id is also what an applet-mode homebrew gives; the screen must be looked at as well.

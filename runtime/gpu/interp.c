@@ -41,6 +41,7 @@ typedef struct { u32 id, d[7]; } GxOp;
 typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb;   // hle_hid_gsp.c MsrFramebuffer
 extern Fb msr_fb[2];
 
+int interp_off;                // test switches (probe MSR_INTERP_OFF, a sum): 1 rotations as rotations, 2 slides, 4 the looser pairings, 8 batch slot shifts, 16 far particles by their speed, 32 world sprites without depth testing
 volatile int interp_on = -1;   // MSR_INTERP=1 (probe); the port menu's 60 fps (Switch)
 int interp_replaying;          // pica_cmd.c: draws skip the frame plan and right-eye machinery
 int interp_cur_turned;         // this replayed draw is one whose rotation turned far (test switch 16384 leaves it out)
@@ -155,7 +156,7 @@ int pica_vs_reads(unsigned reg) {
 }
 
 int interp_enabled(void) {
-    if (interp_on < 0) { interp_on = getenv("MSR_INTERP") ? 1 : 0; if (getenv("MSR_INTERP_T")) interp_t = (float)atof(getenv("MSR_INTERP_T")); }
+    if (interp_on < 0) { interp_on = getenv("MSR_INTERP") ? 1 : 0; if (getenv("MSR_INTERP_OFF")) interp_off = atoi(getenv("MSR_INTERP_OFF")); if (getenv("MSR_INTERP_T")) interp_t = (float)atof(getenv("MSR_INTERP_T")); }
     return interp_on;
 }
 
@@ -200,13 +201,14 @@ void interp_draw_pre(void) {
         interp_draw_index = (int)k;
         interp_cur_turned = g_turn && k < g_set[g_pb].n && g_turn[k];
         {   // MSR_INTERP_DRAWS (probe): what becomes of each draw of the in-between picture
-            static int on = -1;
-            if (on < 0) on = getenv("MSR_INTERP_DRAWS") != 0;
-            if (on) {
+            static int on = -1, at = -1;   // MSR_INTERP_DRAWS=N: only the Nth in-between picture (1: all)
+            if (on < 0) { on = getenv("MSR_INTERP_DRAWS") != 0; if (on) { at = atoi(getenv("MSR_INTERP_DRAWS")); if (at <= 1) at = -1; } }
+            if (on && (at < 0 || (int)interp_frames + 1 == at)) {
                 int m = g_match && k < g_set[g_pb].n ? g_match[k] : -9;
                 const u32* r = g_pica.reg;
-                msr_log("idraw %u: match %d depth %u hud %d verts %u entry %X tex %08X %ux%u blend %08X target %08X world %d one %d", k, m, r[0x107] & 1, k >= g_hud_from, r[0x228], r[0x2BA] & 0xFFFF,
-                        r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x101], r[0x11D] << 3, k < g_set[g_pb].n ? g_set[g_pb].s[k].world : -1, k < g_set[g_pb].n ? g_set[g_pb].s[k].one : -1);
+                msr_log("idraw %u: match %d depth %u hud %d verts %u entry %X tex %08X %ux%u blend %08X target %08X world %d one %d part %d averts %u", k, m, r[0x107] & 1, k >= g_hud_from, r[0x228], r[0x2BA] & 0xFFFF,
+                        r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x101], r[0x11D] << 3, k < g_set[g_pb].n ? g_set[g_pb].s[k].world : -1, k < g_set[g_pb].n ? g_set[g_pb].s[k].one : -1,
+                        m >= 0 && g_part ? g_part[k] : 0, m >= 0 ? g_set[g_pa].s[m].verts : 0);
                 if (m < 0 && k < g_set[g_pb].n) {   // why: the draws of A with its signature, and how far each is
                     char buf[900]; int q = 0; buf[0] = 0; unsigned na = 0;
                     for (unsigned t = 0; t < g_set[g_pa].n && q < 800; t++) if (g_set[g_pa].s[t].sig == g_set[g_pb].s[k].sig) { na++; q += snprintf(buf + q, sizeof buf - q, " A%u %.4f", t, snap_dist(&g_set[g_pa].s[t], &g_set[g_pb].s[k])); }
@@ -229,12 +231,17 @@ void interp_draw_pre(void) {
             }
         }
         if (!g_match || k >= g_set[g_pb].n || g_match[k] < 0) return;
+        {   // test: MSR_INTERP_SKIP=a,b,c,d leaves those draws as in B
+            static int sk[4] = {-2, -1, -1, -1};
+            if (sk[0] == -2) { sk[0] = -1; if (getenv("MSR_INTERP_SKIP")) sscanf(getenv("MSR_INTERP_SKIP"), "%d,%d,%d,%d", &sk[0], &sk[1], &sk[2], &sk[3]); }
+            for (int q = 0; q < 4; q++) if (sk[q] == (int)k) return;
+        }
         // without depth testing (the 2D interface: a timer digit is picked by a texture offset that
         // must jump, not slide) the draw stays as in B
         // (only the interface: the draws after the last one made with the world camera. Sprites in
         // the world are drawn without depth testing too: the foam beside W1-3's waterfalls fell 30
         // times a second next to water scrolling 60, user 11-19.)
-        if (!(g_pica.reg[0x107] & 1) && k >= g_hud_from) { interp_flat++; return; }
+        if (!(g_pica.reg[0x107] & 1) && (k >= g_hud_from || (interp_off & 32))) { interp_flat++; return; }
         const Snap* a = &g_set[g_pa].s[g_match[k]];
         float t = interp_t;
         memcpy(g_saved_f, g_pica.vs.f, sizeof g_saved_f);
@@ -274,7 +281,7 @@ void interp_draw_pre(void) {
         // so they moved 30 times a second; user 11-19). The shift of whole slots that leaves the
         // particles nearest to where they were is found, and each takes its partner from there;
         // one without a partner (new) stays as in B.
-        if (batch && interp_jump_on) {
+        if (batch && interp_jump_on && !(interp_off & 8)) {
             int n = (int)(g_pica.reg[0x228] / 6), na = (int)(a->verts / 6);
             if (n > 9) n = 9;
             if (na > 9) na = 9;
@@ -293,7 +300,7 @@ void interp_draw_pre(void) {
             }
             int bq = 2;
             for (int q = 0; q < 5; q++) if (q != 2 && eq[q] >= 2 && eq[q] > eq[2] && eq[q] * 2 > cnt[q] && (bq == 2 || eq[q] > eq[bq])) bq = q;
-            if (bq == 2) for (int q = 0; q < 5; q++) if (q != 2 && cnt[q] >= 2 && cnt[2] && eq[q] >= eq[2] && cost[q] * 2 < cost[2] && (bq == 2 || cost[q] < cost[bq])) bq = q;
+            if (bq == 2) for (int q = 0; q < 5; q++) if (q != 2 && cnt[q] >= 2 && cnt[2] && eq[q] * cnt[2] >= eq[2] * cnt[q] && cost[q] * (eq[q] >= eq[2] ? 2 : 8) < cost[2] && (bq == 2 || cost[q] < cost[bq])) bq = q;
             if (bq != 2) {
                 int sh = bq - 2;
                 interp_part_moved++;
@@ -315,13 +322,16 @@ void interp_draw_pre(void) {
                 // and it went no further than twice that
                 int same = 0;
                 float ld = sqrtf(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]);
-                for (int r = 1; r < 9 && i + r < 96 && !same; r++) {
+                // (only a particle's place:
+                // the register before the first particle, c5, went 1970 "the way"
+                // of the first particle's place and was blended, in the intro's light streaks)
+                for (int r = 1; r < 9 && i + r < 96 && !same && i >= 8 && (i - 8) % 9 == 0; r++) {
                     const float* v = &a->f[src[i + r]].x;
                     float lv = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
                     if (!(lv > 1e-3f) || lv - lv != 0 || ld > 2 * lv) continue;
                     if (fabsf(dv[0] * v[0] + dv[1] * v[1] + dv[2] * v[2]) >= 0.9f * ld * lv) same = 1;   // (either way: the foam's row is the way it came from, to stretch the sprite)
                 }
-                if (same) { interp_part_same++; continue; }
+                if (same && !(interp_off & 16)) { interp_part_same++; continue; }
             }
             far[i] = 1;
             {   // a particle's second row holds a stray value in x (anything: 0, 1, 3809.6) beside its
@@ -331,11 +341,16 @@ void interp_draw_pre(void) {
                 if (nfar == 1 && near) far[i] = 2;
             }
         }
+        // A particle whose place stays as in B is another particle than A's in that slot: all of
+        // its entry stays (its size and stretch were blended with the other's: the intro's light
+        // streaks changed shape for one picture every 21 frames).
+        if (batch) for (int i = 8; i + 8 < 96; i += 9) if (far[i] == 1) for (int r = 1; r < 9; r++) far[i + r] = 1;
         int part = g_part && g_part[k];
         for (int i = 0; i < 96; i++) {
             const float* x = &a->f[src[i]].x;
             float* o = &g_pica.vs.f[i].x;
-            if (part && !((a->used[i >> 5] >> (i & 31)) & 1)) continue;
+            if (part && !((a->used[src[i] >> 5] >> (src[i] & 31)) & 1)) continue;
+            if (far[i] == 1 && batch && i >= 8 && (i - 8) % 9) continue;   // a row of a particle that stays as in B
             if (!rot[i] && interp_jump_on) {
                 float big = 0, d = 0;
                 for (int c = 0; c < 4; c++) {
@@ -348,7 +363,7 @@ void interp_draw_pre(void) {
                     // a cell of a sheet: every step a whole number of sixteenths or of thirds
                     int cell = 1;
                     for (int c = 0; c < 4; c++) { float e = (o[c] - x[c]) * 48.f; if (fabsf(e - roundf(e)) > 0.01f) cell = 0; }
-                    if (cell) { interp_jumps++; JUMPLOG(0); { static int on = -1; if (on < 0) on = getenv("MSR_INTERP_DRAWS") != 0; if (on) msr_log("idraw %u:  cell row c%d kept (%.5g %.5g %.5g %.5g > %.5g %.5g %.5g %.5g)", k, i, x[0], x[1], x[2], x[3], o[0], o[1], o[2], o[3]); } continue; }
+                    if (cell || (interp_off & 2)) { interp_jumps++; JUMPLOG(0); { static int on = -1; if (on < 0) on = getenv("MSR_INTERP_DRAWS") != 0; if (on) msr_log("idraw %u:  cell row c%d kept (%.5g %.5g %.5g %.5g > %.5g %.5g %.5g %.5g)", k, i, x[0], x[1], x[2], x[3], o[0], o[1], o[2], o[3]); } continue; }
                     // else something that slides: a scrolling texture's shift (a waterfall's edge
                     // went a tenth of its picture a frame, and stepped 30 times a second beside the
                     // 60 of the water in the middle: W1-3's goal, user 11-19), a colour, a 2D turn.
@@ -387,14 +402,28 @@ void interp_draw_pre(void) {
         // rotation: coins and other spinning things turned 30 times a second while they moved 60
         // (user, 11-19). Past 140 degrees B's rotation still stays (a butterfly's wing going from
         // up to down has no halfway).
+        // (A particle taken from another slot keeps B's fourth value in its place row: a register
+        // number, which went 14 > 18.5 in the intro's light streaks when a streak was added: the
+        // streaks drawn as thin lines for one picture every 21 frames.)
+        // (And in any batch: 0 > 14 as a block's hit flash got its second particle, the title demo:
+        // a pale stretched rectangle for one picture. The registers before the first particle
+        // stay as well when the number of particles changed: c4 went 0 0 > 0.25 4 there.)
+        if (batch) {
+            for (int i = 8; i < 96; i += 9) g_pica.vs.f[i].w = g_saved_f[i].w;
+            if (a->verts != g_pica.reg[0x228]) for (int i = 4; i < 8; i++) g_pica.vs.f[i] = g_saved_f[i];
+        }
         for (int i = 0; i + 2 < 96; i++) {
             if (!rot[i]) continue;
-            const Vec4* ra = &a->f[i]; const Vec4* rb = &g_saved_f[i];
+            // (A's rows from where the main blend took them; rows A's draw did not read, in a batch
+            // that grew, are leftovers: the new streak's texture matrix was turned towards one.)
+            if (src[i + 1] != src[i] + 1 || src[i + 2] != src[i] + 2 || far[i] || far[i + 1] || far[i + 2]) { i += 2; continue; }
+            if (part && (!((a->used[src[i] >> 5] >> (src[i] & 31)) & 1) || !((a->used[src[i + 1] >> 5] >> (src[i + 1] & 31)) & 1) || !((a->used[src[i + 2] >> 5] >> (src[i + 2] & 31)) & 1))) { i += 2; continue; }
+            const Vec4* ra = &a->f[src[i]]; const Vec4* rb = &g_saved_f[i];
             float sa, sb;
             if (rot3(ra, &sa) && rot3(rb, &sb) && fabsf(sa - sb) <= 0.2f * sa) {
                 float md = 1;
                 for (int k = 0; k < 3; k++) { float dd = (ra[k].x * rb[k].x + ra[k].y * rb[k].y + ra[k].z * rb[k].z) / sqrtf(sa * sb); if (dd < md) md = dd; }
-                if (md < 0.966f) {
+                if (md < 0.966f && !(interp_off & 1)) {
                     Vec4* ro = &g_pica.vs.f[i];
                     if (md > -0.766f) {
                         float m[3][3], len[3];
@@ -431,6 +460,17 @@ void interp_draw_pre(void) {
         }
         g_swapped = 1;
         interp_matched++;
+        {   // MSR_INTERP_OUT=picture,draw (probe): what the draw's registers became
+            static int op = -2, od = -1;
+            if (op == -2) { op = -1; if (getenv("MSR_INTERP_OUT")) sscanf(getenv("MSR_INTERP_OUT"), "%d,%d", &op, &od); }
+            if (op >= 0 && (int)interp_frames + 1 == op && (int)k == od)
+                for (int i = 0; i < 96; i++) {
+                    const Vec4* x = &a->f[src[i]]; const Vec4* y = &g_saved_f[i]; const Vec4* o = &g_pica.vs.f[i];
+                    if (!memcmp(x, y, sizeof(Vec4)) && !memcmp(y, o, sizeof(Vec4))) continue;
+                    msr_log("iout %u c%d%s%s src c%d far %d rot %d: A(%.5g %.5g %.5g %.5g) B(%.5g %.5g %.5g %.5g) out(%.5g %.5g %.5g %.5g)", k, i, ((g_set[g_pb].s[k].used[i >> 5] >> (i & 31)) & 1) ? "u" : "",
+                            ((a->used[i >> 5] >> (i & 31)) & 1) ? "a" : "", src[i], far[i], rot[i], x->x, x->y, x->z, x->w, y->x, y->y, y->z, y->w, o->x, o->y, o->z, o->w);
+                }
+        }
         {   // MSR_INTERP_D=frame (probe): each draw's match and how far apart its uniforms are
             static int df = -2;
             if (df == -2) df = getenv("MSR_INTERP_D") ? atoi(getenv("MSR_INTERP_D")) : -1;
@@ -541,6 +581,7 @@ static float snap_dist1(const Snap* a, const Snap* b, const u32* ua, const u32* 
             for (int c = 0; c < 4; c++) {
                 float u = x[c], v = y[c];
                 if (u - u != 0 || v - v != 0) continue;   // NaN or infinite
+                if (fabsf(u) > 1e9f || fabsf(v) > 1e9f) continue;   // a stray value (6e27 beside a particle's life: its batch was "far" from itself and the next batch took its partner)
                 sd += fabsf(u - v); sm += fabsf(v);
             }
         }
@@ -653,6 +694,20 @@ static void match_sets(void) {
             }
             second[k] = s2;
         }
+        // Several draws of one kind that differ too little to tell apart (the intro's three light
+        // shafts, one model at three sizes in one place: the nearest of A was another shaft's, so
+        // one shaft changed size halfway and one stood still): when A and B have as many of the
+        // kind, the one in the same place in their order is taken if it is about as near.
+        if (best >= 0 && second[k] >= 0 && bd <= FAR) {
+            u64 sg = b->s[k].sig;
+            unsigned nb = 0, na = 0, ord = 0; int to = -1;
+            for (unsigned j = 0; j < b->n; j++) if (b->s[j].sig == sg) { if (j < k) ord++; nb++; }
+            for (unsigned j = 0; j < a->n; j++) if (a->s[j].sig == sg) { if (na == ord) to = (int)j; na++; }
+            if (na == nb && to >= 0 && to != best && (unsigned)to >= t0 && (unsigned)to <= k + WINDOW) {
+                float dd = snap_dist(&a->s[to], &b->s[k]);
+                if (dd <= FAR && dd <= 2 * bd + 0.005f) { best = to; bd = dd; dist[k] = bd; best_of[k] = best; }
+            }
+        }
         // A matrix row that turned far between the two frames (a butterfly's wing going from up to
         // down, 1-2's last area) blends to something flat or tiny halfway: the draw vanished in
         // every in-between picture.
@@ -693,7 +748,8 @@ static void match_sets(void) {
     {
         unsigned strict = 0;
         for (unsigned k = 0; k < b->n; k++) strict += g_match[k] >= 0;
-        if (b->n >= 8 && strict * 2 >= b->n)
+        if (interp_off & 4) strict = 0;
+        if (b->n >= 8 && strict * 2 >= b->n && !(interp_off & 64))
             for (unsigned k = 0; k < b->n; k++) {
                 int t = best_of[k];
                 if (g_match[k] >= 0 || t < 0 || own[t] >= 0 || !(dist[k] > FAR)) continue;
@@ -705,7 +761,7 @@ static void match_sets(void) {
         // in their registers: W1-3's waterfalls, whose foam stepped 30 times a second, user
         // 11-19). When A and B have the same number of draws of a signature, a draw still
         // without a partner takes the one in its place in that order, if it is free.
-        if (b->n >= 8 && strict * 2 >= b->n)
+        if (b->n >= 8 && strict * 2 >= b->n && !(interp_off & 128))
             for (unsigned k = 0; k < b->n; k++) {
                 if (g_match[k] >= 0 || b->s[k].one) continue;
                 u64 sg = b->s[k].sig;
@@ -724,24 +780,27 @@ static void match_sets(void) {
         // that number; only the registers A's draw read as well are blended (g_part).
         g_part = (unsigned char*)realloc(g_part, b->n ? b->n : 1);
         memset(g_part, 0, b->n ? b->n : 1);
-        if (b->n >= 8 && strict * 2 >= b->n)
+        if (b->n >= 8 && strict * 2 >= b->n && !(interp_off & 256))
             for (unsigned k = 0; k < b->n; k++) {
                 if (g_match[k] >= 0) continue;
+                // (The one in its place among the draws that are the same but for that number, when
+                // A and B have as many of them; else only the draw at its very index. The nearest
+                // free one within 4 places crossed batches over in the intro's storm, 30 effects at
+                // once: streaks blended with other streaks' particles.)
                 int t = -1;
-                for (int dlt = 0; dlt <= 4 && t < 0; dlt++)
-                    for (int sgn = -1; sgn <= 1 && t < 0; sgn += 2) {
-                        int j = (int)k + sgn * dlt;
-                        if (j < 0 || j >= (int)a->n || own[j] >= 0 || a->s[j].sig2 != b->s[k].sig2) continue;
-                        if (a->s[j].verts != b->s[k].verts) t = j;
-                    }
-                if (t < 0) continue;
+                u64 sg = b->s[k].sig2;
+                unsigned nb = 0, na = 0, ord = 0;
+                for (unsigned j = 0; j < b->n; j++) if (b->s[j].sig2 == sg) { if (j < k) ord++; nb++; }
+                for (unsigned j = 0; j < a->n; j++) if (a->s[j].sig2 == sg) { if (na == ord) t = (int)j; na++; }
+                if (na != nb) t = k < a->n && a->s[k].sig2 == sg ? (int)k : -1;
+                if (t < 0 || own[t] >= 0 || a->s[t].verts == b->s[k].verts) continue;
                 own[t] = (int)k; g_match[k] = t; g_part[k] = 1; interp_ord_paired++;
             }
         // And a draw whose first texture changed since A (a piranha plant's head as it opens its
         // mouth to spit: no draw of A had its signature in just those frames, so the head stood
         // in B's pose while the rest of the plant moved; user 11-19): the nearest free draw of A
         // (within 4 places) that is the same but for that texture.
-        if (b->n >= 8 && strict * 2 >= b->n)
+        if (b->n >= 8 && strict * 2 >= b->n && !(interp_off & 512))
             for (unsigned k = 0; k < b->n; k++) {
                 if (g_match[k] >= 0) continue;
                 int t = -1;
@@ -752,6 +811,9 @@ static void match_sets(void) {
                         t = j;
                     }
                 if (t < 0) continue;
+                // (a model, not a batch of particles, and near: in the intro's storm an effect's
+                // batch took another effect's, the same but for its picture)
+                if (b->s[k].batch || a->s[t].batch || !(snap_dist(&a->s[t], &b->s[k]) <= FAR)) continue;
                 own[t] = (int)k; g_match[k] = t; interp_ord_paired++;
             }
         // And a model that shows another of its shapes in B (the plant's head with its mouth
@@ -759,10 +821,17 @@ static void match_sets(void) {
         // B's pose for the picture in which it opened; user 11-19): the draw of A in the very
         // same place, when it is free, was drawn with the same program into the same target,
         // has no draw of its signature in B, and is near.
-        if (b->n >= 8 && strict * 2 >= b->n)
+        if (b->n >= 8 && strict * 2 >= b->n && !(interp_off & 1024))
             for (unsigned k = 0; k < b->n && k < a->n; k++) {
                 if (g_match[k] >= 0 || own[k] >= 0) continue;
                 if (a->s[k].prog != b->s[k].prog) continue;
+                // (and the draws before and after it are paired in their own places: when a draw
+                // came or went earlier in the frame, "the same place" is another object: the title
+                // demo's ground took a wall's partner and was black for a picture)
+                if ((k > 0 && g_match[k - 1] != (int)k - 1) || (k + 1 < b->n && g_match[k + 1] != (int)k + 1)) continue;
+                int isnew = 1;
+                for (unsigned q = 0; q < a->n && isnew; q++) isnew = a->s[q].sig != b->s[k].sig;
+                if (!isnew) continue;
                 int gone = 1;
                 for (unsigned q = 0; q < b->n && gone; q++) gone = b->s[q].sig != a->s[k].sig;
                 if (!gone || !(snap_dist(&a->s[k], &b->s[k]) <= FAR)) continue;   // (the plant's two heads: 0.003)
