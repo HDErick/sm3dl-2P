@@ -35,7 +35,7 @@
 #define MAX_OPS 512
 #define WINDOW 48
 
-typedef struct { u64 sig, sig2, sig3, prog; u32 used[3], own[3], dir[3]; int one, world; u32 verts; Vec4 f[96]; } Snap;
+typedef struct { u64 sig, sig2, sig3, prog; u32 used[3], own[3], dir[3]; int one, world, batch; u32 verts; Vec4 f[96]; } Snap;
 typedef struct { Snap* s; unsigned n; } SnapSet;
 typedef struct { u32 id, d[7]; } GxOp;
 typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb;   // hle_hid_gsp.c MsrFramebuffer
@@ -463,6 +463,7 @@ void interp_draw_pre(void) {
     if (s->n >= MAX_SNAP) { g_win_ok = 0; return; }
     s->s[s->n].sig = draw_sig();
     s->s[s->n].verts = g_pica.reg[0x228];
+    s->s[s->n].batch = g_pica.reg[0x228] % 6 == 0 && g_pica.reg[0x228] <= 96 && (g_pica.reg[0x2BA] & 0xFFFF) == 0;   // particles: six vertices each, the particle program
     {   // the same without the number of vertices: a batch of particles that gained or lost one
         const u32* r = g_pica.reg;
         u64 h = 0xCBF29CE484222325ull;
@@ -713,7 +714,8 @@ static void match_sets(void) {
                 for (unsigned j = 0; j < a->n; j++) if (a->s[j].sig == sg) { if (na == ord) t = (int)j; na++; }
                 if (na != nb) t = k < a->n && a->s[k].sig == sg ? (int)k : -1;   // (a batch came or went elsewhere: the draw in the very same place)
                 if (t < 0 || own[t] >= 0) continue;
-                if (!(snap_dist(&a->s[t], &b->s[k]) <= 1.0f)) continue;
+                // (a batch whatever its distance: 0.12 to 0.55 in the waterfall captures, and stray values make it anything; another draw only when near)
+                if (!b->s[k].batch && !(snap_dist(&a->s[t], &b->s[k]) <= FAR)) continue;
                 own[t] = (int)k; g_match[k] = t; interp_ord_paired++;
             }
         // And a batch that gained or lost a particle since A: its number of vertices changed, so
@@ -756,14 +758,14 @@ static void match_sets(void) {
         // open is another mesh with its own buffers, moved by the same bones: the head stood in
         // B's pose for the picture in which it opened; user 11-19): the draw of A in the very
         // same place, when it is free, was drawn with the same program into the same target,
-        // has no draw of its signature in B, and is no further off than any pair may be.
+        // has no draw of its signature in B, and is near.
         if (b->n >= 8 && strict * 2 >= b->n)
             for (unsigned k = 0; k < b->n && k < a->n; k++) {
                 if (g_match[k] >= 0 || own[k] >= 0) continue;
                 if (a->s[k].prog != b->s[k].prog) continue;
                 int gone = 1;
                 for (unsigned q = 0; q < b->n && gone; q++) gone = b->s[q].sig != a->s[k].sig;
-                if (!gone || !(snap_dist(&a->s[k], &b->s[k]) <= 1.0f)) continue;
+                if (!gone || !(snap_dist(&a->s[k], &b->s[k]) <= FAR)) continue;   // (the plant's two heads: 0.003)
                 own[k] = (int)k; g_match[k] = (int)k; interp_ord_paired++;
             }
     }
