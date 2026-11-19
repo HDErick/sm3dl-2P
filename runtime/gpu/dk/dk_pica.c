@@ -1669,7 +1669,20 @@ phase_c:
             if (wc == 5) ww = pica_wide_weight;
             // a narrow camera (a close view of one thing: the World map's item box item; the course
             // cameras' scale is 1 to 2): an item of the HUD, moved out with the 2D ring around it
-            if (wc < 0 && dkr_wide_corners) { float pica_draw_side_weight(int); float xs = g_pica.vs.f[87].x; if (xs > 5.f || xs < -5.f) ww = pica_draw_side_weight(indexed); }
+            // (a few draws per frame only. The binoculars zoomed in are a narrow camera too, with the
+            // whole course drawn through it: every draw had 48 vertices run on the CPU to place it,
+            // 230 us a draw, 14 pictures a second, and things near the sides were moved. User, 11-19.)
+            if (wc < 0 && dkr_wide_corners) {
+                float pica_draw_side_weight(int); float xs = g_pica.vs.f[87].x;
+                if (xs > 5.f || xs < -5.f) {
+                    extern unsigned msr_top_swaps(void);
+                    static unsigned nf = ~0u, ncur, nlast;
+                    unsigned sw = msr_top_swaps();   // (two swaps a frame, the second without draws)
+                    if (nf != sw) { if (sw - nf > 4) nlast = 0; else if (ncur) nlast = ncur; nf = sw; ncur = 0; }
+                    if (!interp_replaying) ncur++;
+                    if (ncur <= 12 && nlast <= 12) ww = pica_draw_side_weight(indexed);
+                }
+            }
             if (rec && !interp_replaying && rec->ok) { rec->wc = wc + 2; rec->ww = ww; }
         }
         if (wc < 0) { g_main_cam_draws++; wide_shift = ww * (float)H * (1.f / 32.f); }

@@ -972,3 +972,20 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   second with no late pictures in steady play. The two one-frame stalls of the run (probably the course
   restarting after a fall, 14 small reads) took 350 ms instead of 220 ms.
 - Not measured at 1020 MHz: the castle fire rooms, the binoculars, load times.
+
+## 2026-11-19: binoculars slowdown found and fixed
+
+- The user's session (W1-3 and the W1 castle binoculars): 14 pictures a second at full zoom, game
+  threads 90% busy, GPU nearly idle, at 2x as well as 2.5x. The receipt's per-draw line showed the
+  cause: "widescreen class" 232 us a draw (2.7 normally).
+- Cause: the widescreen rule for a narrow camera (projection x scale over 5: the World map's item
+  box item, moved out with its HUD ring) ran `pica_draw_side_weight` for every draw of that camera,
+  48 vertices through the vertex shader on the CPU. The binoculars zoomed in are a narrow camera
+  with the whole course drawn through it. Things near the picture's sides could be moved as well.
+- Fix (dk_pica.c): the rule only runs while that camera has at most 12 draws a frame (this frame
+  and the last).
+- Scripted check (W1-3 by world_swap "1 3 3", onto the pad, R held, panning): 60 pictures a second,
+  game threads 23-27% busy, widescreen class 9 us a draw.
+- Left: while panning fast at full zoom some in-between pictures are left out as scene changes
+  (11 in 5 s), each one a 33 ms step. Not heard by script: whether the music still restarts.
+- Fire rooms, goal pole, fire through walls: fine in the user's session.
