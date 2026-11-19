@@ -1148,3 +1148,11 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
 - Console: not run. At 04:40 the screen showed a USB file transfer tool this work did not start
   and a first test start was closed from outside after 5 s: the console was in use. Note: an empty
   title id is also what an applet-mode homebrew gives; the screen must be looked at as well.
+- Console, 06:52 to 07:00 (free again): W1-3 bursts at 48 s (run433) and 53.5 s (run435): 24
+  pictures each, every picture as far from its neighbours as the others (no picture stands out,
+  none equal to a neighbour), receipt 150/150 and 151/151 blended, 0 mostly unpaired, 0 equal to
+  their frame. Build installed on the dev SD (byte-checked), burst.txt back, save and settings
+  equal to the restore point.
+- Seen, not from this work (run434, and br19/br22 of the evening before): on the "TOO BAD!" screen
+  the in-between pictures are made but not shown (280 made, 114 shown), every second picture is the
+  one before. Open.
