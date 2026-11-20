@@ -1156,3 +1156,12 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
 - Seen, not from this work (run434, and br19/br22 of the evening before): on the "TOO BAD!" screen
   the in-between pictures are made but not shown (280 made, 114 shown), every second picture is the
   one before. Open.
+- Evening, the user's run436 (two right-stick bursts and a 30 s video, W1-3). Plant: one picture
+  of the burst (11 of 24, where the head turns back) has the shadow at about half the size of its
+  neighbours; no capture of that frame pair, not found. Waterfall "a slight glitch in the middle
+  about every 5 s": not in the burst's 24 pictures. The receipts show texture shifts that start
+  over after two pictures ((0 1 0 1.9661) > (0 1 0 0)); the slide rule only went through a wrap of
+  one and left those as in B (the water standing still for a picture every 2 s), and a wrap with
+  values over 2.5 was blended as a plain number (half a picture off). Now a row (unit axis, t)
+  whose t steps by nearly a whole number goes on through the wrap. Captures as before; W1-3 burst
+  at 48 s (run437) clean; installed. Whether this is the glitch the user saw: not confirmed.

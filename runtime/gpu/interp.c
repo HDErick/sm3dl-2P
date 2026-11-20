@@ -359,6 +359,20 @@ void interp_draw_pre(void) {
                     if (v > big) big = v;
                     if (e > d) d = e;
                 }
+                {   // a texture shift that started over after any whole number of pictures (the row
+                    // (0 1 0 t) or (1 0 0 t), t from 4.97 back to 0): the rule below only knows a
+                    // wrap of one, and a larger one was blended as a plain number (t 2.48: W1-3's
+                    // waterfall shifted by half its picture for one picture every 5 s, user 11-20).
+                    // It goes on through the wrap.
+                    float e = o[3] - x[3], n = roundf(e);
+                    int unit = 1;
+                    for (int c = 0; c < 3; c++) if (x[c] != o[c] || (x[c] != 0.f && fabsf(x[c]) != 1.f)) unit = 0;
+                    if (unit && !(interp_off & 2) && fabsf(e) > 0.5f && fabsf(e) < 64.f && fabsf(e - n) < 0.25f) {
+                        interp_slides++; JUMPLOG(2);
+                        o[3] = o[3] - (e - n) * (1.f - t);
+                        continue;
+                    }
+                }
                 if (big <= 2.5f && d >= 0.1f) {
                     // a cell of a sheet: every step a whole number of sixteenths or of thirds
                     int cell = 1;
