@@ -395,7 +395,11 @@ void interp_draw_pre(void) {
                     // It goes on through the wrap.
                     float e = o[3] - x[3], n = roundf(e);
                     int unit = 1;
-                    for (int c = 0; c < 3; c++) if (x[c] != o[c] || (x[c] != 0.f && fabsf(x[c]) != 1.f)) unit = 0;
+                    // (Any size along its one axis: the falls' third layer is (0 3 0 t), t from 2.95
+                    // back to 0 every 2 s with the other two. It was blended to 1.47 while those went
+                    // through: the falls' picture half off for one picture, caught on the console by
+                    // the flash catcher, user 11-21.)
+                    { int nz = 0; for (int c = 0; c < 3; c++) { if (x[c] != o[c]) unit = 0; if (x[c] != 0.f) nz++; } if (nz != 1) unit = 0; }
                     // (W1-3's waterfall, the sheet in its middle: t goes down a hundredth a frame and
                     // starts over one and a half higher every 150 frames; its picture looks the same
                     // half a picture on. Blended as a plain number it stood three quarters off for
@@ -405,7 +409,7 @@ void interp_draw_pre(void) {
                     // (Also when the row stands with two others as a rotation, as the waterfall's does:
                     // those were passed by here. Then only small values: an object's place row looks
                     // the same, and moves.)
-                    if (unit && rot[i] && (fabsf(x[3]) >= 16.f || fabsf(o[3]) >= 16.f)) unit = 0;
+                    if (unit && (fabsf(x[3]) >= 16.f || fabsf(o[3]) >= 16.f)) unit = 0;   // (in any row now: a sized object's place row looks the same)
                     if (unit && fabsf(e) >= 1.2f && fabsf(e) < 64.f && fabsf(e - roundf(e * 2.f) * 0.5f) < 0.12f) interp_wrap_event = 1;   // test: burst.txt's third number 2 records a burst from here
                     if (unit && !(interp_off & 2) && fabsf(e) > 0.5f && fabsf(e) < 64.f) {
                         int wrap = 1;

@@ -1215,3 +1215,16 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   others. The scratchpad's volume ran full once (16 GB of bursts); a restore's compare failed for
   that reason and was done again after making room: save, settings, burst.txt and the build as
   they should be.
+- The waterfall's flash, found (user's run451: catcher armed twice at the waterfall, five rings
+  kept, each with a picture whose falls stand at another place in their flow). The draws kept
+  with them: the falls (draws 29 and 30) have three texture rows starting over together every
+  2 s: c12 (0 1 0 t) by 1, c18 (0 1 0 t) by 2 and c15 (0 3 0 t) by 3. The first two went through
+  the wrap; c15 has a 3 on its axis, was no "unit" row and no value under 2.5, and was blended
+  to 1.47: half a picture off. The user's "every 5 seconds or so" was every 2.
+- Now: a row with one value on its axis, of any size, the same in both frames, whose fourth
+  value (under 16 in both) steps by more than a half: near a whole number or a half it goes on
+  through the wrap, else (not in a rotation) it stays as in B.
+- PC, the waterfall capture with the three restarts forced on draws 29 and 30: the in-between
+  picture is the same as without a restart (0 pixels differ); with the slide rules off 6544 differ.
+  Console: not seen there yet (no falls in view near the start; the flash catcher armed there with
+  the rules off kept nothing). Installed, burst.txt back to the user's "-1 24". Personal zip 0.9.31.
