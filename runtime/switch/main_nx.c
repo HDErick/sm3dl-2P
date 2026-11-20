@@ -370,6 +370,7 @@ static volatile unsigned g_vsync_count;   // the display's refreshes (vsync_thre
 // (1 at 60 pictures a second: 0 or 2 is a picture shown for no or two refreshes), and how long after a refresh it was handed over
 static unsigned g_step_hist[5], g_phase_n; static double g_phase_sum, g_phase_max, g_phase_min = 1e9;
 #define BURST_ROWS 480u
+static unsigned long long g_ring_armed; static int g_ring_most;
 static u8* g_ring; static unsigned g_ring_n; static int g_ring_pending; static unsigned short g_ring_grid[3][2400];
 static u8* g_burst; static volatile int g_burst_go; static int g_burst_n, g_burst_on, g_burst_want, g_burst_files;
 static char g_out_shot_tag[48];
@@ -906,7 +907,10 @@ static void present(void) {
         if (bst == 1 && (bl & 4)) {
             if (!g_ring) { g_ring = malloc((size_t)24 * BURST_ROWS * FB_W * 4); if (g_ring) interp_drawlog = 2; }
             if (g_ring && !g_out_shot && g_burst_files < 8) { g_out_shot = 1; g_burst_on = 2; }
-            if (g_burst_go) { g_burst_go = 0; if (!g_ring_pending && g_ring_n >= 24) { g_ring_pending = 1; msr_receipt("test: ring saved on the right stick"); } }
+            // (11-21: it went off on anything that moved, the camera most of all. Now the right stick
+            // arms it for 20 seconds: the user stands still and looks at the thing that flashes.)
+            if (g_burst_go) { g_burst_go = 0; if (msr_now_ns() > g_ring_armed) { g_ring_armed = msr_now_ns() + 20000000000ull; g_ring_most = 0; msr_receipt("test: flash catcher armed for 20 s at %.1f s", (msr_now_ns() - g_start_ns) / 1e9); } }
+            if (g_ring_armed && msr_now_ns() > g_ring_armed && !g_ring_pending) { g_ring_armed = 0; msr_receipt("test: flash catcher's 20 s over; the most cells that stood apart in a picture not kept: %d", g_ring_most); }
         } else
         if (bst == 1 && !g_burst_want && g_burst_files < 4 && !g_out_shot && (bt < 0 ? g_burst_go : (msr_now_ns() - g_start_ns) / 1e9 >= bt)) {
             if (!g_burst) g_burst = malloc((size_t)bn * BURST_ROWS * FB_W * 4);
@@ -1021,15 +1025,22 @@ static void present(void) {
                 { extern unsigned interp_frames; msr_receipt("test: ring of 24 output pictures saved (burst file %d; in-between pictures so far %u)", g_burst_files, interp_frames); }
                 g_ring_pending = 0; g_ring_n = 0; interp_drawlog = 2;
             }
-        } else if (g_ring_n >= 24 && (msr_now_ns() - g_start_ns) / 1e9 >= 45) {
+        } else if (g_ring_n >= 24 && g_ring_armed && msr_now_ns() <= g_ring_armed) {
             // the picture before the newest against the ones on both sides of it
             const unsigned short* v2 = g_ring_grid[(g_ring_n - 1) % 3]; const unsigned short* v1 = g_ring_grid[(g_ring_n - 2) % 3]; const unsigned short* v0 = g_ring_grid[(g_ring_n - 3) % 3];
-            int cells = 0, x0 = 80, x1 = 0, y0 = 30, y1 = 0;
+            // (11-21: things that move set it off, eight files gone before the user reached the
+            // waterfall. A cell counts when it stands apart by more than 40 and twice what its two
+            // neighbours differ by; nothing counts while a quarter of the picture is moving.)
+            int cells = 0, moving = 0, x0 = 80, x1 = 0, y0 = 30, y1 = 0;
             for (int c = 0; c < 2400; c++) {
                 int lo = v0[c] < v2[c] ? v0[c] : v2[c], hi = v0[c] > v2[c] ? v0[c] : v2[c];
-                if (v1[c] > hi + 40 || v1[c] + 40 < lo) { cells++; int x = c % 80, y = c / 80; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+                int m = 40 + 2 * (hi - lo);
+                if (hi - lo > 60) moving++;
+                if (v1[c] > hi + m || v1[c] + m < lo) { cells++; int x = c % 80, y = c / 80; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
             }
-            if (cells >= 40) {
+            if (moving >= 600) cells = 0;
+            if (cells < 36 && cells > g_ring_most) g_ring_most = cells;
+            if (cells >= 36) {
                 extern unsigned interp_frames;
                 g_ring_pending = 1;
                 msr_receipt("test: a picture stands apart from its neighbours in %d of 2400 cells (columns %d to %d, rows %d to %d from the bottom of the saved rows) at %.1f s, in-between pictures so far %u: ring kept", cells, x0, x1, y0, y1, (msr_now_ns() - g_start_ns) / 1e9, interp_frames);

@@ -1204,3 +1204,14 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   fourth number: MSR_INTERP_OFF's sum.
 - Installed with burst.txt "-1 24 4" for the user's next visit to the waterfall (theirs was
   "-1 24": scratchpad burst_user.txt). Personal zip 0.9.30.
+- The flash catcher as first made went off on anything that moved (the camera most of all): the
+  user's run446 had its eight files gone by 85 s, before the waterfall. Now the right stick arms it
+  for 20 s (the user stands still first); a cell must stand apart by 40 and twice what its
+  neighbours differ by. Console, standing 20 s armed at W1-3's start: nothing kept, 17 cells at
+  most. One real find among the false ones (run448, file 3): the picture in which Mario lands has
+  some of the landing smoke missing and Mario in another pose. Open.
+- Lost: the scratchpad copies of the first two of the eleven captures (u3, overwritten by a
+  download; not on the SD any more). The replay set is now run441's two (waterfall) and the nine
+  others. The scratchpad's volume ran full once (16 GB of bursts); a restore's compare failed for
+  that reason and was done again after making room: save, settings, burst.txt and the build as
+  they should be.
