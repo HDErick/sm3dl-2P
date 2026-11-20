@@ -1181,3 +1181,26 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   again); past 140 degrees B's stays. Console (run440, four bursts): the shadows change evenly
   (worst dip 32 pixels, was about 1000). Captures: c8 and c9 (plants) changed slightly, the rest
   as before. Installed; personal zip 0.9.29.
+
+## 2026-11-21 after midnight: the waterfall's flash, not yet found; a flash catcher
+
+- User: the plant's shadow is right; the middle of the waterfall still flashes about every 5 s
+  ("the animation being refreshed"). Run441: two bursts (nothing in their 24 pictures) and two
+  frame captures.
+- The captures, replayed with a test hook that moved one draw's texture row: the falls (draw 29,
+  rows c12 and c18, starting over every 2 s by 1 and by 2) come out the same picture through a
+  forced restart with the rule, and differ without it. Draw 3 (a 128x32 sheet, c12 going down a
+  hundredth a frame) has its row among three that pass as a rotation, so no slide rule saw it; but
+  moving its row changes no pixel of the PC picture. The rule now also takes such rows (values
+  under 16) and a restart by a half; whether that is the flash is not known.
+- Test tools on the Switch, burst.txt's third number (a sum) and fourth:
+  1 the draws of a burst's in-between pictures (interp_draws.txt, binary; scratchpad ilog.py);
+  2 a burst when a texture row starts over by 1.2 or more (after 45 s);
+  4 the flash catcher: every output picture into a ring of 24 (no cost seen: 60 pictures a second,
+    spread 0.3 ms), a picture that stands apart from both neighbours in 40 or more of 2400 cells is
+    saved with the 10 before and 13 after it (burst files, eight a run) and the draws of the last
+    15 to 36 in-between pictures; the right stick saves the ring as it is. The pause menu coming up
+    sets it off too.
+  fourth number: MSR_INTERP_OFF's sum.
+- Installed with burst.txt "-1 24 4" for the user's next visit to the waterfall (theirs was
+  "-1 24": scratchpad burst_user.txt). Personal zip 0.9.30.

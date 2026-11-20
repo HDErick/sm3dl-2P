@@ -370,6 +370,7 @@ static volatile unsigned g_vsync_count;   // the display's refreshes (vsync_thre
 // (1 at 60 pictures a second: 0 or 2 is a picture shown for no or two refreshes), and how long after a refresh it was handed over
 static unsigned g_step_hist[5], g_phase_n; static double g_phase_sum, g_phase_max, g_phase_min = 1e9;
 #define BURST_ROWS 480u
+static u8* g_ring; static unsigned g_ring_n; static int g_ring_pending; static unsigned short g_ring_grid[3][2400];
 static u8* g_burst; static volatile int g_burst_go; static int g_burst_n, g_burst_on, g_burst_want, g_burst_files;
 static char g_out_shot_tag[48];
 static char g_run_dir[128];
@@ -892,9 +893,21 @@ static void present(void) {
         // burst.raw in the run folder: from T seconds after the start, or, with T below 0, each time the
         // right stick is pressed in alone (burst.raw, burst1.raw, ... four a run). For looking at what
         // the display is given picture by picture (flicker, shimmer), which the console's 30 fps video hides.
-        static int bst = -1; static float bt; static int bn; static int bl;
+        static int bst = -1; static float bt; static int bn; static int bl; static int bo;
+        extern volatile int interp_wrap_event; extern int interp_off;
         extern int interp_drawlog; void interp_drawlog_open(const char* path); void interp_drawlog_note(const char* what, int n);
-        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { if (fscanf(f, "%f %d %d", &bt, &bn, &bl) >= 2 && bn > 0) { if (bl) { char p[300]; snprintf(p, sizeof p, "%s/interp_draws.txt", g_run_dir); interp_drawlog_open(p); } if (bn > 24) bn = 24; bst = 1; { extern int interp_stats; interp_stats = 1; } } fclose(f); } }
+        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { if (fscanf(f, "%f %d %d %d", &bt, &bn, &bl, &bo) >= 2 && bn > 0) { if (bo) interp_off = bo; if (bl) { char p[300]; snprintf(p, sizeof p, "%s/interp_draws.txt", g_run_dir); interp_drawlog_open(p); } if (bn > 24) bn = 24; bst = 1; { extern int interp_stats; interp_stats = 1; } } fclose(f); } }
+        // (third number 2 or 3: a burst each time a texture shift starts over in an unusual way; fourth: test switches, MSR_INTERP_OFF's sum)
+        if (bst == 1 && (bl & 2) && interp_wrap_event) { interp_wrap_event = 0; if (!g_burst_n && !g_burst_want && (msr_now_ns() - g_start_ns) / 1e9 >= 45) { g_burst_go = 1; msr_receipt("test: a texture shift started over: burst"); } }
+        // third number 4: the flash catcher. Every output picture goes into a ring of 24; a picture
+        // that stands apart from both its neighbours over an area (see ring_flash) is saved with the 11
+        // before and the 12 after it, and the draws of the last in-between pictures with them. The
+        // right stick saves the ring as it is.
+        if (bst == 1 && (bl & 4)) {
+            if (!g_ring) { g_ring = malloc((size_t)24 * BURST_ROWS * FB_W * 4); if (g_ring) interp_drawlog = 2; }
+            if (g_ring && !g_out_shot && g_burst_files < 8) { g_out_shot = 1; g_burst_on = 2; }
+            if (g_burst_go) { g_burst_go = 0; if (!g_ring_pending && g_ring_n >= 24) { g_ring_pending = 1; msr_receipt("test: ring saved on the right stick"); } }
+        } else
         if (bst == 1 && !g_burst_want && g_burst_files < 4 && !g_out_shot && (bt < 0 ? g_burst_go : (msr_now_ns() - g_start_ns) / 1e9 >= bt)) {
             if (!g_burst) g_burst = malloc((size_t)bn * BURST_ROWS * FB_W * 4);
             if (g_burst && g_burst_n < bn) { g_out_shot = 1; g_burst_on = 1; if (bl) { interp_drawlog = 1; interp_drawlog_note("burst picture asked", g_burst_n); } }
@@ -981,6 +994,48 @@ static void present(void) {
     mutexUnlock(&g_qlock);
     dkFenceWait(&done, -1);
     dkCmdBufClear(g_cmd);
+    if (g_out_shot == 2 && g_burst_on == 2) {
+        g_out_shot = 0; g_burst_on = 0;
+        const u32* src = (const u32*)dkMemBlockGetCpuAddr(g_out_mem);
+        armDCacheFlush((void*)src, FB_W * FB_H * 4);
+        const u32* rows = src + (FB_H - BURST_ROWS) / 2 * FB_W;
+        memcpy(g_ring + (size_t)(g_ring_n % 24) * BURST_ROWS * FB_W * 4, rows, BURST_ROWS * FB_W * 4);
+        // a grid of 80 by 30 cells, four samples of green each
+        unsigned short* gr = g_ring_grid[g_ring_n % 3];
+        for (int cy = 0; cy < 30; cy++) for (int cx = 0; cx < 80; cx++) {
+            const u32* q = rows + (cy * 16 + 4) * FB_W + cx * 16 + 4;
+            gr[cy * 80 + cx] = (unsigned short)(((q[0] >> 8) & 0xFF) + ((q[8] >> 8) & 0xFF) + ((q[8 * FB_W] >> 8) & 0xFF) + ((q[8 * FB_W + 8] >> 8) & 0xFF));
+        }
+        g_ring_n++;
+        if (g_ring_pending) {
+            if (++g_ring_pending > 12) {
+                extern int interp_drawlog; void interp_drawlog_flush(void);
+                interp_drawlog = 0;
+                char path[300];
+                if (g_burst_files) snprintf(path, sizeof path, "%s/burst%d.raw", g_run_dir, g_burst_files);
+                else snprintf(path, sizeof path, "%s/burst.raw", g_run_dir);
+                g_burst_files++;
+                FILE* f = fopen(path, "wb");
+                if (f) { for (int i = 0; i < 24; i++) fwrite(g_ring + (size_t)((g_ring_n + i) % 24) * BURST_ROWS * FB_W * 4, 1, (size_t)BURST_ROWS * FB_W * 4, f); fclose(f); }
+                interp_drawlog_flush();
+                { extern unsigned interp_frames; msr_receipt("test: ring of 24 output pictures saved (burst file %d; in-between pictures so far %u)", g_burst_files, interp_frames); }
+                g_ring_pending = 0; g_ring_n = 0; interp_drawlog = 2;
+            }
+        } else if (g_ring_n >= 24 && (msr_now_ns() - g_start_ns) / 1e9 >= 45) {
+            // the picture before the newest against the ones on both sides of it
+            const unsigned short* v2 = g_ring_grid[(g_ring_n - 1) % 3]; const unsigned short* v1 = g_ring_grid[(g_ring_n - 2) % 3]; const unsigned short* v0 = g_ring_grid[(g_ring_n - 3) % 3];
+            int cells = 0, x0 = 80, x1 = 0, y0 = 30, y1 = 0;
+            for (int c = 0; c < 2400; c++) {
+                int lo = v0[c] < v2[c] ? v0[c] : v2[c], hi = v0[c] > v2[c] ? v0[c] : v2[c];
+                if (v1[c] > hi + 40 || v1[c] + 40 < lo) { cells++; int x = c % 80, y = c / 80; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+            }
+            if (cells >= 40) {
+                extern unsigned interp_frames;
+                g_ring_pending = 1;
+                msr_receipt("test: a picture stands apart from its neighbours in %d of 2400 cells (columns %d to %d, rows %d to %d from the bottom of the saved rows) at %.1f s, in-between pictures so far %u: ring kept", cells, x0, x1, y0, y1, (msr_now_ns() - g_start_ns) / 1e9, interp_frames);
+            }
+        }
+    }
     if (g_out_shot == 2 && g_burst_on) {
         g_out_shot = 0; g_burst_on = 0;
         const u32* src = (const u32*)dkMemBlockGetCpuAddr(g_out_mem);

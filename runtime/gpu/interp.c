@@ -202,9 +202,21 @@ unsigned interp_rot_blends;    // rotations blended as rotations (they had turne
 int interp_stats;
 // test (burst.txt "T N 1" on the Switch): while a burst is recorded, every draw of the in-between
 // pictures with what its registers were in A, in B and became, in interp_draws.txt of the run folder
+volatile int interp_wrap_event;
 int interp_drawlog; static u8* g_ilog; static size_t g_ilog_n, g_ilog_cap; static char g_ilog_path[300];
 void interp_drawlog_open(const char* path) { if (!g_ilog) { g_ilog_cap = 48u << 20; g_ilog = malloc(g_ilog_cap); snprintf(g_ilog_path, sizeof g_ilog_path, "%s", path); } }
 static void ilog_put(const void* p, size_t n) { if (g_ilog && g_ilog_n + n <= g_ilog_cap) { memcpy(g_ilog + g_ilog_n, p, n); g_ilog_n += n; } }
+// ring mode (interp_drawlog 2, the flash catcher): the last 15 in-between pictures' draws are kept
+static void ilog_ring_picture(void) {
+    static u32 last = ~0u; static size_t pstart[32]; static unsigned pn;
+    if (interp_frames == last) return;
+    last = interp_frames; pstart[pn++ & 31] = g_ilog_n;
+    if (g_ilog_n > (30u << 20) && pn > 16) {
+        size_t cut = pstart[(pn - 15) & 31];
+        if (cut && cut < g_ilog_n) { memmove(g_ilog, g_ilog + cut, g_ilog_n - cut); g_ilog_n -= cut; for (int i = 0; i < 32; i++) pstart[i] = pstart[i] >= cut ? pstart[i] - cut : 0; }
+    }
+}
+void interp_drawlog_flush(void) { if (!g_ilog) return; FILE* f = fopen(g_ilog_path, "ab"); if (f) { u32 h[4] = { 0x474F4C49, 3, 0, interp_frames }; fwrite(g_ilog, 1, g_ilog_n, f); fwrite(h, 1, sizeof h, f); fclose(f); } g_ilog_n = 0; }
 void interp_drawlog_note(const char* what, int n) {   // a record of kind 2: a burst picture asked (n), or kind 3 and the file written: the burst's end
     if (!g_ilog) return;
     u32 h[4] = { 0x474F4C49, what[6] == 'e' ? 3u : 2u, (u32)n, interp_frames }; ilog_put(h, sizeof h);
@@ -230,9 +242,9 @@ void interp_draw_pre(void) {
             if ((on && (at < 0 || (int)interp_frames + 1 == at)) ) {
                 int m = g_match && k < g_set[g_pb].n ? g_match[k] : -9;
                 const u32* r = g_pica.reg;
-                ILOG("idraw %u: match %d depth %u hud %d verts %u entry %X tex %08X %ux%u blend %08X target %08X world %d one %d part %d averts %u", k, m, r[0x107] & 1, k >= g_hud_from, r[0x228], r[0x2BA] & 0xFFFF,
+                ILOG("idraw %u: match %d depth %u hud %d verts %u entry %X tex %08X %ux%u blend %08X target %08X world %d one %d part %d averts %u texparam %08X %08X", k, m, r[0x107] & 1, k >= g_hud_from, r[0x228], r[0x2BA] & 0xFFFF,
                         r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x101], r[0x11D] << 3, k < g_set[g_pb].n ? g_set[g_pb].s[k].world : -1, k < g_set[g_pb].n ? g_set[g_pb].s[k].one : -1,
-                        m >= 0 && g_part ? g_part[k] : 0, m >= 0 ? g_set[g_pa].s[m].verts : 0);
+                        m >= 0 && g_part ? g_part[k] : 0, m >= 0 ? g_set[g_pa].s[m].verts : 0, r[0x83], r[0x93]);
                 if (m < 0 && k < g_set[g_pb].n) {   // why: the draws of A with its signature, and how far each is
                     char buf[900]; int q = 0; buf[0] = 0; unsigned na = 0;
                     for (unsigned t = 0; t < g_set[g_pa].n && q < 800; t++) if (g_set[g_pa].s[t].sig == g_set[g_pb].s[k].sig) { na++; q += snprintf(buf + q, sizeof buf - q, " A%u %.4f", t, snap_dist(&g_set[g_pa].s[t], &g_set[g_pb].s[k])); }
@@ -375,14 +387,7 @@ void interp_draw_pre(void) {
             float* o = &g_pica.vs.f[i].x;
             if (part && !((a->used[src[i] >> 5] >> (src[i] & 31)) & 1)) continue;
             if (far[i] == 1 && batch && i >= 8 && (i - 8) % 9) continue;   // a row of a particle that stays as in B
-            if (!rot[i] && interp_jump_on) {
-                float big = 0, d = 0;
-                for (int c = 0; c < 4; c++) {
-                    float u = fabsf(x[c]), v = fabsf(o[c]), e = fabsf(o[c] - x[c]);
-                    if (u > big) big = u;
-                    if (v > big) big = v;
-                    if (e > d) d = e;
-                }
+            if (interp_jump_on)
                 {   // a texture shift that started over after any whole number of pictures (the row
                     // (0 1 0 t) or (1 0 0 t), t from 4.97 back to 0): the rule below only knows a
                     // wrap of one, and a larger one was blended as a plain number (t 2.48: W1-3's
@@ -391,11 +396,31 @@ void interp_draw_pre(void) {
                     float e = o[3] - x[3], n = roundf(e);
                     int unit = 1;
                     for (int c = 0; c < 3; c++) if (x[c] != o[c] || (x[c] != 0.f && fabsf(x[c]) != 1.f)) unit = 0;
-                    if (unit && !(interp_off & 2) && fabsf(e) > 0.5f && fabsf(e) < 64.f && fabsf(e - n) < 0.25f) {
-                        interp_slides++; JUMPLOG(2);
-                        o[3] = o[3] - (e - n) * (1.f - t);
-                        continue;
+                    // (W1-3's waterfall, the sheet in its middle: t goes down a hundredth a frame and
+                    // starts over one and a half higher every 150 frames; its picture looks the same
+                    // half a picture on. Blended as a plain number it stood three quarters off for
+                    // one picture: "the middle of the waterfall flashes every 5 seconds", user
+                    // 11-20. A whole number first, then a half; any other step this large has no
+                    // halfway and stays as in B.)
+                    // (Also when the row stands with two others as a rotation, as the waterfall's does:
+                    // those were passed by here. Then only small values: an object's place row looks
+                    // the same, and moves.)
+                    if (unit && rot[i] && (fabsf(x[3]) >= 16.f || fabsf(o[3]) >= 16.f)) unit = 0;
+                    if (unit && fabsf(e) >= 1.2f && fabsf(e) < 64.f && fabsf(e - roundf(e * 2.f) * 0.5f) < 0.12f) interp_wrap_event = 1;   // test: burst.txt's third number 2 records a burst from here
+                    if (unit && !(interp_off & 2) && fabsf(e) > 0.5f && fabsf(e) < 64.f) {
+                        int wrap = 1;
+                        if (fabsf(e - n) >= 0.25f) { n = roundf(e * 2.f) * 0.5f; if (fabsf(e - n) >= 0.12f) wrap = 0; }
+                        if (wrap) { interp_slides++; JUMPLOG(2); o[3] = o[3] - (e - n) * (1.f - t); continue; }
+                        if (!rot[i]) { interp_jumps++; JUMPLOG(1); continue; }
                     }
+                }
+            if (!rot[i] && interp_jump_on) {
+                float big = 0, d = 0;
+                for (int c = 0; c < 4; c++) {
+                    float u = fabsf(x[c]), v = fabsf(o[c]), e = fabsf(o[c] - x[c]);
+                    if (u > big) big = u;
+                    if (v > big) big = v;
+                    if (e > d) d = e;
                 }
                 if (big <= 2.5f && d >= 0.1f) {
                     // a cell of a sheet: every step a whole number of sixteenths or of thirds
@@ -544,6 +569,7 @@ void interp_draw_pre(void) {
             if (interp_drawlog && g_ilog) {   // kind 1: a draw: header, then src, far, rot, A's rows (by src), B's rows, the rows it became
                 const u32* r = g_pica.reg;
                 u32 h[12] = { 0x474F4C49, 1, interp_frames, k, (u32)g_match[k], r[0x105], r[0x107], r[0x228], r[0x2BA] & 0xFFFF, r[0x101], (u32)(g_part ? g_part[k] : 0), a->verts };
+                if (interp_drawlog == 2) ilog_ring_picture();
                 ilog_put(h, sizeof h); ilog_put(src, 96 * sizeof src[0]); ilog_put(far, 96 * sizeof far[0]); ilog_put(rot, 96 * sizeof rot[0]);
                 for (int i = 0; i < 96; i++) ilog_put(&a->f[src[i]], sizeof(Vec4));
                 ilog_put(g_saved_f, 96 * sizeof(Vec4)); ilog_put(g_pica.vs.f, 96 * sizeof(Vec4));
