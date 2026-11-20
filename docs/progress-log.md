@@ -1165,3 +1165,19 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   values over 2.5 was blended as a plain number (half a picture off). Now a row (unit axis, t)
   whose t steps by nearly a whole number goes on through the wrap. Captures as before; W1-3 burst
   at 48 s (run437) clean; installed. Whether this is the glitch the user saw: not confirmed.
+- Night (console free): the plant shadow found. Test tool: burst.txt "T N 1" keeps, for the
+  in-between pictures of a burst, every paired draw's rows in A, in B and as drawn (binary, in
+  memory, written at the burst's end as interp_draws.txt in the run folder; a text log of the same
+  slowed the in-between pictures so that every picture was shown twice). The console was steered
+  to the two piranha plants at W1-3's start (scratchpad play.sh: pause between steps, bursts by the
+  right stick).
+- Measured: in single in-between pictures the head's shadow is gone (dark pixels under a plant
+  4683 > 3759 > 4767). All shadow draws paired in place and blended exactly halfway; one of them
+  had its matrix turn 118 degrees in a frame (the head snapping round). That matrix is a rotation
+  with a size per axis (columns 30, 270, 100): its rows are no rotation's, the rotation pass
+  passed it by, and blended as plain numbers the volume collapsed halfway.
+- Now: three rows whose columns are square to each other, of the same lengths in A and B, turned
+  15 degrees or more, are blended as a rotation (columns made unit, blended, made square, sized
+  again); past 140 degrees B's stays. Console (run440, four bursts): the shadows change evenly
+  (worst dip 32 pixels, was about 1000). Captures: c8 and c9 (plants) changed slightly, the rest
+  as before. Installed; personal zip 0.9.29.

@@ -892,11 +892,13 @@ static void present(void) {
         // burst.raw in the run folder: from T seconds after the start, or, with T below 0, each time the
         // right stick is pressed in alone (burst.raw, burst1.raw, ... four a run). For looking at what
         // the display is given picture by picture (flicker, shimmer), which the console's 30 fps video hides.
-        static int bst = -1; static float bt; static int bn;
-        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { if (fscanf(f, "%f %d", &bt, &bn) == 2 && bn > 0) { if (bn > 24) bn = 24; bst = 1; { extern int interp_stats; interp_stats = 1; } } fclose(f); } }
+        static int bst = -1; static float bt; static int bn; static int bl;
+        extern int interp_drawlog; void interp_drawlog_open(const char* path); void interp_drawlog_note(const char* what, int n);
+        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { if (fscanf(f, "%f %d %d", &bt, &bn, &bl) >= 2 && bn > 0) { if (bl) { char p[300]; snprintf(p, sizeof p, "%s/interp_draws.txt", g_run_dir); interp_drawlog_open(p); } if (bn > 24) bn = 24; bst = 1; { extern int interp_stats; interp_stats = 1; } } fclose(f); } }
         if (bst == 1 && !g_burst_want && g_burst_files < 4 && !g_out_shot && (bt < 0 ? g_burst_go : (msr_now_ns() - g_start_ns) / 1e9 >= bt)) {
             if (!g_burst) g_burst = malloc((size_t)bn * BURST_ROWS * FB_W * 4);
-            if (g_burst && g_burst_n < bn) { g_out_shot = 1; g_burst_on = 1; }
+            if (g_burst && g_burst_n < bn) { g_out_shot = 1; g_burst_on = 1; if (bl) { interp_drawlog = 1; interp_drawlog_note("burst picture asked", g_burst_n); } }
+            else if (bl && interp_drawlog) { interp_drawlog = 0; interp_drawlog_note("burst end", bn); }
             else { g_burst_want = g_burst ? bn : 0; g_burst_go = 0; if (bt >= 0 || !g_burst) bst = 2; }
         }
     }

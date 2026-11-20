@@ -173,6 +173,19 @@ static void window_start(void) {
 
 static int turned(const Snap* a, const Snap* b, unsigned char* mask);
 static int rot3(const Vec4* m, float* s2);
+// three rows whose columns are square to each other, each of its own length (a rotation times a
+// size along each axis): the columns made of length one, and their lengths
+static int colrot3(const Vec4* m, float c[3][3], float len[3]) {
+    const float* r0 = &m[0].x; const float* r1 = &m[1].x; const float* r2 = &m[2].x;
+    for (int k = 0; k < 3; k++) {
+        c[k][0] = r0[k]; c[k][1] = r1[k]; c[k][2] = r2[k];
+        float l = sqrtf(c[k][0] * c[k][0] + c[k][1] * c[k][1] + c[k][2] * c[k][2]);
+        if (!(l > 1e-3f) || l - l != 0 || l > 1e6f) return 0;
+        len[k] = l; c[k][0] /= l; c[k][1] /= l; c[k][2] /= l;
+    }
+    for (int k = 0; k < 3; k++) { int j = (k + 1) % 3; if (fabsf(c[k][0] * c[j][0] + c[k][1] * c[j][1] + c[k][2] * c[j][2]) > 0.03f) return 0; }
+    return 1;
+}
 static float snap_dist(const Snap* a, const Snap* b);
 static int g_replay_cap;       // the probe is replaying a capture
 static unsigned char* g_part;   // per B draw: paired with a draw of another size, blend only what both read
@@ -187,6 +200,17 @@ unsigned interp_slides;        // small values that stepped a tenth or more and 
 unsigned interp_rot_blends;    // rotations blended as rotations (they had turned 15 degrees or more)
 // test (burst.txt on the Switch): which registers each rule took, with an example (A's row, B's row)
 int interp_stats;
+// test (burst.txt "T N 1" on the Switch): while a burst is recorded, every draw of the in-between
+// pictures with what its registers were in A, in B and became, in interp_draws.txt of the run folder
+int interp_drawlog; static u8* g_ilog; static size_t g_ilog_n, g_ilog_cap; static char g_ilog_path[300];
+void interp_drawlog_open(const char* path) { if (!g_ilog) { g_ilog_cap = 48u << 20; g_ilog = malloc(g_ilog_cap); snprintf(g_ilog_path, sizeof g_ilog_path, "%s", path); } }
+static void ilog_put(const void* p, size_t n) { if (g_ilog && g_ilog_n + n <= g_ilog_cap) { memcpy(g_ilog + g_ilog_n, p, n); g_ilog_n += n; } }
+void interp_drawlog_note(const char* what, int n) {   // a record of kind 2: a burst picture asked (n), or kind 3 and the file written: the burst's end
+    if (!g_ilog) return;
+    u32 h[4] = { 0x474F4C49, what[6] == 'e' ? 3u : 2u, (u32)n, interp_frames }; ilog_put(h, sizeof h);
+    if (what[6] == 'e') { FILE* f = fopen(g_ilog_path, "ab"); if (f) { fwrite(g_ilog, 1, g_ilog_n, f); fclose(f); } g_ilog_n = 0; }
+}
+#define ILOG(...) msr_log(__VA_ARGS__)
 unsigned interp_jump_reg[3][96];
 float interp_jump_ex[3][96][8];
 #define JUMPLOG(rl) do { if (interp_stats && ((g_set[g_pb].s[k].own[i >> 5] >> (i & 31)) & 1) && !interp_jump_reg[rl][i]++) { memcpy(interp_jump_ex[rl][i], x, 16); memcpy(interp_jump_ex[rl][i] + 4, o, 16); } } while (0)
@@ -203,20 +227,20 @@ void interp_draw_pre(void) {
         {   // MSR_INTERP_DRAWS (probe): what becomes of each draw of the in-between picture
             static int on = -1, at = -1;   // MSR_INTERP_DRAWS=N: only the Nth in-between picture (1: all)
             if (on < 0) { on = getenv("MSR_INTERP_DRAWS") != 0; if (on) { at = atoi(getenv("MSR_INTERP_DRAWS")); if (at <= 1) at = -1; } }
-            if (on && (at < 0 || (int)interp_frames + 1 == at)) {
+            if ((on && (at < 0 || (int)interp_frames + 1 == at)) ) {
                 int m = g_match && k < g_set[g_pb].n ? g_match[k] : -9;
                 const u32* r = g_pica.reg;
-                msr_log("idraw %u: match %d depth %u hud %d verts %u entry %X tex %08X %ux%u blend %08X target %08X world %d one %d part %d averts %u", k, m, r[0x107] & 1, k >= g_hud_from, r[0x228], r[0x2BA] & 0xFFFF,
+                ILOG("idraw %u: match %d depth %u hud %d verts %u entry %X tex %08X %ux%u blend %08X target %08X world %d one %d part %d averts %u", k, m, r[0x107] & 1, k >= g_hud_from, r[0x228], r[0x2BA] & 0xFFFF,
                         r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x101], r[0x11D] << 3, k < g_set[g_pb].n ? g_set[g_pb].s[k].world : -1, k < g_set[g_pb].n ? g_set[g_pb].s[k].one : -1,
                         m >= 0 && g_part ? g_part[k] : 0, m >= 0 ? g_set[g_pa].s[m].verts : 0);
                 if (m < 0 && k < g_set[g_pb].n) {   // why: the draws of A with its signature, and how far each is
                     char buf[900]; int q = 0; buf[0] = 0; unsigned na = 0;
                     for (unsigned t = 0; t < g_set[g_pa].n && q < 800; t++) if (g_set[g_pa].s[t].sig == g_set[g_pb].s[k].sig) { na++; q += snprintf(buf + q, sizeof buf - q, " A%u %.4f", t, snap_dist(&g_set[g_pa].s[t], &g_set[g_pb].s[k])); }
-                    msr_log("idraw %u:  unmatched; %u of A have its signature:%s", k, na, buf);
+                    ILOG("idraw %u:  unmatched; %u of A have its signature:%s", k, na, buf);
                     const Snap* b = &g_set[g_pb].s[k];
                     q = 0; buf[0] = 0;
                     for (int i = 0; i < 96 && q < 800; i++) if ((b->used[i >> 5] >> (i & 31)) & 1) q += snprintf(buf + q, sizeof buf - q, " c%d(%.5g %.5g %.5g %.5g)", i, b->f[i].x, b->f[i].y, b->f[i].z, b->f[i].w);
-                    msr_log("idraw %u:  reads:%s", k, buf);
+                    ILOG("idraw %u:  reads:%s", k, buf);
                 }
                 if (m >= 0) {
                     const Snap* a = &g_set[g_pa].s[m]; const Snap* b = &g_set[g_pb].s[k];
@@ -226,7 +250,7 @@ void interp_draw_pre(void) {
                         q += snprintf(buf + q, sizeof buf - q, " c%d%s(%.5g %.5g %.5g %.5g>%.5g %.5g %.5g %.5g)", i, ((b->used[i >> 5] >> (i & 31)) & 1) ? "u" : "", a->f[i].x, a->f[i].y, a->f[i].z, a->f[i].w,
                                       g_pica.vs.f[i].x, g_pica.vs.f[i].y, g_pica.vs.f[i].z, g_pica.vs.f[i].w);
                     }
-                    msr_log("idraw %u:  %s", k, buf);
+                    ILOG("idraw %u:  %s", k, buf);
                 }
             }
         }
@@ -377,7 +401,7 @@ void interp_draw_pre(void) {
                     // a cell of a sheet: every step a whole number of sixteenths or of thirds
                     int cell = 1;
                     for (int c = 0; c < 4; c++) { float e = (o[c] - x[c]) * 48.f; if (fabsf(e - roundf(e)) > 0.01f) cell = 0; }
-                    if (cell || (interp_off & 2)) { interp_jumps++; JUMPLOG(0); { static int on = -1; if (on < 0) on = getenv("MSR_INTERP_DRAWS") != 0; if (on) msr_log("idraw %u:  cell row c%d kept (%.5g %.5g %.5g %.5g > %.5g %.5g %.5g %.5g)", k, i, x[0], x[1], x[2], x[3], o[0], o[1], o[2], o[3]); } continue; }
+                    if (cell || (interp_off & 2)) { interp_jumps++; JUMPLOG(0); { static int on = -1; if (on < 0) on = getenv("MSR_INTERP_DRAWS") != 0; if (on) ILOG("idraw %u:  cell row c%d kept (%.5g %.5g %.5g %.5g > %.5g %.5g %.5g %.5g)", k, i, x[0], x[1], x[2], x[3], o[0], o[1], o[2], o[3]); } continue; }
                     // else something that slides: a scrolling texture's shift (a waterfall's edge
                     // went a tenth of its picture a frame, and stepped 30 times a second beside the
                     // 60 of the water in the middle: W1-3's goal, user 11-19), a colour, a 2D turn.
@@ -401,7 +425,7 @@ void interp_draw_pre(void) {
                     }
                     continue;
                 }
-                if (far[i]) { interp_jumps++; JUMPLOG(1); { static int on = -1; if (on < 0) on = getenv("MSR_INTERP_DRAWS") != 0; if (on) msr_log("idraw %u:  far row c%d kept (%.5g %.5g %.5g %.5g > %.5g %.5g %.5g %.5g)", k, i, x[0], x[1], x[2], x[3], o[0], o[1], o[2], o[3]); } continue; }
+                if (far[i]) { interp_jumps++; JUMPLOG(1); { static int on = -1; if (on < 0) on = getenv("MSR_INTERP_DRAWS") != 0; if (on) ILOG("idraw %u:  far row c%d kept (%.5g %.5g %.5g %.5g > %.5g %.5g %.5g %.5g)", k, i, x[0], x[1], x[2], x[3], o[0], o[1], o[2], o[3]); } continue; }
             }
             for (int c = 0; c < 4; c++) {
                 float y = o[c];
@@ -472,16 +496,64 @@ void interp_draw_pre(void) {
             }
             i += 2;
         }
+        // The same for a rotation with a size of its own along each axis (the columns square to
+        // each other, of three lengths: the shadow volume under a piranha plant's head, 30 by 270
+        // by 100). Its rows are not a rotation's, so it was blended as plain numbers, and when
+        // the head snapped round (118 degrees in a frame) the volume collapsed halfway: the head's
+        // shadow gone for one picture, a few times a second (W1-3, user 11-20).
+        for (int i = 0; i + 2 < 96 && !(interp_off & 1); i++) {
+            if (rot[i] || rot[i + 1] || rot[i + 2]) continue;
+            if (src[i + 1] != src[i] + 1 || src[i + 2] != src[i] + 2 || far[i] || far[i + 1] || far[i + 2]) continue;
+            if (part && (!((a->used[src[i] >> 5] >> (src[i] & 31)) & 1) || !((a->used[src[i + 1] >> 5] >> (src[i + 1] & 31)) & 1) || !((a->used[src[i + 2] >> 5] >> (src[i + 2] & 31)) & 1))) continue;
+            const Vec4* ra = &a->f[src[i]]; const Vec4* rb = &g_saved_f[i];
+            float ca[3][3], cb[3][3], la[3], lb[3];
+            if (!colrot3(ra, ca, la) || !colrot3(rb, cb, lb)) continue;
+            int same = 1; float md = 1;
+            for (int k = 0; k < 3; k++) {
+                if (fabsf(la[k] - lb[k]) > 0.2f * la[k]) same = 0;
+                float dd = ca[k][0] * cb[k][0] + ca[k][1] * cb[k][1] + ca[k][2] * cb[k][2];
+                if (dd < md) md = dd;
+            }
+            if (!same || md >= 0.966f) continue;
+            Vec4* ro = &g_pica.vs.f[i];
+            if (md > -0.766f) {
+                float e0[3], e1[3], e2[3], h[3], g[3];
+                for (int c = 0; c < 3; c++) { e0[c] = ca[0][c] + (cb[0][c] - ca[0][c]) * t; e1[c] = ca[1][c] + (cb[1][c] - ca[1][c]) * t; }
+                float l0 = sqrtf(e0[0] * e0[0] + e0[1] * e0[1] + e0[2] * e0[2]), l1 = sqrtf(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
+                if (!(l0 > 1e-6f) || !(l1 > 1e-6f)) continue;
+                for (int c = 0; c < 3; c++) { e0[c] /= l0; e1[c] /= l1; h[c] = e0[c] + e1[c]; g[c] = e0[c] - e1[c]; }
+                float lh = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]), lg = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+                if (!(lh > 1e-6f) || !(lg > 1e-6f)) continue;
+                for (int c = 0; c < 3; c++) { h[c] /= lh; g[c] /= lg; e0[c] = (h[c] + g[c]) * 0.70710678f; e1[c] = (h[c] - g[c]) * 0.70710678f; }
+                e2[0] = e0[1] * e1[2] - e0[2] * e1[1]; e2[1] = e0[2] * e1[0] - e0[0] * e1[2]; e2[2] = e0[0] * e1[1] - e0[1] * e1[0];
+                float hb = (cb[0][1] * cb[1][2] - cb[0][2] * cb[1][1]) * cb[2][0] + (cb[0][2] * cb[1][0] - cb[0][0] * cb[1][2]) * cb[2][1] + (cb[0][0] * cb[1][1] - cb[0][1] * cb[1][0]) * cb[2][2];
+                if (hb < 0) { e2[0] = -e2[0]; e2[1] = -e2[1]; e2[2] = -e2[2]; }
+                float s0 = la[0] + (lb[0] - la[0]) * t, s1 = la[1] + (lb[1] - la[1]) * t, s2 = la[2] + (lb[2] - la[2]) * t;
+                for (int r = 0; r < 3; r++) { ro[r].x = e0[r] * s0; ro[r].y = e1[r] * s1; ro[r].z = e2[r] * s2; }
+                interp_rot_blends++;
+            } else {
+                for (int r = 0; r < 3; r++) { ro[r].x = rb[r].x; ro[r].y = rb[r].y; ro[r].z = rb[r].z; }
+            }
+            i += 2;
+        }
         g_swapped = 1;
         interp_matched++;
         {   // MSR_INTERP_OUT=picture,draw (probe): what the draw's registers became
             static int op = -2, od = -1;
             if (op == -2) { op = -1; if (getenv("MSR_INTERP_OUT")) sscanf(getenv("MSR_INTERP_OUT"), "%d,%d", &op, &od); }
+            if (interp_drawlog && g_ilog) {   // kind 1: a draw: header, then src, far, rot, A's rows (by src), B's rows, the rows it became
+                const u32* r = g_pica.reg;
+                u32 h[12] = { 0x474F4C49, 1, interp_frames, k, (u32)g_match[k], r[0x105], r[0x107], r[0x228], r[0x2BA] & 0xFFFF, r[0x101], (u32)(g_part ? g_part[k] : 0), a->verts };
+                ilog_put(h, sizeof h); ilog_put(src, 96 * sizeof src[0]); ilog_put(far, 96 * sizeof far[0]); ilog_put(rot, 96 * sizeof rot[0]);
+                for (int i = 0; i < 96; i++) ilog_put(&a->f[src[i]], sizeof(Vec4));
+                ilog_put(g_saved_f, 96 * sizeof(Vec4)); ilog_put(g_pica.vs.f, 96 * sizeof(Vec4));
+                ilog_put(a->used, sizeof a->used); ilog_put(g_set[g_pb].s[k].used, sizeof a->used);
+            }
             if (op >= 0 && (int)interp_frames + 1 == op && (int)k == od)
                 for (int i = 0; i < 96; i++) {
                     const Vec4* x = &a->f[src[i]]; const Vec4* y = &g_saved_f[i]; const Vec4* o = &g_pica.vs.f[i];
                     if (!memcmp(x, y, sizeof(Vec4)) && !memcmp(y, o, sizeof(Vec4))) continue;
-                    msr_log("iout %u c%d%s%s src c%d far %d rot %d: A(%.5g %.5g %.5g %.5g) B(%.5g %.5g %.5g %.5g) out(%.5g %.5g %.5g %.5g)", k, i, ((g_set[g_pb].s[k].used[i >> 5] >> (i & 31)) & 1) ? "u" : "",
+                    ILOG("iout %u c%d%s%s src c%d far %d rot %d: A(%.5g %.5g %.5g %.5g) B(%.5g %.5g %.5g %.5g) out(%.5g %.5g %.5g %.5g)", k, i, ((g_set[g_pb].s[k].used[i >> 5] >> (i & 31)) & 1) ? "u" : "",
                             ((a->used[i >> 5] >> (i & 31)) & 1) ? "a" : "", src[i], far[i], rot[i], x->x, x->y, x->z, x->w, y->x, y->y, y->z, y->w, o->x, o->y, o->z, o->w);
                 }
         }
