@@ -1489,11 +1489,12 @@ static void input_poll(void) {
         HidAnalogStickState rs = padGetStickPos(&g_pad, 1);
         int ptr = g_set.layout == LAYOUT_TOP_ONLY && msr_now_ns() < g_ptr_until;
         float ax[2] = {rs.x / 32767.0f, rs.y / 32767.0f}, v[2] = {0, 0};
-        for (int k = 0; k < 2; k++) {   // x turns, y raises (up) or lowers the camera
+        for (int k = 0; k < 2; k++) {   // x turns, y lowers (up) or raises the camera (user 11-22: up/down the other way round)
             float a = fabsf(ax[k]);
             if (!g_menu_open && !ptr && g_set.cam && a > 0.2f) { v[k] = (a - 0.2f) / 0.8f; v[k] *= v[k]; if (v[k] > 1) v[k] = 1; if (ax[k] < 0) v[k] = -v[k]; }
             if (g_set.cam_inv) v[k] = -v[k];
         }
+        v[1] = -v[1];
         msr_cam_stick = v[0]; msr_cam_stick_y = v[1]; msr_cam_mode = g_set.cam;
     }
     // Item box (port menu, ZR by default): a tap on the bottom screen's item box, as a finger would,
