@@ -1228,3 +1228,29 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   picture is the same as without a restart (0 pixels differ); with the slide rules off 6544 differ.
   Console: not seen there yet (no falls in view near the start; the flash catcher armed there with
   the rules off kept nothing). Installed, burst.txt back to the user's "-1 24". Personal zip 0.9.31.
+
+## 2026-11-22 early morning: camera up/down, the bottom screen audit
+
+- User (console, d3d7211): waterfall now right, plant shadow right, no scrolling faults seen,
+  landing smoke fine.
+- Right stick camera: up and down the other way round at the user's request (main_nx.c, after
+  the menu's "Camera direction"); left and right as before.
+- User's standing goal: the port should never need the second screen; anything that does gets a
+  single-screen route. The game's touch layouts (LayoutData): ButtonItemStock (item box: ZR
+  already), ButtonLuigi (Mario/Luigi switch on the map, later in the game), CameraMenu (in-course
+  camera and gyro buttons: ChangeCamera, ChangeGyro), PhotoAlbumMenu (Toad house album: pages,
+  save to SD, back), ButtonBack, StreetPass screens, Cursor. Which of these also take buttons is
+  not known yet; each one without a button gets one (or a port-menu entry), the pointer stays as
+  the fallback.
+- "TOO BAD!" screen (in-between pictures made, about half shown): a PC run to reach it went to the
+  game's opening instead (that save starts a new game). Console runs 454 and 455 (W1-3, Mario
+  walked into the piranha plants until a life was lost): the five seconds holding the loss and
+  the "TOO BAD!" screen had 149/149 and 141/141 in-between pictures shown, 16.7 ms apart; the
+  only late picture is the game's own 220 ms frame at the course restart. The earlier "280 made,
+  114 shown" covered a 14 s stretch with a burst saved in it: saving a burst stalls the screen
+  output (1.4 s and 6.1 s in run455, "319 made, 93 shown") while the game goes on. Run455's two
+  bursts have no picture equal to its neighbour. Not a fault of the port; closed.
+- Camera, console run454: right stick up now lowers the camera (looking up toward the sky).
+- Build installed on the dev SD (byte-checked); the user's save had changed since the last
+  restore point and was taken as the new one before the tests; save, settings and burst.txt
+  equal to it after both runs. Personal zip 0.9.32.
