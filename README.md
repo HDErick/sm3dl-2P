@@ -31,7 +31,7 @@ with deko3d. You need your own copy of the game.
 | Sharp menus | In single-screen mode the bottom screen (file select, pause menu, dialogs) is shown from the 3D screen's large picture |
 | Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted; sensitivity Low by default, Medium, High = the 3DS's own scale; small turns under 2 degrees a second are ignored). The gyroscope's calibration values are a 3DS's (all zeros made the binoculars' view blank: not yet tried again on the console) |
 | Rumble | From the game's sounds, while you are playing (port menu): damage, a life lost, ground pounds, breaking blocks and boards, explosions, stomping several enemies in a row, kicked shells. A single stomp does not rumble (enemies' sounds are played another way) |
-| Camera | The right stick turns the course camera: left and right like the D-pad does, as far as the stick is tilted; up and down raise or lower it around Mario (up to 40 degrees). Let go and it eases back to the game's own view (port menu, Controls: on or off, direction reversible) |
+| Camera | The right stick turns the course camera: left and right like the D-pad does, as far as the stick is tilted; up and down move it around Mario (up to 40 degrees; stick up lowers the camera to look up, down raises it). Let go and it eases back to the game's own view (port menu, Controls: on or off, direction reversible) |
 | HOME menu | The game is suspended while away and continues as before |
 | Miis | With the system Mii Data archive supplied (Install, step 4) the game sets up Miis and the file select shows each file's Mii head (a file made without Mii data gets one of the game's premade Miis). The Mii library draws a Mii's face textures in the GPU's immediate mode, which the Switch renderer now draws too. Without the archive Miis are off and the "no Mii characters" notice is skipped |
 
@@ -103,7 +103,7 @@ memory layout is not).
    SM3DL-nx needs a 512 MiB memory window inside that game's address space; if it says it could not
    reserve it, open the homebrew menu through a different (full, 64-bit) game.
 
-Saves are kept in `sdmc:/switch/sm3dl/save/` (a copy goes to `save_backups/` at every start, the last five kept; the port menu's "Restore save backup" puts one back and closes SM3DL-nx), Mii files in `save_ext7/`, the StreetPass box in
+Photos the album saves to its SD card go to `sdmc:/switch/sm3dl/3ds_sd/DCIM/` (a JPEG and a 3D MPO each). Saves are kept in `sdmc:/switch/sm3dl/save/` (a copy goes to `save_backups/` at every start, the last five kept; the port menu's "Restore save backup" puts one back and closes SM3DL-nx), Mii files in `save_ext7/`, the StreetPass box in
 `save_cec/` (made when you choose Activate; nothing is ever exchanged with other consoles, it only
 keeps the game from asking again at every start).
 
@@ -123,7 +123,9 @@ shown.
 | Switch | Does |
 | --- | --- |
 | Hold minus (half a second) | Port menu, a see-through window over the dimmed game in the Switch's system font. Its pages: Display (layout, widescreen, corner HUD, resolution 1x to 3x (2.5x by default), smooth edges and textures, HD textures, frame rate 30 or 60), Performance (clocks, GPU sync), Controls (scheme, right stick camera, motion, rumble, button mapping), Cheats; and on the first page Restore save backup and Show FPS |
-| Right stick | Turns, raises and lowers the camera (when the pointer is not showing) |
+| Right stick | Turns the camera; up lowers it, down raises it (when the pointer is not showing) |
+| Left stick click | World map: Mario/Luigi (the bottom screen's button). File select: opens the screen of the file the cursor is on. Toad House photo album: Save to SD Card. (Touch-only buttons of the game; not with the right stick, that is the screenshot) |
+| X / Y | A file's screen (file select): Copy / Erase; the game asks before it does either |
 | ZR (3DS scheme), minus tap (Switch scheme) | Uses the item in the item box (a tap on it; works docked and with the bottom screen hidden; remappable) |
 | Right stick held in (half a second) | Single screen: shows or hides a pointer over the bottom screen (the World map's world tabs, any touch button); the right stick moves it, ZL touches; it goes away 5 s after the last use |
 | ZL | Single screen: touches where the pointer is |
