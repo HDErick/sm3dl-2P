@@ -1254,3 +1254,23 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
 - Build installed on the dev SD (byte-checked); the user's save had changed since the last
   restore point and was taken as the new one before the tests; save, settings and burst.txt
   equal to it after both runs. Personal zip 0.9.32.
+
+## 2026-11-22 (day): the bottom screen without the touch screen
+
+- Console run456 (side by side, to see the bottom screen): in a course it shows the item box
+  (ZR / minus already) and two arrow buttons that turn the camera (the right stick does that).
+  The pause menu and its "Return to course selection?" take A and B. The World map's bottom
+  screen: world tabs (a shortcut; walking off the map's edge goes to the next world, R does not
+  switch tabs), course info (display only), and later in the game the Mario/Luigi button.
+- The Mario/Luigi button is the one thing found that only a touch reaches: a left stick click on
+  its own (released without the right stick, so the screenshot combo is untouched) on the World
+  map now touches it (LayoutData/ButtonLuigi: 48x48 at 132,-72 from the centre, the bottom
+  screen's 292,190; the item box's layout gives 160,128 the same way, where the ZR tap works).
+  The map is told by its bottom screen (light strip at the top, a coloured panel, the light HUD
+  bar at the bottom; not any of the other kinds). Console run457 (single screen): in the course
+  "not the World map, nothing done", on the map "World map, Mario/Luigi button touched". The
+  change of character itself is not tested: Luigi is not open in any save here.
+- Not reached yet and not checked: the Toad House photo album (PhotoAlbumMenu: pages, save to
+  SD, back) and the StreetPass screens; the touch pointer (right stick held in) covers them.
+- Build on the dev SD (byte-checked), save, settings and burst.txt equal to the restore point.
+  Personal zip 0.9.33.

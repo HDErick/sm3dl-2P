@@ -310,6 +310,18 @@ static int bottom_kind(void) {
     return BK_NONE;
 }
 
+// The World map's bottom screen (any layout; console run456, side by side): the world tabs on a
+// light neutral strip at the top, the world's coloured panel, the light "Return to HOME Menu" bar
+// at the bottom. For the Mario/Luigi button (left stick click on the map).
+static int bottom_is_map(void) {
+    if (bottom_kind() != BK_NONE) return 0;
+    if (!is_light(bpx(8, 232)) || !is_light(bpx(160, 232)) || !is_light(bpx(300, 232))) return 0;
+    u32 t = bpx(160, 10); if (c_min(t) < 180 || c_max(t) - c_min(t) > 24) return 0;
+    static const int px[3][2] = {{8, 120}, {312, 120}, {160, 60}};
+    for (int k = 0; k < 3; k++) { u32 c = bpx(px[k][0], px[k][1]); if (c_max(c) - c_min(c) < 100) return 0; }
+    return 1;
+}
+
 // The pointer (single-screen mode): the right stick moves it over the bottom screen, which is shown
 // while it is in use; ZL touches there. Bottom-screen coordinates.
 static float g_ptr_x = 160, g_ptr_y = 120;
@@ -318,6 +330,7 @@ static unsigned long long g_ptr_until;   // shown until then (3 s after the stic
 int g_ptr_view;                          // the pointer is up (port_menu_layout shows the bottom screen)
 volatile int g_ptr_toggle;               // a right stick click asked to show or hide it (port_menu.c)
 static int g_kind;                       // what the bottom screen showed last (bottom_kind)
+static volatile int g_luigi_tap;         // a left stick click on the World map: touch the Mario/Luigi button
 
 // An LCD framebuffer is 240 pixels per column, columns left to right, each column bottom to top.
 static void convert_screen(int screen, u32* out, int flip) {
@@ -1439,6 +1452,20 @@ static void input_poll(void) {
         u64 held = padGetButtons(&g_pad);
         int both = (held & HidNpadButton_StickL) && (held & HidNpadButton_StickR);
         if ((held & HidNpadButton_StickR) && !(held & HidNpadButton_StickL)) g_burst_go = 1;   // (test: burst.txt "-1 N")
+        {   // left stick click on its own (released without the right stick) on the World map: a tap on
+            // the bottom screen's Mario/Luigi button (LayoutData/ButtonLuigi: 48x48 at 132,-72 from the
+            // centre), so the character can be changed without the touch screen
+            static int ls_down, ls_spoiled;
+            if (held & HidNpadButton_StickL) { if (!ls_down) { ls_down = 1; ls_spoiled = 0; } if (held & HidNpadButton_StickR) ls_spoiled = 1; }
+            else if (ls_down) {
+                ls_down = 0;
+                if (!ls_spoiled && !g_menu_open) {
+                    int map = bottom_is_map();
+                    msr_receipt("left stick click: %s", map ? "World map, Mario/Luigi button touched" : "not the World map, nothing done");
+                    if (map) g_luigi_tap = 1;
+                }
+            }
+        }
         if (both && !was && !g_out_shot) {
             snprintf(g_out_shot_tag, sizeof g_out_shot_tag, "p%03d", (int)((msr_now_ns() - g_start_ns) / 1000000000ull));
             g_out_shot = 1;
@@ -1499,6 +1526,12 @@ static void input_poll(void) {
     }
     // Item box (port menu, ZR by default): a tap on the bottom screen's item box, as a finger would,
     // so the stocked item can be used docked or with a layout that hides the bottom screen.
+    static int lt_frames;   // the Mario/Luigi button (left stick click on the World map, above)
+    if (g_luigi_tap && !g_menu_open && !lt_frames) { g_luigi_tap = 0; lt_frames = 1; }
+    if (lt_frames) {
+        msr_touch_down = 1; msr_touch_x = 292; msr_touch_y = 190;
+        if (++lt_frames > 6) lt_frames = 0;
+    }
     static int ib_frames;
     if (port_menu_beam_request() && !g_menu_open && !ib_frames) ib_frames = 1;
     if (ib_frames) {
