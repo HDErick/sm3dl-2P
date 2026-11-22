@@ -285,7 +285,7 @@ static void display_init(void) {
 // name's dark outline in the bar), the file select (light, the files' yellow buttons) and the
 // system-style dialogs (a light grey box over a darkened screen: Welcome, file created, StreetPass,
 // Mii notice, Return to course selection?).
-enum { BK_NONE, BK_HUD, BK_PAUSE, BK_FILES, BK_DIALOG };
+enum { BK_NONE, BK_HUD, BK_PAUSE, BK_FILES, BK_DIALOG, BK_INFO };   // BK_INFO: a file's own screen (Copy, Erase)
 static u32 bpx(int x, int y) { return g_upload[400 * 240 + (239 - y) * 320 + x]; }
 #define PR(c) ((int)((c) & 0xFF))
 #define PG(c) ((int)(((c) >> 8) & 0xFF))
@@ -306,6 +306,15 @@ static int bottom_kind(void) {
         if (d >= 15) return BK_PAUSE;
     }
     if (is_light(bpx(4, 4)) && is_orange(bpx(160, 60)) && is_orange(bpx(300, 60)) && is_orange(bpx(160, 127))) return BK_FILES;
+    if (is_light(bpx(4, 4)) && is_orange(bpx(300, 232))) {   // the file to copy over (run465): the source file's row is white
+        int orange = 0, ok = 1;
+        for (int k = 0; k < 3; k++) { u32 c = bpx(160, 60 + 64 * k); if (is_orange(c)) orange++; else if (!is_light(c)) ok = 0; }
+        if (ok && orange >= 2) return BK_FILES;
+    }
+    // a file's own screen (the file select's options button, console run463): Copy and Erase in an
+    // orange frame over a light sheet
+    if (is_orange(bpx(4, 4)) && is_orange(bpx(4, 120)) && is_orange(bpx(316, 120)) && is_light(bpx(160, 60)) &&
+        is_light(bpx(300, 60)) && is_light(bpx(160, 127)) && is_light(bpx(300, 150)) && is_light(bpx(200, 170))) return BK_INFO;
     if (is_grey(bpx(20, 100)) && is_grey(bpx(300, 100)) && is_grey(bpx(20, 150)) && is_grey(bpx(300, 150)) && c_max(bpx(1, 1)) < 190) return BK_DIALOG;
     return BK_NONE;
 }
@@ -322,6 +331,18 @@ static int bottom_is_map(void) {
     return 1;
 }
 
+// The file select: the file the cursor is on (its dark red corner brackets, 0 to 2; -1 on the back
+// button). Each file's options button (copy, erase) is at 24, 37 + 64 * row. Console run461.
+static int files_cursor_row(void) {
+    for (int k = 0; k < 3; k++) {
+        int n = 0;
+        for (int y = 12 + 64 * k; y < 28 + 64 * k; y++)
+            for (int x = 52; x < 68; x++) { u32 c = bpx(x, y); if (PR(c) > 70 && PR(c) < 170 && PG(c) < 60 && PB(c) < 60) n++; }
+        if (n >= 8) return k;
+    }
+    return -1;
+}
+
 // The pointer (single-screen mode): the right stick moves it over the bottom screen, which is shown
 // while it is in use; ZL touches there. Bottom-screen coordinates.
 static float g_ptr_x = 160, g_ptr_y = 120;
@@ -330,7 +351,8 @@ static unsigned long long g_ptr_until;   // shown until then (3 s after the stic
 int g_ptr_view;                          // the pointer is up (port_menu_layout shows the bottom screen)
 volatile int g_ptr_toggle;               // a right stick click asked to show or hide it (port_menu.c)
 static int g_kind;                       // what the bottom screen showed last (bottom_kind)
-static volatile int g_luigi_tap;         // a left stick click on the World map: touch the Mario/Luigi button
+static volatile int g_luigi_tap;         // a left stick click: touch the bottom screen's button at g_tap_x, g_tap_y
+static int g_tap_x, g_tap_y;              // (the Mario/Luigi button on the map, a file's options button)
 
 // An LCD framebuffer is 240 pixels per column, columns left to right, each column bottom to top.
 static void convert_screen(int screen, u32* out, int flip) {
@@ -742,14 +764,14 @@ static void present(void) {
             static unsigned sc_seen;
             if (msr_scene_changes != sc_seen) {
                 sc_seen = msr_scene_changes;
-                if (g_auto_bottom && g_kind != BK_FILES && g_kind != BK_DIALOG) {
+                if (g_auto_bottom && g_kind != BK_FILES && g_kind != BK_DIALOG && g_kind != BK_INFO) {
                     g_auto_bottom = 0; on_count = 0;
                     msr_receipt("single screen: scene change, file select or dialog gone, back to the top screen");
                 }
             }
         }
-        if (g_kind == BK_FILES || g_kind == BK_DIALOG) { off_count = 0; if (++on_count >= 3 && !g_auto_bottom) { g_auto_bottom = 1; msr_receipt("single screen: %s up, showing the bottom screen", g_kind == BK_FILES ? "file select" : "a dialog"); } }
-        else { on_count = 0; if (++off_count >= 10 && g_auto_bottom) { g_auto_bottom = 0; msr_receipt("single screen: file select or dialog gone, back to the top screen"); } }
+        if (g_kind == BK_FILES || g_kind == BK_DIALOG || g_kind == BK_INFO) { off_count = 0; if (++on_count >= 3 && !g_auto_bottom) { g_auto_bottom = 1; msr_receipt("single screen: %s up, showing the bottom screen", g_kind == BK_FILES ? "file select" : g_kind == BK_INFO ? "a file's screen" : "a dialog"); } }
+        else { on_count = 0; if (++off_count >= 30 && g_auto_bottom) { g_auto_bottom = 0; msr_receipt("single screen: file select or dialog gone, back to the top screen"); } }   // (30: the fades between a file's screen and its question took over 10, run466; a scene change still ends it at once)
         static int p_on, p_off;
         if (g_kind == BK_PAUSE) {
             p_off = 0;
@@ -1452,6 +1474,17 @@ static void input_poll(void) {
         u64 held = padGetButtons(&g_pad);
         int both = (held & HidNpadButton_StickL) && (held & HidNpadButton_StickR);
         if ((held & HidNpadButton_StickR) && !(held & HidNpadButton_StickL)) g_burst_go = 1;   // (test: burst.txt "-1 N")
+        {   // a file's own screen (Copy, Erase: touch only in the game): X touches Copy, Y Erase; the game
+            // asks before it does either
+            static u64 xy_was;
+            u64 xy = held & (HidNpadButton_X | HidNpadButton_Y), xy_new = xy & ~xy_was;
+            xy_was = xy;
+            if (xy_new && !g_menu_open && bottom_kind() == BK_INFO) {
+                int copy = (xy_new & HidNpadButton_X) != 0;
+                g_tap_x = copy ? 97 : 254; g_tap_y = 24; g_luigi_tap = 1;
+                msr_receipt("file screen: %s touched (%s)", copy ? "Copy" : "Erase", copy ? "X" : "Y");
+            }
+        }
         {   // left stick click on its own (released without the right stick) on the World map: a tap on
             // the bottom screen's Mario/Luigi button (LayoutData/ButtonLuigi: 48x48 at 132,-72 from the
             // centre), so the character can be changed without the touch screen
@@ -1460,9 +1493,12 @@ static void input_poll(void) {
             else if (ls_down) {
                 ls_down = 0;
                 if (!ls_spoiled && !g_menu_open) {
-                    int map = bottom_is_map();
-                    msr_receipt("left stick click: %s", map ? "World map, Mario/Luigi button touched" : "not the World map, nothing done");
-                    if (map) g_luigi_tap = 1;
+                    int row = -1;
+                    if (bottom_is_map()) { g_tap_x = 292; g_tap_y = 190; g_luigi_tap = 1; msr_receipt("left stick click: World map, Mario/Luigi button touched"); }
+                    else if (bottom_kind() == BK_FILES && (row = files_cursor_row()) >= 0) {
+                        g_tap_x = 24; g_tap_y = 37 + 64 * row; g_luigi_tap = 1;
+                        msr_receipt("left stick click: file select, file %c's options button touched", 'A' + row);
+                    } else msr_receipt("left stick click: nothing to touch here");
                 }
             }
         }
@@ -1529,7 +1565,7 @@ static void input_poll(void) {
     static int lt_frames;   // the Mario/Luigi button (left stick click on the World map, above)
     if (g_luigi_tap && !g_menu_open && !lt_frames) { g_luigi_tap = 0; lt_frames = 1; }
     if (lt_frames) {
-        msr_touch_down = 1; msr_touch_x = 292; msr_touch_y = 190;
+        msr_touch_down = 1; msr_touch_x = (u16)g_tap_x; msr_touch_y = (u16)g_tap_y;
         if (++lt_frames > 6) lt_frames = 0;
     }
     static int ib_frames;

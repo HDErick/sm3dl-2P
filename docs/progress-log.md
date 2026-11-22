@@ -1274,3 +1274,30 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   SD, back) and the StreetPass screens; the touch pointer (right stick held in) covers them.
 - Build on the dev SD (byte-checked), save, settings and burst.txt equal to the restore point.
   Personal zip 0.9.33.
+
+## 2026-11-22 (afternoon): every touch-only screen that can be reached
+
+- The game's own text (SystemMessage) names what takes a touch: the Mario/Luigi icon ("Tap ... on
+  the Touch Screen"), the world tabs ("to go back to worlds you've visited"), the stored item and
+  the P-Wing ("tap the Touch Screen": the item tap on ZR / minus covers both).
+- File select (console runs 460-467, side by side and single screen): A, D-pad, X, Y, L, R do not
+  reach a file's options button; on a file's own screen Copy and Erase take only a touch (A and the
+  D-pad do nothing there, B goes back). The questions after them ("Copy this file?", "Erase this
+  file?") and the choice of the file to copy over take the D-pad, A and B.
+- Now: a left stick click on the file select touches the options button of the file the cursor is
+  on (its dark red brackets; nothing on an empty file or the back button); on the file's screen X
+  touches Copy and Y Erase (the game still asks first). Single screen shows the file's screen
+  (new kind BK_INFO: orange frame, light sheet) and the list of files to copy over (the source
+  row is white) by themselves; it now waits 30 pictures instead of 10 before going back to the
+  top screen, as the fade between a file's screen and its question took longer and the top
+  screen came up for a moment (run466); a scene change still ends it at once. Run467: Erase and
+  Copy each up to their question and cancelled with B, the bottom screen shown throughout;
+  run468: the usual start into the course unchanged.
+- Binoculars: Zoom In/Out on the bottom screen, but R held zooms as well (11-19). World tabs: a
+  shortcut only; the start pipe and the map's edge lead between worlds. Pause menu, Game Over
+  menu, dialogs: buttons.
+- Not reached: the photo album (a Toad House in World 3; world_swap "3 1 3" swapped the table, 8
+  values, but the game still started the old course) and StreetPass (no other consoles to meet on
+  the Switch). The pointer (right stick held in) stays for them.
+- Build on the dev SD (byte-checked), save, settings and burst.txt equal to the restore point after
+  every run. Personal zip 0.9.34.
