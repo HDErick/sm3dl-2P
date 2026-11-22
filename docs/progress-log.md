@@ -1301,3 +1301,29 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   the Switch). The pointer (right stick held in) stays for them.
 - Build on the dev SD (byte-checked), save, settings and burst.txt equal to the restore point after
   every run. Personal zip 0.9.34.
+
+## 2026-11-22 (afternoon, 2): a finished save: Luigi, the photo album, the 3DS's SD card
+
+- The user gave a finished save found online (GameData.bin, same 18444-byte format; files B and C
+  at Special 8, five stars). Kept in the scratch folder only, used as the test save (play.sh
+  TSAVE); the user's own save restored and checked after every run.
+- Mario/Luigi: on the World map the L button sits where the layout put it (bottom screen 292,190);
+  a left stick click changed Mario to Luigi and the button to M (run469 side by side, run473/475
+  single screen).
+- Photo album (World 3's Toad House, walked to on the map): the pages turn with the D-pad; "Save
+  to SD Card" takes only a touch (A, X, Y, R do nothing). A left stick click on the album now
+  touches it (album told by its beige sheet, the white page number between the dark red arrows,
+  the yellow bar).
+- The save went to the 3DS's SD card (archive 9: the camera's phtcache.bin, then
+  DCIM/100NIN03/HNI_0001.JPG and .MPO), which the port refused (ERR_UNSUPPORTED; the receipt calls
+  every refused request "save data", nothing reached the save folder). Archive 9 is now a folder
+  3ds_sd next to the save folder: run472 "Saved to SD Card", a 400x240 JPEG of the album page
+  (EXIF Nintendo 3DS) and the 3D MPO. Single screen (run474): the message is shown, OK and back
+  work. The test photos were deleted from the console again.
+- Single screen: entering a course the bottom screen is all yellow with a light corner for a few
+  pictures, which the file select's rule took (run474, now logged with the colours it saw); both
+  file select rules now want the white margin left of the files. A finished file's screen has its
+  stars and the crown by the lives where the file-screen rule looked: two other light points
+  instead. Run475-478 (both saves): file select, a file's screen, Copy, the list to copy over and
+  back, all on the bottom screen in single screen; no false file select entering W3-2.
+- Build on the dev SD (byte-checked). Personal zip 0.9.35.

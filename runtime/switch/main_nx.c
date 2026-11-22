@@ -297,6 +297,7 @@ static int is_green(u32 c) { return PG(c) > 200 && PR(c) < 150 && PB(c) < 150; }
 static int is_yellow(u32 c) { return PR(c) > 215 && PG(c) > 170 && PG(c) < 240 && PB(c) < 70; }
 static int is_orange(u32 c) { return PR(c) > 215 && PG(c) > 140 && PG(c) < 235 && PB(c) < 70; }
 static int is_grey(u32 c) { return c_min(c) > 195 && c_max(c) < 236 && c_max(c) - c_min(c) < 12; }
+static int g_files_rule;   // which rule found the file select last (1 the list, 2 the list to copy over): the receipt
 static int bottom_kind(void) {
     if (is_green(bpx(4, 4)) && is_green(bpx(4, 30)) && is_green(bpx(316, 30)) &&
         is_light(bpx(8, 120)) && is_light(bpx(312, 120)) && is_light(bpx(20, 100))) return BK_HUD;
@@ -305,16 +306,19 @@ static int bottom_kind(void) {
         for (int y = 8; y < 34; y += 2) for (int x = 10; x < 90; x += 2) if (c_max(bpx(x, y)) < 70) d++;
         if (d >= 15) return BK_PAUSE;
     }
-    if (is_light(bpx(4, 4)) && is_orange(bpx(160, 60)) && is_orange(bpx(300, 60)) && is_orange(bpx(160, 127))) return BK_FILES;
-    if (is_light(bpx(4, 4)) && is_orange(bpx(300, 232))) {   // the file to copy over (run465): the source file's row is white
+    // (both: the white margin left of the files as well; entering a course the bottom screen is all
+    // yellow with a light corner for a few pictures, which the list's first rule took, run474)
+    int margin = is_light(bpx(4, 60)) && is_light(bpx(4, 120));
+    if (margin && is_light(bpx(4, 4)) && is_orange(bpx(160, 60)) && is_orange(bpx(300, 60)) && is_orange(bpx(160, 127))) { g_files_rule = 1; return BK_FILES; }
+    if (margin && is_light(bpx(4, 4)) && is_orange(bpx(300, 232))) {   // the file to copy over (run465): the source file's row is white
         int orange = 0, ok = 1;
         for (int k = 0; k < 3; k++) { u32 c = bpx(160, 60 + 64 * k); if (is_orange(c)) orange++; else if (!is_light(c)) ok = 0; }
-        if (ok && orange >= 2) return BK_FILES;
+        if (ok && orange >= 2) { g_files_rule = 2; return BK_FILES; }
     }
     // a file's own screen (the file select's options button, console run463): Copy and Erase in an
     // orange frame over a light sheet
     if (is_orange(bpx(4, 4)) && is_orange(bpx(4, 120)) && is_orange(bpx(316, 120)) && is_light(bpx(160, 60)) &&
-        is_light(bpx(300, 60)) && is_light(bpx(160, 127)) && is_light(bpx(300, 150)) && is_light(bpx(200, 170))) return BK_INFO;
+        is_light(bpx(300, 60)) && is_light(bpx(160, 127)) && is_light(bpx(150, 100)) && is_light(bpx(150, 150))) return BK_INFO;   // (not near the counts: a finished file's crown and stars reach further, run476)
     if (is_grey(bpx(20, 100)) && is_grey(bpx(300, 100)) && is_grey(bpx(20, 150)) && is_grey(bpx(300, 150)) && c_max(bpx(1, 1)) < 190) return BK_DIALOG;
     return BK_NONE;
 }
@@ -341,6 +345,17 @@ static int files_cursor_row(void) {
         if (n >= 8) return k;
     }
     return -1;
+}
+
+// The Toad House photo album (World 3; console run469 with a finished save): a light beige sheet,
+// the page number in white between two yellow arrow buttons (their dark red arrows), "Save to SD
+// Card" across the bottom. The pages turn with the D-pad; the save button takes only a touch.
+static int bottom_is_album(void) {
+    static const int lt[6][2] = {{8, 8}, {312, 8}, {160, 60}, {8, 150}, {312, 150}, {160, 106}};
+    for (int k = 0; k < 6; k++) if (!is_light(bpx(lt[k][0], lt[k][1]))) return 0;
+    static const int dr[2][2] = {{85, 106}, {233, 106}};
+    for (int k = 0; k < 2; k++) { u32 c = bpx(dr[k][0], dr[k][1]); if (!(PR(c) > 70 && PR(c) < 170 && PG(c) < 60 && PB(c) < 60)) return 0; }
+    return is_yellow(bpx(300, 214));
 }
 
 // The pointer (single-screen mode): the right stick moves it over the bottom screen, which is shown
@@ -770,7 +785,8 @@ static void present(void) {
                 }
             }
         }
-        if (g_kind == BK_FILES || g_kind == BK_DIALOG || g_kind == BK_INFO) { off_count = 0; if (++on_count >= 3 && !g_auto_bottom) { g_auto_bottom = 1; msr_receipt("single screen: %s up, showing the bottom screen", g_kind == BK_FILES ? "file select" : g_kind == BK_INFO ? "a file's screen" : "a dialog"); } }
+        if (g_kind == BK_FILES || g_kind == BK_DIALOG || g_kind == BK_INFO) { off_count = 0; if (++on_count >= 3 && !g_auto_bottom) { g_auto_bottom = 1; msr_receipt("single screen: %s up, showing the bottom screen (rule %d; %06X %06X %06X %06X %06X %06X)", g_kind == BK_FILES ? "file select" : g_kind == BK_INFO ? "a file's screen" : "a dialog", g_kind == BK_FILES ? g_files_rule : 0,
+                                                                                bpx(4, 4) & 0xFFFFFF, bpx(160, 60) & 0xFFFFFF, bpx(300, 60) & 0xFFFFFF, bpx(160, 124) & 0xFFFFFF, bpx(160, 188) & 0xFFFFFF, bpx(300, 232) & 0xFFFFFF); } }
         else { on_count = 0; if (++off_count >= 30 && g_auto_bottom) { g_auto_bottom = 0; msr_receipt("single screen: file select or dialog gone, back to the top screen"); } }   // (30: the fades between a file's screen and its question took over 10, run466; a scene change still ends it at once)
         static int p_on, p_off;
         if (g_kind == BK_PAUSE) {
@@ -1495,6 +1511,7 @@ static void input_poll(void) {
                 if (!ls_spoiled && !g_menu_open) {
                     int row = -1;
                     if (bottom_is_map()) { g_tap_x = 292; g_tap_y = 190; g_luigi_tap = 1; msr_receipt("left stick click: World map, Mario/Luigi button touched"); }
+                    else if (bottom_is_album()) { g_tap_x = 185; g_tap_y = 214; g_luigi_tap = 1; msr_receipt("left stick click: photo album, Save to SD Card touched"); }
                     else if (bottom_kind() == BK_FILES && (row = files_cursor_row()) >= 0) {
                         g_tap_x = 24; g_tap_y = 37 + 64 * row; g_luigi_tap = 1;
                         msr_receipt("left stick click: file select, file %c's options button touched", 'A' + row);

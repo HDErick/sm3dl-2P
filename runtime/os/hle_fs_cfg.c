@@ -129,6 +129,15 @@ static int select_root(u32 archive) {
         make_dir(g_root);
         return 1;
     }
+    if (archive == 9) {   // the 3DS's SD card (the photo album's "Save to SD Card": DCIM, the camera's
+                          // phtcache.bin): a folder 3ds_sd next to the save folder
+        snprintf(g_root, sizeof g_root, "%s", msr_save_dir);
+        char* sl = strrchr(g_root, '/');
+        if (sl) snprintf(sl, sizeof g_root - (size_t)(sl - g_root), "/3ds_sd");
+        else snprintf(g_root, sizeof g_root, "3ds_sd");
+        make_dir(g_root);
+        return 1;
+    }
     return 0;
 }
 
