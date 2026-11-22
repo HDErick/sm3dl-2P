@@ -1327,3 +1327,26 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   instead. Run475-478 (both saves): file select, a file's screen, Copy, the list to copy over and
   back, all on the bottom screen in single screen; no false file select entering W3-2.
 - Build on the dev SD (byte-checked). Personal zip 0.9.35.
+
+## 2026-11-22 (evening): the black-screen hang after many course starts (thread slots)
+
+- Course sweep with the finished save (scratch sweep.sh: walk the map, enter, ~20 s of dash and
+  jumps, three screenshots, back to the map; the receipt split per course by a left stick click):
+  World 2-1 to 2-4 at 30/60 with no faults; then on World 2's airship both screens went black and
+  stayed so (game threads 5% busy, five draws a frame, silent), also in an earlier run after a
+  course exit.
+- Reproduced (run483, run484): left on the airship Mario dies at the first burner by himself; at
+  the 11th death the restart never came. The receipt at quit now lists every game thread and what
+  it waits on (sched_summary), and quit_dump.txt in the game folder (test only, "address words"
+  lines) adds words of game memory. The main thread waited in its VSync loop (0x223C1C, counters
+  at 0x41CFA0+0x154/0x158, the GSP interrupt dispatcher at 0x41D1B0 still counting); 20 threads
+  "ended": the game starts a loader thread (0x1073B8) at every course start and restart, and the
+  scheduler never gave an ended thread's slot back (32 slots). The 33rd thread could not start and
+  the game waited for it forever. Every ended thread's host thread (8 MB stack) also stayed parked.
+- Fix (os/sched.c): an ended thread hands the baton on and its host thread exits; creating a
+  thread first frees the slots of exited ones (a handle of such a thread still reads as ended). A
+  receipt line if no slot is free. Console run485: 42 deaths in a row on the airship (lives 95 to
+  53), 60 loader threads created, no hang.
+- Anyone playing long enough (about 30 course starts, restarts and exits in one session) would have
+  met this.
+- Build on the dev SD (byte-checked). Personal zip 0.9.36.

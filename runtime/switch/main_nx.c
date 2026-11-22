@@ -2072,6 +2072,22 @@ int main(int argc, char** argv) {
         g_audio_quit = 1;
         if (g_audio_started) { pthread_join(g_audio_th, 0); audoutStopAudioOut(); audoutExit(); }
         msr_receipt("quit: game %s, audio stopped", sched_parked ? "held" : "did not hold within 1 s");
+        { void sched_summary(void); if (sched_parked) sched_summary(); }   // what each game thread waits on (a hang at a scene change, 11-22)
+        if (sched_parked) {   // test: quit_dump.txt in the game folder, lines "address words" (hex, decimal): those words of game memory
+            FILE* qf = fopen(DIR "/quit_dump.txt", "r");
+            if (qf) {
+                unsigned a, n;
+                while (fscanf(qf, "%x %u", &a, &n) == 2) {
+                    if (n > 64) n = 64;
+                    for (unsigned k = 0; k < n; k += 8) {
+                        char line[160]; int o = snprintf(line, sizeof line, "quit dump %08X:", a + 4 * k);
+                        for (unsigned j = k; j < n && j < k + 8; j++) o += snprintf(line + o, sizeof line - o, " %08X", rd32(a + 4 * j));
+                        msr_receipt("%s", line);
+                    }
+                }
+                fclose(qf);
+            }
+        }
         rec_write(g_run_dir);
         vsync_stop();
         if (sched_parked) {   // every game thread ends, so none is left to wake into the unloaded NRO

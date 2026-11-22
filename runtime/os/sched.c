@@ -36,6 +36,7 @@ typedef struct GThread {
     u64 deadline;            // virtual ns, 0 = none
     u32 wake_result;
     int wake_index;
+    int exited;              // T_DEAD and its host thread has gone: the slot can be taken again
 } GThread;
 
 static GThread g_threads[MAX_THREADS];
@@ -351,6 +352,11 @@ void sched_switch(void) {
         g_switches++;
         g_cur = next;
         pthread_cond_signal(&next->cv);
+        if (me->state == T_DEAD) {   // an ended thread lets go for good (its slot is taken again by sched_create_thread)
+            me->exited = 1;
+            pthread_mutex_unlock(&g_baton);
+            pthread_exit(0);
+        }
         while (g_cur != me) { pthread_cond_wait(&me->cv, &g_baton); if (sched_quit) quit_here(); }
         if (me->state == T_READY) return;
     }
@@ -396,8 +402,15 @@ size_t sched_thread_stack = 8u << 20;
 
 u32 sched_create_thread(Cpu* c, u32 prio, u32 entry, u32 arg, u32 stack_top, s32 core) {
     int k;
+    // ended threads give their slots back (SM3DL starts a loader thread at every course start and
+    // restart: with the 32 slots kept by ended threads the 33rd could not start and the game waited
+    // for it on a black screen, 11-22; a handle of such a thread still reads as ended)
+    for (k = 1; k < MAX_THREADS; k++) {
+        GThread* d = &g_threads[k];
+        if (d->state == T_DEAD && d->exited) { pthread_join(d->host, 0); pthread_cond_destroy(&d->cv); d->state = T_FREE; }
+    }
     for (k = 1; k < MAX_THREADS; k++) if (g_threads[k].state == T_FREE) break;
-    if (k == MAX_THREADS) return 0;
+    if (k == MAX_THREADS) { msr_receipt("thread: no free slot for a new thread (%d in use)", MAX_THREADS); return 0; }
     GThread* t = &g_threads[k];
     memset(t, 0, sizeof *t);
     t->index = k;
