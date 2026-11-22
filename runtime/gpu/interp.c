@@ -35,7 +35,7 @@
 #define MAX_OPS 512
 #define WINDOW 48
 
-typedef struct { u64 sig, sig2, sig3, prog; u32 used[3], own[3], dir[3]; int one, world, batch; u32 verts; Vec4 f[96]; } Snap;
+typedef struct { u64 sig, sig2, sig3, prog; u32 used[3], own[3], dir[3]; int one, world, batch; u32 verts; Vec4 f[96]; unsigned char ok[96]; } Snap;   // ok: per register, the components that count in a distance (match_sets)
 typedef struct { Snap* s; unsigned n; } SnapSet;
 typedef struct { u32 id, d[7]; } GxOp;
 typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb;   // hle_hid_gsp.c MsrFramebuffer
@@ -693,13 +693,14 @@ static float snap_dist1(const Snap* a, const Snap* b, const u32* ua, const u32* 
         while (m) {
             int r = w * 32 + __builtin_ctz(m);
             m &= m - 1;
+            // only components finite and not stray in both (NaN, infinite, or a stray value: 6e27 beside
+            // a particle's life, its batch was "far" from itself and the next batch took its partner);
+            // which ones, worked out once a draw (Snap.ok), the sums in the same order as before
+            unsigned ok = a->ok[r] & b->ok[r];
+            if (!ok) continue;
             const float* x = &a->f[r].x; const float* y = &b->f[r].x;
-            for (int c = 0; c < 4; c++) {
-                float u = x[c], v = y[c];
-                if (u - u != 0 || v - v != 0) continue;   // NaN or infinite
-                if (fabsf(u) > 1e9f || fabsf(v) > 1e9f) continue;   // a stray value (6e27 beside a particle's life: its batch was "far" from itself and the next batch took its partner)
-                sd += fabsf(u - v); sm += fabsf(v);
-            }
+            for (int c = 0; c < 4; c++)
+                if (ok >> c & 1) { sd += fabsf(x[c] - y[c]); sm += fabsf(y[c]); }
         }
     }
     return sd / (sm + 1e-9f);
@@ -755,6 +756,15 @@ static unsigned g_nosig, g_far, g_sigfar;
 static void match_sets(void) {
     g_nosig = g_far = g_sigfar = 0;
     SnapSet* a = &g_set[g_pa]; SnapSet* b = &g_set[g_pb];
+    for (int w = 0; w < 2; w++) {   // per draw and register, the components a distance counts (snap_dist1)
+        SnapSet* q = w ? b : a;
+        for (unsigned k = 0; k < q->n; k++)
+            for (int r = 0; r < 96; r++) {
+                const float* x = &q->s[k].f[r].x; unsigned m = 0;
+                for (int c = 0; c < 4; c++) if (x[c] - x[c] == 0 && !(fabsf(x[c]) > 1e9f)) m |= 1u << c;
+                q->s[k].ok[r] = (unsigned char)m;
+            }
+    }
     for (int r = 0; r < 96; r++) {   // a frame-wide value: the same in 90% of A's draws, and of B's, and A's not B's
         g_global[r] = 0;
         if (a->n < 8 || b->n < 8) continue;
@@ -775,6 +785,7 @@ static void match_sets(void) {
     // between two unrelated places, and the neighbour not blended. 1-2's Koopa floor, user 11-15.)
     static int* own; static float* dist; static unsigned cap;
     static int* best_of; static float* second;
+    float cand_d[2 * WINDOW + 1];   // the distance of each candidate in the window (nearest search)
     if (cap < a->n + b->n + 1) { cap = a->n + b->n + 1; own = (int*)realloc(own, sizeof(int) * cap); dist = (float*)realloc(dist, sizeof(float) * cap);
                                  best_of = (int*)realloc(best_of, sizeof(int) * cap); second = (float*)realloc(second, sizeof(float) * cap); }
     for (int w = 0; w < 2; w++) {   // the draws that are the only ones with their signature
@@ -793,23 +804,20 @@ static void match_sets(void) {
         int best = -1;
         float bd = 0;
         unsigned t0 = k > WINDOW ? k - WINDOW : 0;
+        // the nearest (the first of the nearest) and the second nearest (how sure the nearest is),
+        // each candidate measured once (the Special 8 map's sparkles: hundreds of draws of one
+        // kind, the matching took 35 ms a frame on the Switch measuring them twice)
+        float s2 = -1;
         for (unsigned t = t0; t < a->n && t <= k + WINDOW; t++) {
             if (a->s[t].sig != b->s[k].sig) continue;
             float dd = snap_dist(&a->s[t], &b->s[k]);
-            if (best < 0 || dd < bd) { best = (int)t; bd = dd; }
-            if (dd == 0) break;
+            cand_d[t - t0] = dd;
+            if (best < 0 || dd < bd) { if (best >= 0 && (s2 < 0 || bd < s2)) s2 = bd; best = (int)t; bd = dd; }
+            else if (s2 < 0 || dd < s2) s2 = dd;
         }
         dist[k] = bd;
         best_of[k] = best;
-        {   // the second nearest: how sure the nearest is
-            float s2 = -1;
-            for (unsigned t = t0; best >= 0 && t < a->n && t <= k + WINDOW; t++) {
-                if ((int)t == best || a->s[t].sig != b->s[k].sig) continue;
-                float dd = snap_dist(&a->s[t], &b->s[k]);
-                if (s2 < 0 || dd < s2) s2 = dd;
-            }
-            second[k] = s2;
-        }
+        second[k] = s2;
         // Several draws of one kind that differ too little to tell apart (the intro's three light
         // shafts, one model at three sizes in one place: the nearest of A was another shaft's, so
         // one shaft changed size halfway and one stood still): when A and B have as many of the
@@ -820,7 +828,7 @@ static void match_sets(void) {
             for (unsigned j = 0; j < b->n; j++) if (b->s[j].sig == sg) { if (j < k) ord++; nb++; }
             for (unsigned j = 0; j < a->n; j++) if (a->s[j].sig == sg) { if (na == ord) to = (int)j; na++; }
             if (na == nb && to >= 0 && to != best && (unsigned)to >= t0 && (unsigned)to <= k + WINDOW) {
-                float dd = snap_dist(&a->s[to], &b->s[k]);
+                float dd = cand_d[to - t0];   // (measured above: same signature, in the window)
                 if (dd <= FAR && dd <= 2 * bd + 0.005f) { best = to; bd = dd; dist[k] = bd; best_of[k] = best; }
             }
         }
@@ -1119,6 +1127,19 @@ void interp_cancel(void) { interp_join(); drop_pending(); }
 static void run_pending(void) {
     g_pending = 0;
     { MSR_PERF_BEGIN(PERF_MATCH); match_sets(); MSR_PERF_END(PERF_MATCH); }
+#ifndef __SWITCH__
+    {   // probe: MSR_INTERP_BENCH=N times the matching N times over and logs its result's checksum
+        static int bench = -1; if (bench < 0) { const char* e = getenv("MSR_INTERP_BENCH"); bench = e ? atoi(e) : 0; }
+        if (bench > 0) {
+            unsigned long long t0 = msr_now_ns();
+            for (int i = 0; i < bench; i++) match_sets();
+            unsigned long long ns = (msr_now_ns() - t0) / (unsigned long long)bench;
+            unsigned h = 2166136261u; unsigned bn = g_set[g_pb].n;
+            for (unsigned k = 0; k < bn; k++) { h = (h ^ (unsigned)g_match[k]) * 16777619u; h = (h ^ g_turn[k]) * 16777619u; h = (h ^ (g_part ? g_part[k] : 0)) * 16777619u; }
+            msr_log("interp bench: match_sets %u draws, %llu us each, result %08X", bn, ns / 1000ull, h);
+        }
+    }
+#endif
     {   // how each in-between picture came out: a picture with under 60% of its draws paired, or with
         // nearly all of them equal to their partner (A is B: nothing to blend), shows as a stutter
         extern unsigned interp_pic_stat[4];

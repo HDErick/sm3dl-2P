@@ -1350,3 +1350,32 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
 - Anyone playing long enough (about 30 course starts, restarts and exits in one session) would have
   met this.
 - Build on the dev SD (byte-checked). Personal zip 0.9.36.
+
+## 2026-11-22 (night): every course with the finished save; the Special 8 map at 60
+
+- Course sweep (scratch sweep.sh, course.sh, plan.py, kind.py: the map walked with its steps
+  checked on the bottom screen, each course entered, ~20 s of dash and jumps, three screenshots,
+  back to the map by pause / To Course Selection / its question, each checked; the receipt split
+  per course): every course of Worlds 1-8, World 8's extension and final castle (8-6, the last
+  Bowser castle), and Special Worlds 1-8 with their castles and airships and the crown course,
+  about 95 courses (Toad Houses and Mystery Boxes left out; the album house and Toad houses were
+  visited by hand). Runs 486-496. Every course loads and plays, 30 game frames a second, in-between
+  pictures made and shown for all but the deliberate cuts, no warnings in any receipt, nothing
+  wrong in the screenshots.
+- The thread-slot hang (evening entry) came out of this sweep.
+- The Special 8 map: 22 pictures a second (console screenshots "22.0 FPS"), game threads 84-92%
+  busy, the in-between thread's matching 3.8 s of every 5 s (about 35 ms a frame; 400 draws, a few
+  hundred of them sparkle batches of one kind, each B draw measured against up to 97 A draws twice).
+  Capture of the map (run497) replayed on the PC with MSR_INTERP_BENCH=N (probe only: the matching
+  N times, its time and a checksum of the pairs): 13.6 ms a frame on the PC.
+- Faster with the same result (interp.c): each candidate measured once, nearest and second nearest
+  in the same pass, the distance kept for the "same place in the order" check (7.0 ms); which
+  components of each register count in a distance worked out once per draw (Snap.ok), the sums in
+  the same order (4.0 ms). Checksums and in-between pictures byte-equal before and after on the
+  map capture and on W1-3's waterfall capture (0.74 > 0.61 ms there).
+- Console run498: the Special 8 map at 60 pictures a second (59.9-60.1 refreshes), the matching
+  about 9 ms a frame, game threads 30% busy.
+- At the user's request the dev console keeps the finished save as its active save (the user's
+  own save backed up on the SD as save_backups/GameData-own-before-100percent.bin and in the work
+  folder's test_saves); the tests restore the finished save; the personal zip keeps the user's own.
+  Personal zip 0.9.37.
