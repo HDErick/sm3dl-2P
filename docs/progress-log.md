@@ -1379,3 +1379,31 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   own save backed up on the SD as save_backups/GameData-own-before-100percent.bin and in the work
   folder's test_saves); the tests restore the finished save; the personal zip keeps the user's own.
   Personal zip 0.9.37.
+
+## 2026-11-24 (morning): the item box past World 1, world tabs on L and R
+
+- User on 0.8.0: camera fine; file select, Copy and Erase work; the Special 8 map does not
+  stutter. A left stick click on the World map changes Mario and Luigi (as meant: the photo album
+  is not on the map but in World 3's photo Toad House, where the click saves the page to the SD
+  card). The item box was missing from the top screen in courses; wanted: a way to move between
+  worlds on the map.
+- Item box: single screen draws the course bar and the item box over the top screen only while
+  the bottom screen is the course HUD, which bottom_kind() told by the bar's green. The bar takes
+  each world's colour (green in World 1 only; blue, orange, grey, near-white, pink ... elsewhere:
+  the sweep's 130 course screenshots had 16 colours), so past World 1 neither was shown. Now also
+  the item box's yellow ring (160,58 / 160,198 / 90,128 / 230,128) on the light sheet; no other
+  bottom screen of the ~1000 kept from the sweeps (maps, pause, files, album, dialogs) matches it.
+  Console run501: W3-1, the blue bar and the stored Statue Leaf at the top right.
+- World tabs (touch only in the game; LayoutData/CourseSelectWorld and ...WorldSP: BoxW1-8,
+  40 wide at 20 + 40 k, y 20): on the World map L and R touch the tab left or right of the open
+  one, whose pointer below it (y 44) has the panel's colour (sweep maps: within 20 for it, 130 or
+  more for the others). The tabs reach the worlds of the row shown; the pipes lead between W and
+  S ("You can now use pipes to travel to Special Worlds"). Runs 500/501 (single screen): at W1,
+  L does nothing; R three times to W4, L back to W3, each "world tab N touched (tab M was open)";
+  L in a course does nothing on the map's account.
+- Test rig: a refused start (the console's save had changed since the restore point: the user had
+  played) let the script's later steps press buttons on the HOME menu and its end step put the old
+  restore point over the user's newer save. The save was put back at once from the copy taken
+  just before (byte-checked), the HOME menu left as it was (one B closed a user picker the presses
+  had opened). play.sh now refuses steps and the end step without a started game. The user's
+  current save is the new restore point.

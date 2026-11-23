@@ -301,6 +301,12 @@ static int g_files_rule;   // which rule found the file select last (1 the list,
 static int bottom_kind(void) {
     if (is_green(bpx(4, 4)) && is_green(bpx(4, 30)) && is_green(bpx(316, 30)) &&
         is_light(bpx(8, 120)) && is_light(bpx(312, 120)) && is_light(bpx(20, 100))) return BK_HUD;
+    // the bar takes each world's colour (green only in World 1: blue, orange, grey, near-white ...
+    // elsewhere, so the item box was missing from the top screen past World 1, user 11-23); the item
+    // box's yellow ring on the light sheet is the same in every course (checked on 130 course and
+    // 900 other bottom screens from the sweeps: no other screen has it)
+    if (is_yellow(bpx(160, 58)) && is_yellow(bpx(160, 198)) && is_yellow(bpx(90, 128)) && is_yellow(bpx(230, 128)) &&
+        is_light(bpx(8, 120)) && is_light(bpx(20, 100))) return BK_HUD;
     if (is_yellow(bpx(4, 4)) && is_yellow(bpx(8, 120)) && is_yellow(bpx(312, 120)) && is_yellow(bpx(8, 200)) && is_yellow(bpx(312, 200))) {
         int d = 0;
         for (int y = 8; y < 34; y += 2) for (int x = 10; x < 90; x += 2) if (c_max(bpx(x, y)) < 70) d++;
@@ -333,6 +339,21 @@ static int bottom_is_map(void) {
     static const int px[3][2] = {{8, 120}, {312, 120}, {160, 60}};
     for (int k = 0; k < 3; k++) { u32 c = bpx(px[k][0], px[k][1]); if (c_max(c) - c_min(c) < 100) return 0; }
     return 1;
+}
+
+// The World map's world tabs (LayoutData/CourseSelectWorld and ...WorldSP: eight 40-wide tabs,
+// BoxW1-8 at 20 + 40 * k, 20 on the bottom screen): the one open is the one whose pointer below it
+// (y 44) has the panel's colour (sweep screenshots: within 20 for it, 130 or more for the others).
+// -1 when no single tab stands out. The tabs reach the worlds of the row shown (W or S); the pipes
+// lead between the rows.
+static int map_world_tab(void) {
+    u32 pn = bpx(160, 60); int best = -1, bd = 1 << 30, second = 1 << 30;
+    for (int k = 0; k < 8; k++) {
+        u32 c = bpx(20 + 40 * k, 44);
+        int d = abs(PR(c) - PR(pn)) + abs(PG(c) - PG(pn)) + abs(PB(c) - PB(pn));
+        if (d < bd) { second = bd; bd = d; best = k; } else if (d < second) second = d;
+    }
+    return bd <= 60 && second >= 100 ? best : -1;
 }
 
 // The file select: the file the cursor is on (its dark red corner brackets, 0 to 2; -1 on the back
@@ -1499,6 +1520,20 @@ static void input_poll(void) {
                 int copy = (xy_new & HidNpadButton_X) != 0;
                 g_tap_x = copy ? 97 : 254; g_tap_y = 24; g_luigi_tap = 1;
                 msr_receipt("file screen: %s touched (%s)", copy ? "Copy" : "Erase", copy ? "X" : "Y");
+            }
+        }
+        {   // L and R on the World map: the world tab left or right of the open one (the world tabs take
+            // only a touch in the game; user 11-23: "a way to bring up the map so I can fast travel
+            // between worlds"). L and R still reach the game, which does nothing with them there.
+            static u64 lr_was;
+            u64 lr = held & (HidNpadButton_L | HidNpadButton_R), lr_new = lr & ~lr_was;
+            lr_was = lr;
+            if (lr_new && !(lr_new == (HidNpadButton_L | HidNpadButton_R)) && !g_menu_open && bottom_is_map()) {
+                int tab = map_world_tab(), to = tab + ((lr_new & HidNpadButton_R) ? 1 : -1);
+                if (tab >= 0 && to >= 0 && to < 8) {
+                    g_tap_x = 20 + 40 * to; g_tap_y = 22; g_luigi_tap = 1;
+                    msr_receipt("world map: %s, world tab %d touched (tab %d was open)", (lr_new & HidNpadButton_R) ? "R" : "L", to + 1, tab + 1);
+                } else msr_receipt("world map: %s, no tab touched (open tab %d)", (lr_new & HidNpadButton_R) ? "R" : "L", tab + 1);
             }
         }
         {   // left stick click on its own (released without the right stick) on the World map: a tap on
