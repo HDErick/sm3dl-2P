@@ -1461,3 +1461,6 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   map and the item box in ordinary play; boss fights; 1-3's waterfall; binoculars; a long session with
   many course starts; port menu settings. Left unconfirmed: StreetPass.
 - README and the 0.8.1 notes brought up to date (text only, no new build).
+- The homebrew menu showed version 0.0.1 for every build (user, from the 0.8.1 zip): nxbuild.sh had it
+  fixed in the nacptool line. It now takes MSR_VERSION from main_nx.c; personal zip 0.8.1 remade (the NRO
+  otherwise differs in the build ID and two bytes of the three shaders above). The v0.8.1 tag has the old line.
