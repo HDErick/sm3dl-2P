@@ -1442,3 +1442,14 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
 - Fragment records: every course slot of the 16 world tables run in the probe (MSR_FS_DUMP), with
   the console logs left: 653 configurations, 454 of the pack's 465 and 199 others. A trial pack: 1314
   shaders, the 916 it shares with the present one byte-equal. The present pack is unchanged.
+
+## 2026-11-24 (evening): release 0.8.1
+
+- Asked by the user: GitHub, the release and the personal zip brought up to date. Version 0.8.1, notes
+  in release-0.8.1.md, personal zip 0.8.1 (the user's own save, as before).
+- Against the build of the automated rounds (09:42) the NRO differs in 45 bytes: the build ID twice, the
+  version digit and four bytes in vram_store, vram_transfer and vram_transfer_img. uam is not
+  deterministic there: six compiles of the same sources gave 4, 5 and 4 variants of these three (all
+  other shaders the same each time). Not started on the console again.
+- build_nro.sh run from the repository instead of the work folder fails at the link, after making
+  empty build/ and gen/ folders in the repository (removed).
