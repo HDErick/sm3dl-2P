@@ -1407,3 +1407,24 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   just before (byte-checked), the HOME menu left as it was (one B closed a user picker the presses
   had opened). play.sh now refuses steps and the end step without a started game. The user's
   current save is the new restore point.
+
+## 2026-11-24 (day): the World map told in every world; automated rounds through all 16 worlds
+
+- The map test of the bottom screen (Mario/Luigi click, L/R tabs) wanted the tab strip neutral at
+  160,10, which is World 5's own tab while it is open, and a strongly coloured panel, which World 6
+  (light blue) and World 7 (pink) are not: there the click and the tabs did nothing (run504: the
+  receipt's tab lines stop at 5). Now colour-free: six of the eight tabs grey at y 10 and one tab's
+  pointer (y 44) in the panel's colour, the nearest at least 50 closer than the next (a grey panel:
+  21 against 97). On the sweeps' screenshots it takes all 522 maps the sweep's own classifier took
+  and nothing else (869 other bottom screens).
+- Automated rounds (single screen, the 100% save, screenshots checked on the top screen): W1..W8 by
+  R with a course in each, the W7 start pipe to S7, L to S1, S1..S8 by R with a course in each, the
+  S7 pipe back to W7, L to W1. Run509, two rounds: 32 courses, 57 tab jumps, each the tab expected
+  (receipt); the item box (its ring) on the top screen in every course (the two misses are Mario
+  falling into S2-1's pit, black pictures); every course 28-30 game pictures a second shown at 60,
+  no warnings, the only pictures over 100 ms late the game's own frames while a course loads.
+  Over 34 course starts in one session: no hang, thread slots given back.
+- Plus is not taken for about 3 s while Mario drops back in after a lost life (runs 507/508, side by
+  side and single screen; the menu comes on a later press). Presumably the game's own rule.
+- The receipt cannot be read over FTP while the game runs (0 bytes): the tests check screenshots
+  (single screen: map, pause, the question, the item box ring) and read the receipt after quitting.

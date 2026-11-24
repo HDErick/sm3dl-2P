@@ -332,13 +332,17 @@ static int bottom_kind(void) {
 // The World map's bottom screen (any layout; console run456, side by side): the world tabs on a
 // light neutral strip at the top, the world's coloured panel, the light "Return to HOME Menu" bar
 // at the bottom. For the Mario/Luigi button (left stick click on the map).
+// (2026-11-24: it used to want the strip at 160,10 neutral, which is World 5's own tab when that is
+// open, and a strongly coloured panel, which World 6's light blue and World 7's pink are not: the
+// Mario/Luigi click and the L/R tabs did nothing there. Now colour-free: six of the eight tabs grey,
+// and one tab's pointer in the panel's colour; on 522 map screenshots from the sweeps, no others.)
+static int map_world_tab(void);
 static int bottom_is_map(void) {
     if (bottom_kind() != BK_NONE) return 0;
     if (!is_light(bpx(8, 232)) || !is_light(bpx(160, 232)) || !is_light(bpx(300, 232))) return 0;
-    u32 t = bpx(160, 10); if (c_min(t) < 180 || c_max(t) - c_min(t) > 24) return 0;
-    static const int px[3][2] = {{8, 120}, {312, 120}, {160, 60}};
-    for (int k = 0; k < 3; k++) { u32 c = bpx(px[k][0], px[k][1]); if (c_max(c) - c_min(c) < 100) return 0; }
-    return 1;
+    int grey = 0;
+    for (int k = 0; k < 8; k++) { u32 t = bpx(20 + 40 * k, 10); if (c_min(t) >= 170 && c_max(t) - c_min(t) < 24) grey++; }
+    return grey >= 6 && map_world_tab() >= 0;
 }
 
 // The World map's world tabs (LayoutData/CourseSelectWorld and ...WorldSP: eight 40-wide tabs,
@@ -353,7 +357,7 @@ static int map_world_tab(void) {
         int d = abs(PR(c) - PR(pn)) + abs(PG(c) - PG(pn)) + abs(PB(c) - PB(pn));
         if (d < bd) { second = bd; bd = d; best = k; } else if (d < second) second = d;
     }
-    return bd <= 60 && second >= 100 ? best : -1;
+    return bd <= 60 && second - bd >= 50 ? best : -1;   // (a grey panel: 21 against 97, sweep run s56)
 }
 
 // The file select: the file the cursor is on (its dark red corner brackets, 0 to 2; -1 on the back
