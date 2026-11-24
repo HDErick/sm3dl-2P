@@ -1479,3 +1479,4 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   on average, then the logo fade at 60, clean quit; run512 (final build) skipped with A at 5.5 s, the press
   did not reach the game, clean quit. Not tried: HOME or sleep during the video.
 - Test runs: intro_off.txt in the game folder leaves the intro out.
+- Release 0.8.2 asked for by the user; the new build copied to the console.
