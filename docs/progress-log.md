@@ -1453,3 +1453,11 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   other shaders the same each time). Not started on the console again.
 - build_nro.sh run from the repository instead of the work folder fails at the link, after making
   empty build/ and gen/ folders in the repository (removed).
+
+## 2026-11-24 (night): the user's test of the 0.8.1 code
+
+- User, on the console's build (the 09:42 one: 0.8.1's source with the version number of 0.8.0): "looks
+  perfect", no issues in any item of the test list: Mario/Luigi click in Worlds 5 to 7; L and R on the
+  map and the item box in ordinary play; boss fights; 1-3's waterfall; binoculars; a long session with
+  many course starts; port menu settings. Left unconfirmed: StreetPass.
+- README and the 0.8.1 notes brought up to date (text only, no new build).

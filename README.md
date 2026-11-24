@@ -29,7 +29,7 @@ with deko3d. You need your own copy of the game.
 | Widescreen | Single-screen layout: 16:9 (port menu, on by default). The game's world camera itself is made 16/15 wider, so the extra width is really drawn and nothing at the new edges is culled (the title screen's birds); the 2D interface and the other cameras' pictures are fitted in unstretched, except 2D pictures that reach both side edges (fades, wipes, backdrops), which fill the width, and the game's corner HUD (timer, coin counter, the World map's labels and item box), which keeps its distance from the wider picture's side edges (placed smoothly by how far to the side a piece is, so pieces sliding in do not jump). The World map's cameras are widened too. In-between pictures (60 fps) place every draw as its frame did |
 | Smooth edges | FXAA on the top screen's picture (port menu, on by default); textures get mip levels (made on the GPU) where the game samples with them, against shimmer on distant floors |
 | Sharp menus | In single-screen mode the bottom screen (file select, pause menu, dialogs) is shown from the 3D screen's large picture |
-| Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted; sensitivity Low by default, Medium, High = the 3DS's own scale; small turns under 2 degrees a second are ignored). The gyroscope's calibration values are a 3DS's (all zeros made the binoculars' view blank: not yet tried again on the console) |
+| Motion controls | The controller's motion sensor (console in handheld, Pro Controller, right Joy-Con) as the 3DS gyroscope and accelerometer (port menu: off, on, inverted; sensitivity Low by default, Medium, High = the 3DS's own scale; small turns under 2 degrees a second are ignored). The gyroscope's calibration values are a 3DS's (all zeros made the binoculars' view blank; fixed, binoculars tried on the console) |
 | Rumble | From the game's sounds, while you are playing (port menu): damage, a life lost, ground pounds, breaking blocks and boards, explosions, stomping several enemies in a row, kicked shells. A single stomp does not rumble (enemies' sounds are played another way) |
 | Camera | The right stick turns the course camera: left and right like the D-pad does, as far as the stick is tilted; up and down move it around Mario (up to 40 degrees; stick up lowers the camera to look up, down raises it). Let go and it eases back to the game's own view (port menu, Controls: on or off, direction reversible) |
 | HOME menu | The game is suspended while away and continues as before |
@@ -37,11 +37,12 @@ with deko3d. You need your own copy of the game.
 
 Known issues:
 
-- Every world's first two courses, every castle and airship and the final castle have been loaded
-  and tried briefly (a test option), but only World 1 has been played through; the boss fights at
-  the castles' ends are untried.
-- Motion controls follow the 3DS's axes as documented but were not tried in a motion section; if
-  tilting feels reversed, use "On, inverted".
+- Every course of Worlds 1 to 8, the final castle and Special Worlds 1 to 8 has been entered and
+  tried on the console, and the boss fights have been played; not every course has been played to
+  its end.
+- StreetPass is untried (nothing is ever exchanged with other consoles).
+- Motion controls follow the 3DS's axes as documented and work in the binoculars; if tilting feels
+  reversed, use "On, inverted".
 
 ## 60 pictures a second
 
