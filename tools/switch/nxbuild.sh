@@ -12,6 +12,10 @@ for f in cpu/dispatch.c os/log.c os/mem.c os/svc.c os/kernel.c os/boot.c os/hle_
   aarch64-none-elf-gcc $CFLAGS -c /r/$f -o nxrt/$(basename $f .c).o
 done
 aarch64-none-elf-g++ $CFLAGS -fno-exceptions -fno-rtti -I/r/gpu/dk -c /r/gpu/dk/vram_ref.cpp -o nxrt/vram_ref.o
+# the intro (without the runtime's own include folders: os/sched.h hides the system's)
+for f in thorhax_intro pl_mpeg_impl; do
+  aarch64-none-elf-g++ -O2 $ARCH -ffunction-sections -fdata-sections -Wall -D__SWITCH__ -I$DEVKITPRO/libnx/include -std=c++17 -fno-exceptions -fno-rtti -DTHORHAX_INTRO_DIR='"/r/switch/thorhax_intro"' -c /r/switch/thorhax_intro/$f.cpp -o nxrt/$f.o
+done
 echo RUNTIME-OK
 if [ "$1" = "link" ]; then
   # the shader pack (made from game data, never committed) goes inside sm3dl.nro when there is one
@@ -31,10 +35,10 @@ if [ "$1" = "link" ]; then
   UAMLIB=""
   if [ -f libuam.a ]; then UAMLIB="libuam.a"; fi
   aarch64-none-elf-gcc -specs=$DEVKITPRO/libnx/switch.specs $ARCH -Wl,--gc-sections -o nxout/sm3dl.elf nxrt/*.o nxobj/*.o $PACKOBJ $UAMLIB -L$DEVKITPRO/portlibs/switch/lib -lfreetype -lharfbuzz -lfreetype -lpng -lbz2 -lz -L$DEVKITPRO/libnx/lib -ldeko3d -lnx -lm -lstdc++
-  # the version the homebrew menu shows: the runtime's own (MSR_VERSION)
+  # the name, author and version the homebrew menu shows (the version: the runtime's own MSR_VERSION)
   VER=$(sed -n 's/^#define MSR_VERSION "\(.*\)"$/\1/p' /r/switch/main_nx.c)
   [ -n "$VER" ] || { echo "no MSR_VERSION in main_nx.c" >&2; exit 1; }
-  nacptool --create "SM3DL-nx" "SM3DL-nx" "$VER" nxout/sm3dl.nacp
+  nacptool --create "Super Mario 3D Land NX" "Thorhax" "$VER" nxout/sm3dl.nacp
   # your own icon for your own NRO: build/nx/personal_icon.jpg (256 x 256 JPEG, never in the repository)
   ICON=/r/switch/res/icon.jpg; [ -f /w/personal_icon.jpg ] && ICON=/w/personal_icon.jpg
   elf2nro nxout/sm3dl.elf nxout/sm3dl.nro --nacp=nxout/sm3dl.nacp --icon=$ICON

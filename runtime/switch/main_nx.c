@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <switch.h>
 #include "boot.h"
-#define MSR_VERSION "0.8.1"
+#define MSR_VERSION "0.8.2"
 #include "frame_plan.h"
 #include "audio_stretch.h"
 #include "msr_cpu.h"
@@ -22,6 +22,7 @@
 #include "msr_mem.h"
 #include "sched.h"
 #include "port_menu.h"
+#include "thorhax_intro/thorhax_intro.h"
 #include "dk_shaders.h"   // generated (tools/switch/mkshaders.py): hud_vsh, hud_fsh
 
 #include <dirent.h>
@@ -132,6 +133,15 @@ static u32* g_upload;   // CPU-visible staging: top 400x240 then bottom 320x240,
 static Mutex g_qlock;   // the game's renderer and the presenter share the queue
 void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock);
 
+// The swapchain takes the window, which is the intro's (thorhax_intro/) until it ends: made when main's
+// loop first presents.
+static void swapchain_init(void) {
+    DkImage const* list[2] = {&g_fb[0], &g_fb[1]};
+    DkSwapchainMaker sm;
+    dkSwapchainMakerDefaults(&sm, g_dev, nwindowGetDefault(), list, 2);
+    g_swap = dkSwapchainCreate(&sm);
+}
+
 static void display_init(void) {
     DkDeviceMaker dm;
     dkDeviceMakerDefaults(&dm);
@@ -152,11 +162,7 @@ static void display_init(void) {
     dkMemBlockMakerDefaults(&mm, g_dev, (2 * fsz + 0xFFFF) & ~0xFFFFu);
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_fb_mem = dkMemBlockCreate(&mm);
-    DkImage const* list[2];
-    for (int k = 0; k < 2; k++) { dkImageInitialize(&g_fb[k], &fbl, g_fb_mem, k * fsz); list[k] = &g_fb[k]; }
-    DkSwapchainMaker sm;
-    dkSwapchainMakerDefaults(&sm, g_dev, nwindowGetDefault(), list, 2);
-    g_swap = dkSwapchainCreate(&sm);
+    for (int k = 0; k < 2; k++) dkImageInitialize(&g_fb[k], &fbl, g_fb_mem, k * fsz);
 
     // the two screen images, sources for the scaled blits
     DkImageLayout sl[2];
@@ -1249,6 +1255,7 @@ static void* audio_thread(void* arg) {
         audoutAppendAudioOutBuffer(&g_abuf[k]);
     }
     stretch_reset();
+    stretch_start_near(msr_audio_write);
     while (!g_audio_quit) {
         AudioOutBuffer* done = 0;
         u32 n = 0;
@@ -1267,6 +1274,13 @@ static void* audio_thread(void* arg) {
 }
 
 // ---- input ------------------------------------------------------------------------------------------
+
+static void audio_start(void) {
+    if (R_SUCCEEDED(audoutInitialize()) && R_SUCCEEDED(audoutStartAudioOut())) {
+        rec_start();
+        g_audio_started = pthread_create(&g_audio_th, 0, audio_thread, 0) == 0;
+    } else msr_receipt("audio: audout did not start");
+}
 
 static PadState g_pad;
 static char g_run_dir[128];
@@ -1740,6 +1754,11 @@ int main(int argc, char** argv) {
     padInitializeDefault(&g_pad);
     hidInitializeTouchScreen();
     mutexInit(&g_qlock);
+    {   // the Thorhax intro, while everything below loads (intro_off.txt in the game folder leaves it out, for test runs)
+        FILE* f = fopen(DIR "/intro_off.txt", "r");
+        if (f) { fclose(f); msr_receipt("intro: off (intro_off.txt)"); }
+        else { nwindowGetDefault(); thorhax_intro_start(); }
+    }
     display_init();
     if (!cpu_render) {
         dkr_init(g_dev, g_queue, &g_qlock);
@@ -1765,7 +1784,7 @@ int main(int argc, char** argv) {
         dkr_scaler_selftest();
         g_gpu_render = 1;
     }
-    if (R_SUCCEEDED(audoutInitialize()) && R_SUCCEEDED(audoutStartAudioOut())) {
+    {   // how the game runs
         {   // the game's right-eye pass is left out (os/hle_hid_gsp.c); right_eye.txt keeps it (for comparisons)
             extern int msr_no_right_eye;
             FILE* f = fopen(DIR "/right_eye.txt", "r");
@@ -1788,12 +1807,11 @@ int main(int argc, char** argv) {
         if (g_cores_on) msr_game_core = 1;
         msr_pin_core(0);
         msr_receipt("threads: main on core %d, layout %s", svcGetCurrentProcessorNumber(), g_cores_on ? "pinned" : "default");
-        rec_start();
-        g_audio_started = pthread_create(&g_audio_th, 0, audio_thread, 0) == 0;
-    } else msr_receipt("audio: audout did not start");
+    }
 
     g_main_cpu = msr_boot(DIR);
     if (!g_main_cpu) {
+        thorhax_intro_finish();
         msr_log_close();
         appletUnlockExit();
         return 1;
@@ -1819,10 +1837,42 @@ int main(int argc, char** argv) {
     unsigned long long shot_at = g_debug ? g_start_ns + 5000000000ull : 0;
     void dkr_force_general(int vs, int fs);
     if (g_gpu_render) dkr_force_general(0, 0);   // the shader pack, with the general shaders only for misses
+    int out_on = 0;       // the window and audout are ours (after the intro)
+    int pad_hold = 0;     // buttons that ended the intro are not the game's: until all are up
+    int game_held = 0;
+    u32 snd_seen = 0;
     while (appletMainLoop()) {
+        if (!out_on) {
+            extern volatile int sched_pause_request;
+            if (thorhax_intro_playing()) {
+                // the game runs up to its first picture or sound and waits there (the top pictures are
+                // black until about the 15th; the first jingle comes with them)
+                for (u32 w = msr_audio_write; !game_held && snd_seen < w; snd_seen++) {
+                    const s16* s = msr_audio_ring + 2 * (snd_seen % RING);
+                    if (s[0] || s[1]) game_held = 1;
+                }
+                if (msr_fb[0].swaps >= 8) game_held = 1;
+                if (game_held && !sched_pause_request) {
+                    sched_pause_request = 1;
+                    msr_receipt("intro: game held at %.2f s (%u top-screen pictures, %u sound samples)", (msr_now_ns() - g_start_ns) / 1e9, msr_fb[0].swaps, msr_audio_write);
+                }
+                svcSleepThread(1000000);
+                continue;
+            }
+            thorhax_intro_finish();
+            msr_receipt("intro: over, the game %s at %.2f s", game_held ? "goes on" : "starts", (msr_now_ns() - g_start_ns) / 1e9);
+            swapchain_init();
+            audio_start();
+            if (game_held) sched_pause_request = 0;
+            out_on = pad_hold = 1;
+            g_start_ns = msr_now_ns();   // times in the receipt count from here
+            next_report = g_start_ns + 5000000000ull;
+            if (g_debug) shot_at = g_start_ns + 5000000000ull;
+        }
+        if (pad_hold) { padUpdate(&g_pad); if (!padGetButtons(&g_pad)) pad_hold = 0; }
         unsigned port_menu_clock_test(void);
         port_menu_clock_test();
-        input_poll();
+        if (!pad_hold) input_poll();
         present();
         unsigned long long now = msr_now_ns();
         if (now >= next_report) {
@@ -2102,6 +2152,7 @@ int main(int argc, char** argv) {
         // (MSR-nx slept 4 or 16.7 ms here; at 16.7 the pictures came out unevenly.)
         waitSingle(waiterForUEvent(&g_shown_ev), 16000000);
     }
+    thorhax_intro_finish();
     // Quit: nothing of ours may run once the NRO is unloaded (an instruction abort at a freed
     // address otherwise). The game holds at its next thread switch; audio stops and its thread ends.
     {

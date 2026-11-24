@@ -34,6 +34,8 @@ static struct {
 } S;
 
 void stretch_reset(void) { memset(&S, 0, sizeof S); S.tempo = 1.0f; S.rate = 1.0f; }
+// Starts playing TARGET samples behind the writer (what the game mixed before, behind the intro, is silence).
+void stretch_start_near(u32 write) { S.rpos = write > TARGET ? (double)(write - TARGET) : 0; S.last_write = write; }
 
 static inline float in_s(const s16* ring, u32 ring_size, u32 pos, int ch) { return ring[2 * (pos % ring_size) + ch]; }
 

@@ -1464,3 +1464,18 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
 - The homebrew menu showed version 0.0.1 for every build (user, from the 0.8.1 zip): nxbuild.sh had it
   fixed in the nacptool line. It now takes MSR_VERSION from main_nx.c; personal zip 0.8.1 remade (the NRO
   otherwise differs in the build ID and two bytes of the three shaders above). The v0.8.1 tag has the old line.
+
+## 2026-11-24 (night, 2): the Thorhax intro, the homebrew menu's name (0.8.2)
+
+- Asked by the user: name "Super Mario 3D Land NX" and author "Thorhax" in the homebrew menu (nxbuild.sh),
+  and the intro of the Shaolin Monks port (the same video and sound as in the other ports).
+- The module is in runtime/switch/thorhax_intro with this port's log and hold (its README.md). The deko3d
+  swapchain is made and audout opened only after it (one window, one libnx audout session); input is not
+  polled meanwhile, and afterwards not before all buttons are up. Everything else loads behind it; the
+  game runs to its first picture or sound (3 black pictures) and is held there by the port menu's pause,
+  so its logo fade and jingle are not missed. The sound starts near the writer (stretch_start_near): the
+  game had mixed up to 38240 silent samples while held, more than the ring.
+- Console (two starts, to the title screen): run511 169 of 169 video frames shown, none late, decode 8.3 ms
+  on average, then the logo fade at 60, clean quit; run512 (final build) skipped with A at 5.5 s, the press
+  did not reach the game, clean quit. Not tried: HOME or sleep during the video.
+- Test runs: intro_off.txt in the game folder leaves the intro out.

@@ -10,6 +10,7 @@ sm3dl.nro is built with these, each under its own license:
 | [libnx](https://github.com/switchbrew/libnx) (switchbrew) | Switch system calls and services | ISC |
 | [deko3d](https://github.com/devkitPro/deko3d) (fincs) | the renderer's GPU interface | zlib |
 | [uam](https://github.com/devkitPro/uam) (devkitPro), commit 5a5afc2 | compiling missing shaders on the Switch | zlib; its parts imported from Mesa are MIT |
+| [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (Dominic Szablewski), unmodified in `runtime/switch/thorhax_intro/pl_mpeg.h` | decoding the intro video | MIT |
 | devkitA64's newlib and libstdc++ | C and C++ runtime | their own licenses, shipped with devkitPro |
 
 Read as reference while writing our own code (no code copied):

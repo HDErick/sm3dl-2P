@@ -5,6 +5,7 @@ typedef int16_t s16;
 typedef uint32_t u32;
 
 void stretch_reset(void);
+void stretch_start_near(u32 write);   // after a reset: near the writer, not from the ring's start
 // Fills n stereo samples at out_rate from the DSP's ring (ring_size stereo samples; write is the
 // writer's running count).
 void stretch_fill(s16* out, u32 n, double out_rate, const s16* ring, u32 ring_size, u32 write);
