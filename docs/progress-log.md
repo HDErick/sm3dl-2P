@@ -1428,3 +1428,17 @@ Asked by the user: cheaper in-between pictures on the GPU, and less work per dra
   side and single screen; the menu comes on a later press). Presumably the game's own rule.
 - The receipt cannot be read over FTP while the game runs (0 bytes): the tests check screenshots
   (single screen: map, pause, the question, the item box ring) and read the receipt after quitting.
+
+## 2026-11-24 (afternoon): the replay test set and shader records rebuilt
+
+- A cleanup of old test output also deleted the replay captures (run441's two and the nine others),
+  the fragment records behind shaders.pack and the probe's starting saves. None was in the repo.
+- New replay set: 12 two-frame captures made with the probe alone (MSR_CAPTURE, MSR_CAPTURE_AT;
+  1-1, 1-3, the maps of S7 and S8). MSR_NO_RIGHT_EYE=1 is needed while capturing: with the right eye
+  drawn every picture comes twice and the two pictures compared are the same frame (0 moving pixels;
+  the probe captures of 11-19 had this). The S8 map: matching 4.1 ms.
+- Not covered any more: 1-3's waterfall (foam batches, the falls' texture rows), and the plants as
+  captured in play on the console; a change there needs new captures from the console.
+- Fragment records: every course slot of the 16 world tables run in the probe (MSR_FS_DUMP), with
+  the console logs left: 653 configurations, 454 of the pack's 465 and 199 others. A trial pack: 1314
+  shaders, the 916 it shares with the present one byte-equal. The present pack is unchanged.
