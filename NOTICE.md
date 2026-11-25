@@ -11,6 +11,11 @@ sm3dl.nro is built with these, each under its own license:
 | [deko3d](https://github.com/devkitPro/deko3d) (fincs) | the renderer's GPU interface | zlib |
 | [uam](https://github.com/devkitPro/uam) (devkitPro), commit 5a5afc2 | compiling missing shaders on the Switch | zlib; its parts imported from Mesa are MIT |
 | [pl_mpeg](https://github.com/phoboslab/pl_mpeg) (Dominic Szablewski), unmodified in `runtime/switch/thorhax_intro/pl_mpeg.h` | decoding the intro video | MIT |
+| [FreeType](https://freetype.org/) | the port menu's text (the Switch's system font) | FreeType License (FTL) |
+| [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | used by FreeType | Old MIT |
+| [libpng](http://www.libpng.org/pub/png/libpng.html) | used by FreeType | libpng license |
+| [bzip2](https://sourceware.org/bzip2/) | used by FreeType | bzip2 license (BSD style) |
+| [zlib](https://zlib.net/) | used by FreeType and libpng | zlib |
 | devkitA64's newlib and libstdc++ | C and C++ runtime | their own licenses, shipped with devkitPro |
 
 Read as reference while writing our own code (no code copied):

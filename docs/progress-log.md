@@ -2,10 +2,630 @@
 
 MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 
+Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
+rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-11-24 (night, 2): the Thorhax intro, the homebrew menu's name (0.8.2)
 
+- Asked by the user: name "Super Mario 3D Land NX" and author "Thorhax" in the homebrew menu (nxbuild.sh),
+  and the intro of the Shaolin Monks port (the same video and sound as in the other ports).
+- The module is in runtime/switch/thorhax_intro with this port's log and hold (its README.md). The deko3d
+  swapchain is made and audout opened only after it (one window, one libnx audout session); input is not
+  polled meanwhile, and afterwards not before all buttons are up. Everything else loads behind it; the
+  game runs to its first picture or sound (3 black pictures) and is held there by the port menu's pause,
+  so its logo fade and jingle are not missed. The sound starts near the writer (stretch_start_near): the
+  game had mixed up to 38240 silent samples while held, more than the ring.
+- Console (two starts, to the title screen): run511 169 of 169 video frames shown, none late, decode 8.3 ms
+  on average, then the logo fade at 60, clean quit; run512 (final build) skipped with A at 5.5 s, the press
+  did not reach the game, clean quit. Not tried: HOME or sleep during the video.
+- Test runs: intro_off.txt in the game folder leaves the intro out.
+- Release 0.8.2 asked for by the user; the new build copied to the console.
 
+## 2026-11-24 (night): the user's test of the 0.8.1 code
 
+- User, on the console's build (the 09:42 one: 0.8.1's source with the version number of 0.8.0): "looks
+  perfect", no issues in any item of the test list: Mario/Luigi click in Worlds 5 to 7; L and R on the
+  map and the item box in ordinary play; boss fights; 1-3's waterfall; binoculars; a long session with
+  many course starts; port menu settings. Left unconfirmed: StreetPass.
+- README and the 0.8.1 notes brought up to date (text only, no new build).
+- The homebrew menu showed version 0.0.1 for every build (user, from the 0.8.1 zip): nxbuild.sh had it
+  fixed in the nacptool line. It now takes MSR_VERSION from main_nx.c; personal zip 0.8.1 remade (the NRO
+  otherwise differs in the build ID and two bytes of the three shaders above). The v0.8.1 tag has the old line.
+
+## 2026-11-24 (evening): release 0.8.1
+
+- Asked by the user: GitHub, the release and the personal zip brought up to date. Version 0.8.1, notes
+  in release-0.8.1.md, personal zip 0.8.1 (the user's own save, as before).
+- Against the build of the automated rounds (09:42) the NRO differs in 45 bytes: the build ID twice, the
+  version digit and four bytes in vram_store, vram_transfer and vram_transfer_img. uam is not
+  deterministic there: six compiles of the same sources gave 4, 5 and 4 variants of these three (all
+  other shaders the same each time). Not started on the console again.
+- build_nro.sh run from the repository instead of the work folder fails at the link, after making
+  empty build/ and gen/ folders in the repository (removed).
+
+## 2026-11-24 (afternoon): the replay test set and shader records rebuilt
+
+- A cleanup of old test output also deleted the replay captures (run441's two and the nine others),
+  the fragment records behind shaders.pack and the probe's starting saves. None was in the repo.
+- New replay set: 12 two-frame captures made with the probe alone (MSR_CAPTURE, MSR_CAPTURE_AT;
+  1-1, 1-3, the maps of S7 and S8). MSR_NO_RIGHT_EYE=1 is needed while capturing: with the right eye
+  drawn every picture comes twice and the two pictures compared are the same frame (0 moving pixels;
+  the probe captures of 11-19 had this). The S8 map: matching 4.1 ms.
+- Not covered any more: 1-3's waterfall (foam batches, the falls' texture rows), and the plants as
+  captured in play on the console; a change there needs new captures from the console.
+- Fragment records: every course slot of the 16 world tables run in the probe (MSR_FS_DUMP), with
+  the console logs left: 653 configurations, 454 of the pack's 465 and 199 others. A trial pack: 1314
+  shaders, the 916 it shares with the present one byte-equal. The present pack is unchanged.
+
+## 2026-11-24 (day): the World map told in every world; automated rounds through all 16 worlds
+
+- The map test of the bottom screen (Mario/Luigi click, L/R tabs) wanted the tab strip neutral at
+  160,10, which is World 5's own tab while it is open, and a strongly coloured panel, which World 6
+  (light blue) and World 7 (pink) are not: there the click and the tabs did nothing (run504: the
+  receipt's tab lines stop at 5). Now colour-free: six of the eight tabs grey at y 10 and one tab's
+  pointer (y 44) in the panel's colour, the nearest at least 50 closer than the next (a grey panel:
+  21 against 97). On the sweeps' screenshots it takes all 522 maps the sweep's own classifier took
+  and nothing else (869 other bottom screens).
+- Automated rounds (single screen, the 100% save, screenshots checked on the top screen): W1..W8 by
+  R with a course in each, the W7 start pipe to S7, L to S1, S1..S8 by R with a course in each, the
+  S7 pipe back to W7, L to W1. Run509, two rounds: 32 courses, 57 tab jumps, each the tab expected
+  (receipt); the item box (its ring) on the top screen in every course (the two misses are Mario
+  falling into S2-1's pit, black pictures); every course 28-30 game pictures a second shown at 60,
+  no warnings, the only pictures over 100 ms late the game's own frames while a course loads.
+  Over 34 course starts in one session: no hang, thread slots given back.
+- Plus is not taken for about 3 s while Mario drops back in after a lost life (runs 507/508, side by
+  side and single screen; the menu comes on a later press). Presumably the game's own rule.
+- The receipt cannot be read over FTP while the game runs (0 bytes): the tests check screenshots
+  (single screen: map, pause, the question, the item box ring) and read the receipt after quitting.
+
+## 2026-11-24 (morning): the item box past World 1, world tabs on L and R
+
+- User on 0.8.0: camera fine; file select, Copy and Erase work; the Special 8 map does not
+  stutter. A left stick click on the World map changes Mario and Luigi (as meant: the photo album
+  is not on the map but in World 3's photo Toad House, where the click saves the page to the SD
+  card). The item box was missing from the top screen in courses; wanted: a way to move between
+  worlds on the map.
+- Item box: single screen draws the course bar and the item box over the top screen only while
+  the bottom screen is the course HUD, which bottom_kind() told by the bar's green. The bar takes
+  each world's colour (green in World 1 only; blue, orange, grey, near-white, pink ... elsewhere:
+  the sweep's 130 course screenshots had 16 colours), so past World 1 neither was shown. Now also
+  the item box's yellow ring (160,58 / 160,198 / 90,128 / 230,128) on the light sheet; no other
+  bottom screen of the ~1000 kept from the sweeps (maps, pause, files, album, dialogs) matches it.
+  Console run501: W3-1, the blue bar and the stored Statue Leaf at the top right.
+- World tabs (touch only in the game; LayoutData/CourseSelectWorld and ...WorldSP: BoxW1-8,
+  40 wide at 20 + 40 k, y 20): on the World map L and R touch the tab left or right of the open
+  one, whose pointer below it (y 44) has the panel's colour (sweep maps: within 20 for it, 130 or
+  more for the others). The tabs reach the worlds of the row shown; the pipes lead between W and
+  S ("You can now use pipes to travel to Special Worlds"). Runs 500/501 (single screen): at W1,
+  L does nothing; R three times to W4, L back to W3, each "world tab N touched (tab M was open)";
+  L in a course does nothing on the map's account.
+- Test rig: a refused start (the console's save had changed since the restore point: the user had
+  played) let the script's later steps press buttons on the HOME menu and its end step put the old
+  restore point over the user's newer save. The save was put back at once from the copy taken
+  just before (byte-checked), the HOME menu left as it was (one B closed a user picker the presses
+  had opened). play.sh now refuses steps and the end step without a started game. The user's
+  current save is the new restore point.
+
+## 2026-11-22 (night): every course with the finished save; the Special 8 map at 60
+
+- Course sweep (scratch sweep.sh, course.sh, plan.py, kind.py: the map walked with its steps
+  checked on the bottom screen, each course entered, ~20 s of dash and jumps, three screenshots,
+  back to the map by pause / To Course Selection / its question, each checked; the receipt split
+  per course): every course of Worlds 1-8, World 8's extension and final castle (8-6, the last
+  Bowser castle), and Special Worlds 1-8 with their castles and airships and the crown course,
+  about 95 courses (Toad Houses and Mystery Boxes left out; the album house and Toad houses were
+  visited by hand). Runs 486-496. Every course loads and plays, 30 game frames a second, in-between
+  pictures made and shown for all but the deliberate cuts, no warnings in any receipt, nothing
+  wrong in the screenshots.
+- The thread-slot hang (evening entry) came out of this sweep.
+- The Special 8 map: 22 pictures a second (console screenshots "22.0 FPS"), game threads 84-92%
+  busy, the in-between thread's matching 3.8 s of every 5 s (about 35 ms a frame; 400 draws, a few
+  hundred of them sparkle batches of one kind, each B draw measured against up to 97 A draws twice).
+  Capture of the map (run497) replayed on the PC with MSR_INTERP_BENCH=N (probe only: the matching
+  N times, its time and a checksum of the pairs): 13.6 ms a frame on the PC.
+- Faster with the same result (interp.c): each candidate measured once, nearest and second nearest
+  in the same pass, the distance kept for the "same place in the order" check (7.0 ms); which
+  components of each register count in a distance worked out once per draw (Snap.ok), the sums in
+  the same order (4.0 ms). Checksums and in-between pictures byte-equal before and after on the
+  map capture and on W1-3's waterfall capture (0.74 > 0.61 ms there).
+- Console run498: the Special 8 map at 60 pictures a second (59.9-60.1 refreshes), the matching
+  about 9 ms a frame, game threads 30% busy.
+- At the user's request the dev console keeps the finished save as its active save (the user's
+  own save backed up on the SD as save_backups/GameData-own-before-100percent.bin and in the work
+  folder's test_saves); the tests restore the finished save; the personal zip keeps the user's own.
+  Personal zip 0.9.37.
+
+## 2026-11-22 (evening): the black-screen hang after many course starts (thread slots)
+
+- Course sweep with the finished save (scratch sweep.sh: walk the map, enter, ~20 s of dash and
+  jumps, three screenshots, back to the map; the receipt split per course by a left stick click):
+  World 2-1 to 2-4 at 30/60 with no faults; then on World 2's airship both screens went black and
+  stayed so (game threads 5% busy, five draws a frame, silent), also in an earlier run after a
+  course exit.
+- Reproduced (run483, run484): left on the airship Mario dies at the first burner by himself; at
+  the 11th death the restart never came. The receipt at quit now lists every game thread and what
+  it waits on (sched_summary), and quit_dump.txt in the game folder (test only, "address words"
+  lines) adds words of game memory. The main thread waited in its VSync loop (0x223C1C, counters
+  at 0x41CFA0+0x154/0x158, the GSP interrupt dispatcher at 0x41D1B0 still counting); 20 threads
+  "ended": the game starts a loader thread (0x1073B8) at every course start and restart, and the
+  scheduler never gave an ended thread's slot back (32 slots). The 33rd thread could not start and
+  the game waited for it forever. Every ended thread's host thread (8 MB stack) also stayed parked.
+- Fix (os/sched.c): an ended thread hands the baton on and its host thread exits; creating a
+  thread first frees the slots of exited ones (a handle of such a thread still reads as ended). A
+  receipt line if no slot is free. Console run485: 42 deaths in a row on the airship (lives 95 to
+  53), 60 loader threads created, no hang.
+- Anyone playing long enough (about 30 course starts, restarts and exits in one session) would have
+  met this.
+- Build on the dev SD (byte-checked). Personal zip 0.9.36.
+
+## 2026-11-22 (afternoon, 2): a finished save: Luigi, the photo album, the 3DS's SD card
+
+- The user gave a finished save found online (GameData.bin, same 18444-byte format; files B and C
+  at Special 8, five stars). Kept in the scratch folder only, used as the test save (play.sh
+  TSAVE); the user's own save restored and checked after every run.
+- Mario/Luigi: on the World map the L button sits where the layout put it (bottom screen 292,190);
+  a left stick click changed Mario to Luigi and the button to M (run469 side by side, run473/475
+  single screen).
+- Photo album (World 3's Toad House, walked to on the map): the pages turn with the D-pad; "Save
+  to SD Card" takes only a touch (A, X, Y, R do nothing). A left stick click on the album now
+  touches it (album told by its beige sheet, the white page number between the dark red arrows,
+  the yellow bar).
+- The save went to the 3DS's SD card (archive 9: the camera's phtcache.bin, then
+  DCIM/100NIN03/HNI_0001.JPG and .MPO), which the port refused (ERR_UNSUPPORTED; the receipt calls
+  every refused request "save data", nothing reached the save folder). Archive 9 is now a folder
+  3ds_sd next to the save folder: run472 "Saved to SD Card", a 400x240 JPEG of the album page
+  (EXIF Nintendo 3DS) and the 3D MPO. Single screen (run474): the message is shown, OK and back
+  work. The test photos were deleted from the console again.
+- Single screen: entering a course the bottom screen is all yellow with a light corner for a few
+  pictures, which the file select's rule took (run474, now logged with the colours it saw); both
+  file select rules now want the white margin left of the files. A finished file's screen has its
+  stars and the crown by the lives where the file-screen rule looked: two other light points
+  instead. Run475-478 (both saves): file select, a file's screen, Copy, the list to copy over and
+  back, all on the bottom screen in single screen; no false file select entering W3-2.
+- Build on the dev SD (byte-checked). Personal zip 0.9.35.
+
+## 2026-11-22 (afternoon): every touch-only screen that can be reached
+
+- The game's own text (SystemMessage) names what takes a touch: the Mario/Luigi icon ("Tap ... on
+  the Touch Screen"), the world tabs ("to go back to worlds you've visited"), the stored item and
+  the P-Wing ("tap the Touch Screen": the item tap on ZR / minus covers both).
+- File select (console runs 460-467, side by side and single screen): A, D-pad, X, Y, L, R do not
+  reach a file's options button; on a file's own screen Copy and Erase take only a touch (A and the
+  D-pad do nothing there, B goes back). The questions after them ("Copy this file?", "Erase this
+  file?") and the choice of the file to copy over take the D-pad, A and B.
+- Now: a left stick click on the file select touches the options button of the file the cursor is
+  on (its dark red brackets; nothing on an empty file or the back button); on the file's screen X
+  touches Copy and Y Erase (the game still asks first). Single screen shows the file's screen
+  (new kind BK_INFO: orange frame, light sheet) and the list of files to copy over (the source
+  row is white) by themselves; it now waits 30 pictures instead of 10 before going back to the
+  top screen, as the fade between a file's screen and its question took longer and the top
+  screen came up for a moment (run466); a scene change still ends it at once. Run467: Erase and
+  Copy each up to their question and cancelled with B, the bottom screen shown throughout;
+  run468: the usual start into the course unchanged.
+- Binoculars: Zoom In/Out on the bottom screen, but R held zooms as well (11-19). World tabs: a
+  shortcut only; the start pipe and the map's edge lead between worlds. Pause menu, Game Over
+  menu, dialogs: buttons.
+- Not reached: the photo album (a Toad House in World 3; world_swap "3 1 3" swapped the table, 8
+  values, but the game still started the old course) and StreetPass (no other consoles to meet on
+  the Switch). The pointer (right stick held in) stays for them.
+- Build on the dev SD (byte-checked), save, settings and burst.txt equal to the restore point after
+  every run. Personal zip 0.9.34.
+
+## 2026-11-22 (day): the bottom screen without the touch screen
+
+- Console run456 (side by side, to see the bottom screen): in a course it shows the item box
+  (ZR / minus already) and two arrow buttons that turn the camera (the right stick does that).
+  The pause menu and its "Return to course selection?" take A and B. The World map's bottom
+  screen: world tabs (a shortcut; walking off the map's edge goes to the next world, R does not
+  switch tabs), course info (display only), and later in the game the Mario/Luigi button.
+- The Mario/Luigi button is the one thing found that only a touch reaches: a left stick click on
+  its own (released without the right stick, so the screenshot combo is untouched) on the World
+  map now touches it (LayoutData/ButtonLuigi: 48x48 at 132,-72 from the centre, the bottom
+  screen's 292,190; the item box's layout gives 160,128 the same way, where the ZR tap works).
+  The map is told by its bottom screen (light strip at the top, a coloured panel, the light HUD
+  bar at the bottom; not any of the other kinds). Console run457 (single screen): in the course
+  "not the World map, nothing done", on the map "World map, Mario/Luigi button touched". The
+  change of character itself is not tested: Luigi is not open in any save here.
+- Not reached yet and not checked: the Toad House photo album (PhotoAlbumMenu: pages, save to
+  SD, back) and the StreetPass screens; the touch pointer (right stick held in) covers them.
+- Build on the dev SD (byte-checked), save, settings and burst.txt equal to the restore point.
+  Personal zip 0.9.33.
+
+## 2026-11-22 early morning: camera up/down, the bottom screen audit
+
+- User (console, d3d7211): waterfall now right, plant shadow right, no scrolling faults seen,
+  landing smoke fine.
+- Right stick camera: up and down the other way round at the user's request (main_nx.c, after
+  the menu's "Camera direction"); left and right as before.
+- User's standing goal: the port should never need the second screen; anything that does gets a
+  single-screen route. The game's touch layouts (LayoutData): ButtonItemStock (item box: ZR
+  already), ButtonLuigi (Mario/Luigi switch on the map, later in the game), CameraMenu (in-course
+  camera and gyro buttons: ChangeCamera, ChangeGyro), PhotoAlbumMenu (Toad house album: pages,
+  save to SD, back), ButtonBack, StreetPass screens, Cursor. Which of these also take buttons is
+  not known yet; each one without a button gets one (or a port-menu entry), the pointer stays as
+  the fallback.
+- "TOO BAD!" screen (in-between pictures made, about half shown): a PC run to reach it went to the
+  game's opening instead (that save starts a new game). Console runs 454 and 455 (W1-3, Mario
+  walked into the piranha plants until a life was lost): the five seconds holding the loss and
+  the "TOO BAD!" screen had 149/149 and 141/141 in-between pictures shown, 16.7 ms apart; the
+  only late picture is the game's own 220 ms frame at the course restart. The earlier "280 made,
+  114 shown" covered a 14 s stretch with a burst saved in it: saving a burst stalls the screen
+  output (1.4 s and 6.1 s in run455, "319 made, 93 shown") while the game goes on. Run455's two
+  bursts have no picture equal to its neighbour. Not a fault of the port; closed.
+- Camera, console run454: right stick up now lowers the camera (looking up toward the sky).
+- Build installed on the dev SD (byte-checked); the user's save had changed since the last
+  restore point and was taken as the new one before the tests; save, settings and burst.txt
+  equal to it after both runs. Personal zip 0.9.32.
+
+## 2026-11-21 after midnight: the waterfall's flash, not yet found; a flash catcher
+
+- User: the plant's shadow is right; the middle of the waterfall still flashes about every 5 s
+  ("the animation being refreshed"). Run441: two bursts (nothing in their 24 pictures) and two
+  frame captures.
+- The captures, replayed with a test hook that moved one draw's texture row: the falls (draw 29,
+  rows c12 and c18, starting over every 2 s by 1 and by 2) come out the same picture through a
+  forced restart with the rule, and differ without it. Draw 3 (a 128x32 sheet, c12 going down a
+  hundredth a frame) has its row among three that pass as a rotation, so no slide rule saw it; but
+  moving its row changes no pixel of the PC picture. The rule now also takes such rows (values
+  under 16) and a restart by a half; whether that is the flash is not known.
+- Test tools on the Switch, burst.txt's third number (a sum) and fourth:
+  1 the draws of a burst's in-between pictures (interp_draws.txt, binary; scratchpad ilog.py);
+  2 a burst when a texture row starts over by 1.2 or more (after 45 s);
+  4 the flash catcher: every output picture into a ring of 24 (no cost seen: 60 pictures a second,
+    spread 0.3 ms), a picture that stands apart from both neighbours in 40 or more of 2400 cells is
+    saved with the 10 before and 13 after it (burst files, eight a run) and the draws of the last
+    15 to 36 in-between pictures; the right stick saves the ring as it is. The pause menu coming up
+    sets it off too.
+  fourth number: MSR_INTERP_OFF's sum.
+- Installed with burst.txt "-1 24 4" for the user's next visit to the waterfall (theirs was
+  "-1 24": scratchpad burst_user.txt). Personal zip 0.9.30.
+- The flash catcher as first made went off on anything that moved (the camera most of all): the
+  user's run446 had its eight files gone by 85 s, before the waterfall. Now the right stick arms it
+  for 20 s (the user stands still first); a cell must stand apart by 40 and twice what its
+  neighbours differ by. Console, standing 20 s armed at W1-3's start: nothing kept, 17 cells at
+  most. One real find among the false ones (run448, file 3): the picture in which Mario lands has
+  some of the landing smoke missing and Mario in another pose. Open.
+- Lost: the scratchpad copies of the first two of the eleven captures (u3, overwritten by a
+  download; not on the SD any more). The replay set is now run441's two (waterfall) and the nine
+  others. The scratchpad's volume ran full once (16 GB of bursts); a restore's compare failed for
+  that reason and was done again after making room: save, settings, burst.txt and the build as
+  they should be.
+- The waterfall's flash, found (user's run451: catcher armed twice at the waterfall, five rings
+  kept, each with a picture whose falls stand at another place in their flow). The draws kept
+  with them: the falls (draws 29 and 30) have three texture rows starting over together every
+  2 s: c12 (0 1 0 t) by 1, c18 (0 1 0 t) by 2 and c15 (0 3 0 t) by 3. The first two went through
+  the wrap; c15 has a 3 on its axis, was no "unit" row and no value under 2.5, and was blended
+  to 1.47: half a picture off. The user's "every 5 seconds or so" was every 2.
+- Now: a row with one value on its axis, of any size, the same in both frames, whose fourth
+  value (under 16 in both) steps by more than a half: near a whole number or a half it goes on
+  through the wrap, else (not in a rotation) it stays as in B.
+- PC, the waterfall capture with the three restarts forced on draws 29 and 30: the in-between
+  picture is the same as without a restart (0 pixels differ); with the slide rules off 6544 differ.
+  Console: not seen there yet (no falls in view near the start; the flash catcher armed there with
+  the rules off kept nothing). Installed, burst.txt back to the user's "-1 24". Personal zip 0.9.31.
+
+## 2026-11-20 early morning: live PC runs find what the looser pairing broke
+
+- Live runs on the PC probe (the intro cinematic and the title demo, every picture written:
+  `MSR_INTERP=1 MSR_FRAME_EVERY=1 MSR_FRAMES_AFTER=<s>`) are scored by how much of an in-between
+  picture lies outside what its two frames span. The night's looser rules had faults the eleven
+  captures did not show; test switches `MSR_INTERP_OFF` (a sum: 1 rotations, 2 slides, 4 all looser
+  pairings, 8 slot shifts, 16 far particles, 32 sprites without depth, 64/128/256/512/1024 each
+  pairing pass), `MSR_INTERP_SKIP=a,b,c,d` (draws left as in B), `MSR_INTERP_DRAWS=N` (one
+  picture's draws) and `MSR_INTERP_OUT=picture,draw` (what its registers became) found them.
+- Light streaks in the intro, one picture every 21 frames: a batch that gained a particle. A
+  place row's fourth value is a register number and was blended (14 > 18.5); the rotation pass
+  took A's rows without the slot shift or the "A read it too" test, and turned the new particle's
+  texture matrix towards a leftover. A particle whose place stays as in B now keeps all of its
+  entry; the register before the first particle (c5) no longer passes the speed test; a shift of
+  slots with the count unchanged is found (shares of kept third rows compared, the cost eight
+  times lower).
+- Title demo, black ground for one picture: the "another shape in the same place" pass after a
+  draw had come or gone earlier in the frame. It now needs its neighbours paired in their own
+  places and B's signature new.
+- Storm scene: the "another size" and "another texture" passes took other effects' batches
+  (nearest free within 4 places). Size: the draw in its place among those the same but for the
+  count (or at its index); texture: models only, and near.
+- Three look-alike draws (the light shafts, one model at three sizes): the nearest of A was
+  another's; the one in the same place in their order is taken when about as near. Stray values
+  over 1e9 no longer count in the distance.
+- A block's hit flash getting its second particle, a pale stretched rectangle: registers c4 to c7
+  stay as in B when a batch's count changed.
+- After: intro worst picture 9.6% outside (was 26%), title demo 6.5% (was 35%), the rest chaotic
+  scenes; the eleven captures as before.
+- Console: not run. At 04:40 the screen showed a USB file transfer tool this work did not start
+  and a first test start was closed from outside after 5 s: the console was in use. Note: an empty
+  title id is also what an applet-mode homebrew gives; the screen must be looked at as well.
+- Console, 06:52 to 07:00 (free again): W1-3 bursts at 48 s (run433) and 53.5 s (run435): 24
+  pictures each, every picture as far from its neighbours as the others (no picture stands out,
+  none equal to a neighbour), receipt 150/150 and 151/151 blended, 0 mostly unpaired, 0 equal to
+  their frame. Build installed on the dev SD (byte-checked), burst.txt back, save and settings
+  equal to the restore point.
+- Seen, not from this work (run434, and br19/br22 of the evening before): on the "TOO BAD!" screen
+  the in-between pictures are made but not shown (280 made, 114 shown), every second picture is the
+  one before. Open.
+- Evening, the user's run436 (two right-stick bursts and a 30 s video, W1-3). Plant: one picture
+  of the burst (11 of 24, where the head turns back) has the shadow at about half the size of its
+  neighbours; no capture of that frame pair, not found. Waterfall "a slight glitch in the middle
+  about every 5 s": not in the burst's 24 pictures. The receipts show texture shifts that start
+  over after two pictures ((0 1 0 1.9661) > (0 1 0 0)); the slide rule only went through a wrap of
+  one and left those as in B (the water standing still for a picture every 2 s), and a wrap with
+  values over 2.5 was blended as a plain number (half a picture off). Now a row (unit axis, t)
+  whose t steps by nearly a whole number goes on through the wrap. Captures as before; W1-3 burst
+  at 48 s (run437) clean; installed. Whether this is the glitch the user saw: not confirmed.
+- Night (console free): the plant shadow found. Test tool: burst.txt "T N 1" keeps, for the
+  in-between pictures of a burst, every paired draw's rows in A, in B and as drawn (binary, in
+  memory, written at the burst's end as interp_draws.txt in the run folder; a text log of the same
+  slowed the in-between pictures so that every picture was shown twice). The console was steered
+  to the two piranha plants at W1-3's start (scratchpad play.sh: pause between steps, bursts by the
+  right stick).
+- Measured: in single in-between pictures the head's shadow is gone (dark pixels under a plant
+  4683 > 3759 > 4767). All shadow draws paired in place and blended exactly halfway; one of them
+  had its matrix turn 118 degrees in a frame (the head snapping round). That matrix is a rotation
+  with a size per axis (columns 30, 270, 100): its rows are no rotation's, the rotation pass
+  passed it by, and blended as plain numbers the volume collapsed halfway.
+- Now: three rows whose columns are square to each other, of the same lengths in A and B, turned
+  15 degrees or more, are blended as a rotation (columns made unit, blended, made square, sized
+  again); past 140 degrees B's stays. Console (run440, four bursts): the shadows change evenly
+  (worst dip 32 pixels, was about 1000). Captures: c8 and c9 (plants) changed slightly, the rest
+  as before. Installed; personal zip 0.9.29.
+
+## 2026-11-19/20 night: captures replayed on the PC; particle batches, shadows, swapped meshes
+
+- A capture holds two consecutive frames. `MSR_INTERP=1 MSR_REPLAY=<capture> sm3dl_probe extract
+  <run>` now makes the in-between picture of the pair on the reference renderer
+  (frames/top_1.png, interp_00001.png, top_2.png) and, with `MSR_INTERP_DRAWS=1`, logs every
+  draw's partner, the registers that differ and the rows kept as in B (msr_replay_gx,
+  interp_replay_begin). The user's eleven captures (waterfalls, piranha plants) are the test set;
+  nothing here needed the console.
+- Waterfall "sides": foam, batches of eight particles (entry 0, 48 vertices). Three faults:
+  the batches were "too different" from themselves (every particle falling 50 to 76, stray values
+  in x of the second row) and unpaired; a batch whose number of vertices changed had no
+  signature in A; and a place that went 60 was kept as in B. Now: batches are paired by their
+  place among the draws of their signature, or with the draw in the same place; a batch of another
+  size by a signature without the count (only the registers both read are blended); a far place
+  is blended when a row of its entry points along the way it went (either sign: the foam's row
+  is where it came from); a stray component alone is left as in B.
+- The far-place rule now applies only in particle batches (6 vertices each, entry 0). Elsewhere it
+  hit shadow volumes: their matrix is scaled by a hundred and sheared, two of three rows stayed
+  as in B when a plant swung: the shadow sheared and stepped (the user's "shimmering around the
+  plants", "shadow at 30").
+- Slots moving up in a batch (dust, the plant's smoke): the shift of whole slots (-2 to 2) that
+  keeps most particles' third row, or brings them nearest, gives each particle its partner; one
+  with none stays as in B.
+- The plant's head opening its mouth is another mesh (1224 and 1422 vertices, own buffers) or
+  another first texture: paired with the draw in the same place of A (same program and target,
+  A's own signature gone from B), or by a signature without the texture.
+- The interface is the draws after the last depth-tested draw when replaying a capture (no
+  camera there).
+- All eleven captures: no unpaired draw but new batches; pictures sane.
+- Not yet run on the console (in use until about 02:40); a one-shot timer is set.
+
+## 2026-11-19, last: particles that go far
+
+- User on b570dab: waterfall still glitching; asked about the dust (not done until now).
+- Their receipt at the waterfall: "far place, kept" c26/c35/c44/c53/c62, e.g. (-1887.6 -9322.1
+  -8971.4 50) > (-1886.8 -9396.4 -8971.8 50): the foam falls 74 a frame, over the 60 that marks
+  a slot holding another particle. So it was kept as in B.
+- Now: a place that went 60 or more is still blended when one of the entry's next eight rows
+  points the way it went (its speed; the units differ: a mist particle goes 18 a frame at a
+  "speed" of 82) and it went no further than twice that row's length.
+- Tried and removed: giving such a row a partner from another slot of A (nearest place, nine
+  registers moved together), for dust whose slots move up. It ran while the user watched a test
+  run: "major glitching". Draws that are not particle batches have far rows too. Needs the batch
+  recognised first.
+- Two W1-3 bursts (walking, the fall): evenly spaced, nothing misplaced; 40 to 200 particles a
+  5 s "blended by their speed".
+- A command that dies mid-run leaves the test game open on the console with the test save in
+  place: seen by the user twice today.
+
+## 2026-11-19 late night: world sprites without depth testing; fast-turning objects
+
+- User's session on 5a54b58: 4782 in-between pictures blended, 62 mostly unpaired (scene changes),
+  73 equal to their frame (still screens). Better, but the waterfall's sides still glitch and the
+  piranha plant's own motion "feels off".
+- Waterfall: the capture's draws 17 and 18 (the water) pair and blend. Beside it, draw 64: a
+  particle batch (entry 0, 18 vertices, texture 32x256, sizes about 1000) drawn with depth testing
+  off. The rule "without depth testing the draw stays as in B" was meant for the interface; it
+  now applies only to the draws after the last one made with the world camera (g_hud_from).
+  In the old burst, with the camera still, the edges stepped 0/36 while the water stepped evenly.
+- Plant: in the user's burst its head holds one pose for two pictures while turning about 90
+  degrees a frame. Its draw was "too different" (bones in the model's own space, so the turn
+  outweighs the rest). A far draw whose nearest partner has no rival (none, or the next is twice
+  as far) is now paired, once at least half the frame pairs strictly (not at a cut).
+  W1-3 run: 20 to 25 such draws a second, pictures evenly spaced, nothing misplaced seen.
+- Not seen by me: the waterfall and the plant themselves.
+
+## 2026-11-19 night: whole pictures left unblended; what a draw's shader really reads
+
+- User: "not much has changed", objects still feel wrong, waterfall unchanged. Their bursts near
+  the fire piranhas: now and then one or two in-between pictures in a row equal to the next frame
+  (differences 10.4 2.1 10.4 1.3 among sixes).
+- New receipt line "in-between pictures by outcome" (blended / mostly unpaired / equal to their
+  frame) with details of the first 40 unpaired ones of 100 draws or more. My W1-3 run: about 3 to 8
+  mostly unpaired pictures in 6 s of play, around the moments things come into view.
+- Cause, again leftovers: `own` (direct reads plus the table's first entry) still held particle
+  places and stray values (1e33) for the scenery's shaders, whose branches read some registers only
+  for some materials. Read off the program, the set of registers a draw uses cannot be right.
+- Fix: the draw's shader is run on the CPU on up to eight of its vertices and the float uniforms
+  it reads are noted (pica_shader_reads, pica_draw_reads), kept per kind of draw (signature,
+  program, bool uniforms; 2048 slots). About 180 such runs a second in play (dynamic draws), no
+  change in the game threads' load (35%). Also: a draw that is the only one of its signature in
+  both frames may be judged by its direct reads alone.
+- Same run after it: 0 mostly unpaired pictures in play, burst evenly spaced, coins turn a little
+  in every picture.
+- Wrong on the way: the waterfall's edges are not its scroll values (those were always blended:
+  c12, c15, c18 step 0.017 to 0.05 a frame). Draws 17 and 18 of the capture are the waterfall
+  (three textures); why their edge layer stepped is not shown yet, the pairing is the suspect.
+- tools: scratchpad capu.py reads a capture's two frames into per-draw uniform lists (command
+  buffers jump into VRAM: record 7 is needed).
+
+## 2026-11-19 evening: waterfall edges, spinning things
+
+- User's bursts at W1-3's goal: the waterfall's middle scrolls 5 to 6 rows per output picture, its
+  edge layers 0, 13, 0, 12: the edges stepped 30 times a second. Their shift went a tenth of the
+  texture or more per frame, which the "small value that jumps" rule kept as in the new frame.
+- The rule now keeps only steps that are whole sixteenths or thirds in every component (a sheet's
+  cells); other steps are blended, a wrap (1 to 0) blended through, any other step over a half
+  kept.
+- Rotations are blended as rotations (rows blended, made square, lengths restored) once they turn
+  15 degrees, and B's rotation is kept only past 140 degrees. Before, anything that had turned 60
+  degrees kept B's rotation and only its place was blended: coins turned 30 times a second.
+- burst.txt in the game folder also turns on a list of the registers each rule took (receipt).
+  W1-3's start: the kept "far places" are the particle batches (c17 place, c18 life and size, one
+  particle per table entry): a slot holds another particle in the next frame.
+- Not confirmed by me: the waterfall (not reachable by script), the fire piranha's fireballs.
+
+## 2026-11-19 later: in-between pictures, scenery left unblended
+
+- User: the 60 fps "isn't perfect", frames can be felt when the screen scrolls. A burst of 24 output
+  pictures in W1-3 (walking forward off the start platform) showed it: for stretches the pictures
+  came in near-identical pairs (difference 6, 0.5, 6, 0.5), the characters blended and the camera
+  and scenery not, then evenly spaced again.
+- Cause: the scenery's shader reads its matrix through an address register, so every register from
+  the table's start counted as used by the draw. The game uploads the whole table before each
+  draw, with other objects' matrices left in the entries the draw does not use. Those leftovers
+  differ from frame to frame, the draw scored 0.14 to 1.0 against a limit of 0.12 ("too
+  different") and was left as in the new frame.
+- Fix (interp.c): each draw also keeps `own`, the registers read directly plus the table's first
+  entry, and the distance is the smaller of the two measures. Same run after it: 5.6 6.0 6.0 6.1
+  6.0 ..., every picture halfway.
+- A first attempt (table entries written last before the draw) did nothing: the leftovers are
+  written with the draw's own entry.
+- Still as in the new frame: particles whose slot holds another particle in the next frame.
+- Open: the waterfall's edges at W1-3's goal (user's clip shows a ragged, changing fringe); needs a
+  frame capture there. burst.txt "-1 24" is on the dev SD for that (right stick click).
+
+## 2026-11-19: binoculars slowdown found and fixed
+
+- The user's session (W1-3 and the W1 castle binoculars): 14 pictures a second at full zoom, game
+  threads 90% busy, GPU nearly idle, at 2x as well as 2.5x. The receipt's per-draw line showed the
+  cause: "widescreen class" 232 us a draw (2.7 normally).
+- Cause: the widescreen rule for a narrow camera (projection x scale over 5: the World map's item
+  box item, moved out with its HUD ring) ran `pica_draw_side_weight` for every draw of that camera,
+  48 vertices through the vertex shader on the CPU. The binoculars zoomed in are a narrow camera
+  with the whole course drawn through it. Things near the picture's sides could be moved as well.
+- Fix (dk_pica.c): the rule only runs while that camera has at most 12 draws a frame (this frame
+  and the last).
+- Scripted check (W1-3 by world_swap "1 3 3", onto the pad, R held, panning): 60 pictures a second,
+  game threads 23-27% busy, widescreen class 9 us a draw.
+- Left: while panning fast at full zoom some in-between pictures are left out as scene changes
+  (11 in 5 s), each one a 33 ms step. Not heard by script: whether the music still restarts.
+- Fire rooms, goal pole, fire through walls: fine in the user's session.
+
+## 2026-11-18 afternoon: CPU clock test
+
+- The menu's "Stock" CPU clock only leaves the clock alone. On the dev console an overclock service
+  holds it at 1785 MHz either way, so "Stock" and "Boost" measured the same there.
+- New test option `cpu_mhz.txt` (a clock in MHz in the game folder): set at start and checked on every
+  pass of the main loop. The service put 1785 MHz back about 3.4 times a second and the option set
+  1020 MHz again each time, so the run was at 1020 MHz nearly all the time.
+- Test course at 2.5x fixed, 1020 MHz: game threads 53-55% busy (34-36% at 1785 MHz), 60 pictures a
+  second with no late pictures in steady play. The two one-frame stalls of the run (probably the course
+  restarting after a fall, 14 small reads) took 350 ms instead of 220 ms.
+- Not measured at 1020 MHz: the castle fire rooms, the binoculars, load times.
+
+## 2026-11-18 (midday): in-between pictures made and not shown; automatic resolution; 3x
+
+- Correction: the receipt's "GPU time: draws" IS the GPU's time in the game's draws (marks at the
+  start and end of every command list, flush(): the time between lists is not counted). What made
+  it look independent of the resolution was the per-draw overhead removed this morning (table
+  uploads and barriers); since then it grows with the size (2.5x 2850 ms, 3x 3600 ms per 5 s in
+  the test course). The note of this morning that it "includes the GPU waiting for the CPU" was
+  wrong, and so is that sentence in the 0.7.0 release notes.
+- Bug found at 3x: for 15 s "150 in-between pictures made, 0 shown" (30 pictures a second, every
+  picture counted late; taken at first for the World map being too heavy at 3x). The game shows
+  its top pictures from three buffers in turn and in some rhythms shows a picture a frame after
+  drawing it; the single in-between slot then held the next frame's picture already. Each top
+  buffer now has an in-between slot of its own (dk_pica.c g_is, four at most), given up when the
+  game draws the buffer again (interp_new_hook); six large top pictures are kept instead of four.
+  Not reproduced on demand (one run in three before, none in five after); the receipt's
+  "no in-between picture for ..." lines stay to show the reason if it comes back.
+- With that fixed, fixed 3x holds 60 through the test run, World map included.
+- Automatic resolution: a step up was allowed only if busy x (pixel ratio, 1.44 for 2.5x -> 3x)
+  stayed under 65%, so after a step down it did not come back above 45% busy. The growth is now
+  measured at each change (r_est, 1.17 to 1.25 seen) and the limit is 85%. Tested with drs_test
+  thresholds: steps down and up as meant, the back-off holds, no extra late pictures.
+- The game's core, further: sending the fragment uniform block only when it changed (40% of the
+  draws) made no measurable difference and was taken out again. What is left per draw (vertex
+  copies 4.8 us, setup 3.0, widescreen class 2.7, commands 2.3, shaders 1.1) is each a percent or
+  two of the core at most.
+- settings.ini "scale" is an index (0 1x, 1 1.5x, 2 2x, 3 3x, 4 2.5x).
+
+## 2026-11-18 (late morning): the GPU's time per draw, the game's core again
+
+Asked by the user: cheaper in-between pictures on the GPU, and less work per draw on the game's core.
+
+- Measured first (gpu_profile.txt, fixed sizes): in the test scene every draw goes to the main
+  picture (no off-screen passes to reuse), and the GPU's time hardly changed between 2x and 2.5x:
+  the cost was per draw, not per pixel. The receipt showed 40500 barriers per 5 s for 58000 draws.
+- Cause: the game loads other lighting tables for other materials inside a frame (13.8 million
+  table words per 5 s, half of all command words), and the renderer uploaded the whole table image
+  (51 KB) between two full barriers at every change: about 19000 times per 5 s. Now each set of
+  tables keeps an image of its own (32 kept, found by a hash of the rows that were written; dk_pica.c
+  lut_update, sw_light.c pica_lut_dirty): 0 uploads, 18000 binds, barriers 40500 -> 2400. The
+  screen output's wait for the GPU fell from 4340 to 1570 ms per 5 s.
+- Descriptor sets (four images, four samplers) are kept for good in a hashed table of their own
+  instead of 16 per piece of the dynamic area: a draw's descriptors 6.5 -> 0.7 us. A replayed
+  draw reuses its record only while its table set is still the bound one.
+- Command lists: whole commands of lighting table words, vertex float uniform words and plain
+  registers run in short loops (pica_run_list); table values come from tables instead of two
+  divisions a word. Command lists 1190 -> 816 ms per 5 s.
+- Same scene, fixed 2.5x: game threads 42% -> 34% busy (63% two days ago), GX commands 1230 ->
+  824 ms per 5 s, the in-between thread 1090 -> 891 ms. Pictures the same (differences only in
+  animated things and the timer); moving run: no errors, no flash frames.
+- 3x (scale=3 in settings.ini: the value is an index, 0 1x, 1 1.5x, 2 2x, 3 3x, 4 2.5x) holds 60
+  inside the course now, not on the World map (104 late pictures in 5 s): 2.5x stays the default.
+- Note: "GPU time: draws" counts from mark to mark in the command stream, so it includes the GPU
+  waiting for the CPU's next piece; it is not the GPU's load.
+
+## 2026-11-18 (morning): a look at Okxmir/super-mario-3d-land-recompiled; texture decodes
+
+- The user found github.com/Okxmir/super-mario-3d-land-recompiled (MIT; Windows, European game, a
+  patch layer over the Clockwork runtime; title, opening, first map and early 1-1 checked by its
+  author). Read for ideas only. Nothing there this port lacks: logic op 6 is handled here
+  (dk_pica.c logic_op), its 60 Hz is a whole-screen shift, its Mii/StreetPass/microphone are stubs.
+  One idea followed up: it decodes only the changed blocks of a texture sheet rewritten each frame.
+- Meter "decoded again" (dk_pica.c, receipt): in the test scene the two decodes a frame were one
+  64x64 ETC1 texture at 1F35DC80 whose 4 KB page the GPU writes every frame (not its own bytes).
+  Now the last 256 VRAM writes are kept (g_wr) and a texture is decoded again only when a write
+  since its decode overlaps its bytes: 300 decodes per 5 s -> 0, GPU "VRAM work" 383 -> 361 ms per
+  5 s, 5% fewer barriers. Picture unchanged.
+- Correction to the entry before: the build tested and installed at 05:40 was the one WITHOUT
+  interp_shutdown / interp_latched (interp.c did not compile: interp_join used before its
+  declaration; the build script's error went unnoticed and the older NRO was sent). Fixed; this
+  morning's runs (run376 to run378) are the first with that code: quit clean, no flash frames.
+  Check the NRO's time after every build.
+
+## 2026-11-18 (early): in-between pictures on a thread of their own
+
+Asked by the user ("do whatever is necessary to improve performance"). The replay that draws the
+in-between picture ran on the game's GX thread right after the top screen's transfer and kept the
+baton for 5 to 7 ms of every frame.
+
+- gpu/interp.c: a thread (Switch: core 2, priority 0x2A, between audio and the shader compiler)
+  draws the waiting picture. The GX thread hands it over after the frame's last live command, the
+  bottom screen's transfer (`kick`); a frame with no bottom transfer hands over right after the top
+  transfer (learned: 8 bottom transfers in a row make it expected again).
+- Until the thread is done the PICA state and the renderer are its: `interp_join()` at the top of
+  every live GX command (hle_hid_gsp.c gx_command), before a file read's invalidate and a capture.
+  The latch only notes the GPU work up to the hand-over (dk_pica.c dk_kick / dk_latch).
+- dk_pica.c: draw records in two banks by the window's number, so the bottom screen's draws do not
+  take the top's records before its in-between picture is drawn; a change of size is never taken
+  in the middle of an in-between picture and gives up the waiting one.
+- main_nx.c: a new top picture whose in-between picture is not made yet waits a refresh (at most
+  two); the screen output's queue waits for the in-between picture's fence. interp_sync.txt in the
+  game folder keeps the old way. Receipt: "on their own thread: ...".
+- Measured on the console, same scene (the 1-2 slot course, standing): game threads busy 63% the
+  old way, 41% now; 150 of 150 in-between pictures shown, the game's commands waited 2 times in
+  5 s (8 ms). Moving run (vidrun.sh): no errors, no flash frames in the clip.
+- tohb.sh (scratchpad): the hbmenu host tile is looked for among the first three HOME tiles.
+- Later the same morning: the thread ends at the quit (interp_shutdown); a top picture shown
+  before any bottom transfer gives up its waiting in-between picture and the next ones are handed
+  over at once (interp_latched). Meter "GX commands ... another game thread could have run": in
+  the test scene 1220 ms of GX commands per 5 s, of which another game thread was ready for only
+  250 ms: the game's main thread waits for its GPU commands, so drawing the frame's own draws on
+  another core as well would shorten nothing while it waits. Not done.
 
 ## 2026-11-17 (night, 2): the game's core in heavy scenes
 
@@ -858,625 +1478,3 @@ Ideas from TriAevum-Switch's port notes (GPL-3, read only; no code taken).
 - PC probe on Linux (tools/build_probe.sh, tools/pipeline.sh): whole game compiles in under
   3 minutes on 7 jobs. Runs reached: srv, 5 threads, APT wakeup, ndm, cfg, fs (RomFS opened,
   hundreds of reads), gsp (interrupt queue registered), mic, dsp.
-
-## 2026-11-18 (early): in-between pictures on a thread of their own
-
-Asked by the user ("do whatever is necessary to improve performance"). The replay that draws the
-in-between picture ran on the game's GX thread right after the top screen's transfer and kept the
-baton for 5 to 7 ms of every frame.
-
-- gpu/interp.c: a thread (Switch: core 2, priority 0x2A, between audio and the shader compiler)
-  draws the waiting picture. The GX thread hands it over after the frame's last live command, the
-  bottom screen's transfer (`kick`); a frame with no bottom transfer hands over right after the top
-  transfer (learned: 8 bottom transfers in a row make it expected again).
-- Until the thread is done the PICA state and the renderer are its: `interp_join()` at the top of
-  every live GX command (hle_hid_gsp.c gx_command), before a file read's invalidate and a capture.
-  The latch only notes the GPU work up to the hand-over (dk_pica.c dk_kick / dk_latch).
-- dk_pica.c: draw records in two banks by the window's number, so the bottom screen's draws do not
-  take the top's records before its in-between picture is drawn; a change of size is never taken
-  in the middle of an in-between picture and gives up the waiting one.
-- main_nx.c: a new top picture whose in-between picture is not made yet waits a refresh (at most
-  two); the screen output's queue waits for the in-between picture's fence. interp_sync.txt in the
-  game folder keeps the old way. Receipt: "on their own thread: ...".
-- Measured on the console, same scene (the 1-2 slot course, standing): game threads busy 63% the
-  old way, 41% now; 150 of 150 in-between pictures shown, the game's commands waited 2 times in
-  5 s (8 ms). Moving run (vidrun.sh): no errors, no flash frames in the clip.
-- tohb.sh (scratchpad): the hbmenu host tile is looked for among the first three HOME tiles.
-- Later the same morning: the thread ends at the quit (interp_shutdown); a top picture shown
-  before any bottom transfer gives up its waiting in-between picture and the next ones are handed
-  over at once (interp_latched). Meter "GX commands ... another game thread could have run": in
-  the test scene 1220 ms of GX commands per 5 s, of which another game thread was ready for only
-  250 ms: the game's main thread waits for its GPU commands, so drawing the frame's own draws on
-  another core as well would shorten nothing while it waits. Not done.
-
-## 2026-11-18 (morning): a look at Okxmir/super-mario-3d-land-recompiled; texture decodes
-
-- The user found github.com/Okxmir/super-mario-3d-land-recompiled (MIT; Windows, European game, a
-  patch layer over the Clockwork runtime; title, opening, first map and early 1-1 checked by its
-  author). Read for ideas only. Nothing there this port lacks: logic op 6 is handled here
-  (dk_pica.c logic_op), its 60 Hz is a whole-screen shift, its Mii/StreetPass/microphone are stubs.
-  One idea followed up: it decodes only the changed blocks of a texture sheet rewritten each frame.
-- Meter "decoded again" (dk_pica.c, receipt): in the test scene the two decodes a frame were one
-  64x64 ETC1 texture at 1F35DC80 whose 4 KB page the GPU writes every frame (not its own bytes).
-  Now the last 256 VRAM writes are kept (g_wr) and a texture is decoded again only when a write
-  since its decode overlaps its bytes: 300 decodes per 5 s -> 0, GPU "VRAM work" 383 -> 361 ms per
-  5 s, 5% fewer barriers. Picture unchanged.
-- Correction to the entry before: the build tested and installed at 05:40 was the one WITHOUT
-  interp_shutdown / interp_latched (interp.c did not compile: interp_join used before its
-  declaration; the build script's error went unnoticed and the older NRO was sent). Fixed; this
-  morning's runs (run376 to run378) are the first with that code: quit clean, no flash frames.
-  Check the NRO's time after every build.
-
-## 2026-11-18 (late morning): the GPU's time per draw, the game's core again
-
-Asked by the user: cheaper in-between pictures on the GPU, and less work per draw on the game's core.
-
-- Measured first (gpu_profile.txt, fixed sizes): in the test scene every draw goes to the main
-  picture (no off-screen passes to reuse), and the GPU's time hardly changed between 2x and 2.5x:
-  the cost was per draw, not per pixel. The receipt showed 40500 barriers per 5 s for 58000 draws.
-- Cause: the game loads other lighting tables for other materials inside a frame (13.8 million
-  table words per 5 s, half of all command words), and the renderer uploaded the whole table image
-  (51 KB) between two full barriers at every change: about 19000 times per 5 s. Now each set of
-  tables keeps an image of its own (32 kept, found by a hash of the rows that were written; dk_pica.c
-  lut_update, sw_light.c pica_lut_dirty): 0 uploads, 18000 binds, barriers 40500 -> 2400. The
-  screen output's wait for the GPU fell from 4340 to 1570 ms per 5 s.
-- Descriptor sets (four images, four samplers) are kept for good in a hashed table of their own
-  instead of 16 per piece of the dynamic area: a draw's descriptors 6.5 -> 0.7 us. A replayed
-  draw reuses its record only while its table set is still the bound one.
-- Command lists: whole commands of lighting table words, vertex float uniform words and plain
-  registers run in short loops (pica_run_list); table values come from tables instead of two
-  divisions a word. Command lists 1190 -> 816 ms per 5 s.
-- Same scene, fixed 2.5x: game threads 42% -> 34% busy (63% two days ago), GX commands 1230 ->
-  824 ms per 5 s, the in-between thread 1090 -> 891 ms. Pictures the same (differences only in
-  animated things and the timer); moving run: no errors, no flash frames.
-- 3x (scale=3 in settings.ini: the value is an index, 0 1x, 1 1.5x, 2 2x, 3 3x, 4 2.5x) holds 60
-  inside the course now, not on the World map (104 late pictures in 5 s): 2.5x stays the default.
-- Note: "GPU time: draws" counts from mark to mark in the command stream, so it includes the GPU
-  waiting for the CPU's next piece; it is not the GPU's load.
-
-## 2026-11-18 (midday): in-between pictures made and not shown; automatic resolution; 3x
-
-- Correction: the receipt's "GPU time: draws" IS the GPU's time in the game's draws (marks at the
-  start and end of every command list, flush(): the time between lists is not counted). What made
-  it look independent of the resolution was the per-draw overhead removed this morning (table
-  uploads and barriers); since then it grows with the size (2.5x 2850 ms, 3x 3600 ms per 5 s in
-  the test course). The note of this morning that it "includes the GPU waiting for the CPU" was
-  wrong, and so is that sentence in the 0.7.0 release notes.
-- Bug found at 3x: for 15 s "150 in-between pictures made, 0 shown" (30 pictures a second, every
-  picture counted late; taken at first for the World map being too heavy at 3x). The game shows
-  its top pictures from three buffers in turn and in some rhythms shows a picture a frame after
-  drawing it; the single in-between slot then held the next frame's picture already. Each top
-  buffer now has an in-between slot of its own (dk_pica.c g_is, four at most), given up when the
-  game draws the buffer again (interp_new_hook); six large top pictures are kept instead of four.
-  Not reproduced on demand (one run in three before, none in five after); the receipt's
-  "no in-between picture for ..." lines stay to show the reason if it comes back.
-- With that fixed, fixed 3x holds 60 through the test run, World map included.
-- Automatic resolution: a step up was allowed only if busy x (pixel ratio, 1.44 for 2.5x -> 3x)
-  stayed under 65%, so after a step down it did not come back above 45% busy. The growth is now
-  measured at each change (r_est, 1.17 to 1.25 seen) and the limit is 85%. Tested with drs_test
-  thresholds: steps down and up as meant, the back-off holds, no extra late pictures.
-- The game's core, further: sending the fragment uniform block only when it changed (40% of the
-  draws) made no measurable difference and was taken out again. What is left per draw (vertex
-  copies 4.8 us, setup 3.0, widescreen class 2.7, commands 2.3, shaders 1.1) is each a percent or
-  two of the core at most.
-- settings.ini "scale" is an index (0 1x, 1 1.5x, 2 2x, 3 3x, 4 2.5x).
-
-## 2026-11-18 afternoon: CPU clock test
-
-- The menu's "Stock" CPU clock only leaves the clock alone. On the dev console an overclock service
-  holds it at 1785 MHz either way, so "Stock" and "Boost" measured the same there.
-- New test option `cpu_mhz.txt` (a clock in MHz in the game folder): set at start and checked on every
-  pass of the main loop. The service put 1785 MHz back about 3.4 times a second and the option set
-  1020 MHz again each time, so the run was at 1020 MHz nearly all the time.
-- Test course at 2.5x fixed, 1020 MHz: game threads 53-55% busy (34-36% at 1785 MHz), 60 pictures a
-  second with no late pictures in steady play. The two one-frame stalls of the run (probably the course
-  restarting after a fall, 14 small reads) took 350 ms instead of 220 ms.
-- Not measured at 1020 MHz: the castle fire rooms, the binoculars, load times.
-
-## 2026-11-19: binoculars slowdown found and fixed
-
-- The user's session (W1-3 and the W1 castle binoculars): 14 pictures a second at full zoom, game
-  threads 90% busy, GPU nearly idle, at 2x as well as 2.5x. The receipt's per-draw line showed the
-  cause: "widescreen class" 232 us a draw (2.7 normally).
-- Cause: the widescreen rule for a narrow camera (projection x scale over 5: the World map's item
-  box item, moved out with its HUD ring) ran `pica_draw_side_weight` for every draw of that camera,
-  48 vertices through the vertex shader on the CPU. The binoculars zoomed in are a narrow camera
-  with the whole course drawn through it. Things near the picture's sides could be moved as well.
-- Fix (dk_pica.c): the rule only runs while that camera has at most 12 draws a frame (this frame
-  and the last).
-- Scripted check (W1-3 by world_swap "1 3 3", onto the pad, R held, panning): 60 pictures a second,
-  game threads 23-27% busy, widescreen class 9 us a draw.
-- Left: while panning fast at full zoom some in-between pictures are left out as scene changes
-  (11 in 5 s), each one a 33 ms step. Not heard by script: whether the music still restarts.
-- Fire rooms, goal pole, fire through walls: fine in the user's session.
-
-## 2026-11-19 later: in-between pictures, scenery left unblended
-
-- User: the 60 fps "isn't perfect", frames can be felt when the screen scrolls. A burst of 24 output
-  pictures in W1-3 (walking forward off the start platform) showed it: for stretches the pictures
-  came in near-identical pairs (difference 6, 0.5, 6, 0.5), the characters blended and the camera
-  and scenery not, then evenly spaced again.
-- Cause: the scenery's shader reads its matrix through an address register, so every register from
-  the table's start counted as used by the draw. The game uploads the whole table before each
-  draw, with other objects' matrices left in the entries the draw does not use. Those leftovers
-  differ from frame to frame, the draw scored 0.14 to 1.0 against a limit of 0.12 ("too
-  different") and was left as in the new frame.
-- Fix (interp.c): each draw also keeps `own`, the registers read directly plus the table's first
-  entry, and the distance is the smaller of the two measures. Same run after it: 5.6 6.0 6.0 6.1
-  6.0 ..., every picture halfway.
-- A first attempt (table entries written last before the draw) did nothing: the leftovers are
-  written with the draw's own entry.
-- Still as in the new frame: particles whose slot holds another particle in the next frame.
-- Open: the waterfall's edges at W1-3's goal (user's clip shows a ragged, changing fringe); needs a
-  frame capture there. burst.txt "-1 24" is on the dev SD for that (right stick click).
-
-## 2026-11-19 evening: waterfall edges, spinning things
-
-- User's bursts at W1-3's goal: the waterfall's middle scrolls 5 to 6 rows per output picture, its
-  edge layers 0, 13, 0, 12: the edges stepped 30 times a second. Their shift went a tenth of the
-  texture or more per frame, which the "small value that jumps" rule kept as in the new frame.
-- The rule now keeps only steps that are whole sixteenths or thirds in every component (a sheet's
-  cells); other steps are blended, a wrap (1 to 0) blended through, any other step over a half
-  kept.
-- Rotations are blended as rotations (rows blended, made square, lengths restored) once they turn
-  15 degrees, and B's rotation is kept only past 140 degrees. Before, anything that had turned 60
-  degrees kept B's rotation and only its place was blended: coins turned 30 times a second.
-- burst.txt in the game folder also turns on a list of the registers each rule took (receipt).
-  W1-3's start: the kept "far places" are the particle batches (c17 place, c18 life and size, one
-  particle per table entry): a slot holds another particle in the next frame.
-- Not confirmed by me: the waterfall (not reachable by script), the fire piranha's fireballs.
-
-## 2026-11-19 night: whole pictures left unblended; what a draw's shader really reads
-
-- User: "not much has changed", objects still feel wrong, waterfall unchanged. Their bursts near
-  the fire piranhas: now and then one or two in-between pictures in a row equal to the next frame
-  (differences 10.4 2.1 10.4 1.3 among sixes).
-- New receipt line "in-between pictures by outcome" (blended / mostly unpaired / equal to their
-  frame) with details of the first 40 unpaired ones of 100 draws or more. My W1-3 run: about 3 to 8
-  mostly unpaired pictures in 6 s of play, around the moments things come into view.
-- Cause, again leftovers: `own` (direct reads plus the table's first entry) still held particle
-  places and stray values (1e33) for the scenery's shaders, whose branches read some registers only
-  for some materials. Read off the program, the set of registers a draw uses cannot be right.
-- Fix: the draw's shader is run on the CPU on up to eight of its vertices and the float uniforms
-  it reads are noted (pica_shader_reads, pica_draw_reads), kept per kind of draw (signature,
-  program, bool uniforms; 2048 slots). About 180 such runs a second in play (dynamic draws), no
-  change in the game threads' load (35%). Also: a draw that is the only one of its signature in
-  both frames may be judged by its direct reads alone.
-- Same run after it: 0 mostly unpaired pictures in play, burst evenly spaced, coins turn a little
-  in every picture.
-- Wrong on the way: the waterfall's edges are not its scroll values (those were always blended:
-  c12, c15, c18 step 0.017 to 0.05 a frame). Draws 17 and 18 of the capture are the waterfall
-  (three textures); why their edge layer stepped is not shown yet, the pairing is the suspect.
-- tools: scratchpad capu.py reads a capture's two frames into per-draw uniform lists (command
-  buffers jump into VRAM: record 7 is needed).
-
-## 2026-11-19 late night: world sprites without depth testing; fast-turning objects
-
-- User's session on 5a54b58: 4782 in-between pictures blended, 62 mostly unpaired (scene changes),
-  73 equal to their frame (still screens). Better, but the waterfall's sides still glitch and the
-  piranha plant's own motion "feels off".
-- Waterfall: the capture's draws 17 and 18 (the water) pair and blend. Beside it, draw 64: a
-  particle batch (entry 0, 18 vertices, texture 32x256, sizes about 1000) drawn with depth testing
-  off. The rule "without depth testing the draw stays as in B" was meant for the interface; it
-  now applies only to the draws after the last one made with the world camera (g_hud_from).
-  In the old burst, with the camera still, the edges stepped 0/36 while the water stepped evenly.
-- Plant: in the user's burst its head holds one pose for two pictures while turning about 90
-  degrees a frame. Its draw was "too different" (bones in the model's own space, so the turn
-  outweighs the rest). A far draw whose nearest partner has no rival (none, or the next is twice
-  as far) is now paired, once at least half the frame pairs strictly (not at a cut).
-  W1-3 run: 20 to 25 such draws a second, pictures evenly spaced, nothing misplaced seen.
-- Not seen by me: the waterfall and the plant themselves.
-
-## 2026-11-19, last: particles that go far
-
-- User on b570dab: waterfall still glitching; asked about the dust (not done until now).
-- Their receipt at the waterfall: "far place, kept" c26/c35/c44/c53/c62, e.g. (-1887.6 -9322.1
-  -8971.4 50) > (-1886.8 -9396.4 -8971.8 50): the foam falls 74 a frame, over the 60 that marks
-  a slot holding another particle. So it was kept as in B.
-- Now: a place that went 60 or more is still blended when one of the entry's next eight rows
-  points the way it went (its speed; the units differ: a mist particle goes 18 a frame at a
-  "speed" of 82) and it went no further than twice that row's length.
-- Tried and removed: giving such a row a partner from another slot of A (nearest place, nine
-  registers moved together), for dust whose slots move up. It ran while the user watched a test
-  run: "major glitching". Draws that are not particle batches have far rows too. Needs the batch
-  recognised first.
-- Two W1-3 bursts (walking, the fall): evenly spaced, nothing misplaced; 40 to 200 particles a
-  5 s "blended by their speed".
-- A command that dies mid-run leaves the test game open on the console with the test save in
-  place: seen by the user twice today.
-
-## 2026-11-19/20 night: captures replayed on the PC; particle batches, shadows, swapped meshes
-
-- A capture holds two consecutive frames. `MSR_INTERP=1 MSR_REPLAY=<capture> sm3dl_probe extract
-  <run>` now makes the in-between picture of the pair on the reference renderer
-  (frames/top_1.png, interp_00001.png, top_2.png) and, with `MSR_INTERP_DRAWS=1`, logs every
-  draw's partner, the registers that differ and the rows kept as in B (msr_replay_gx,
-  interp_replay_begin). The user's eleven captures (waterfalls, piranha plants) are the test set;
-  nothing here needed the console.
-- Waterfall "sides": foam, batches of eight particles (entry 0, 48 vertices). Three faults:
-  the batches were "too different" from themselves (every particle falling 50 to 76, stray values
-  in x of the second row) and unpaired; a batch whose number of vertices changed had no
-  signature in A; and a place that went 60 was kept as in B. Now: batches are paired by their
-  place among the draws of their signature, or with the draw in the same place; a batch of another
-  size by a signature without the count (only the registers both read are blended); a far place
-  is blended when a row of its entry points along the way it went (either sign: the foam's row
-  is where it came from); a stray component alone is left as in B.
-- The far-place rule now applies only in particle batches (6 vertices each, entry 0). Elsewhere it
-  hit shadow volumes: their matrix is scaled by a hundred and sheared, two of three rows stayed
-  as in B when a plant swung: the shadow sheared and stepped (the user's "shimmering around the
-  plants", "shadow at 30").
-- Slots moving up in a batch (dust, the plant's smoke): the shift of whole slots (-2 to 2) that
-  keeps most particles' third row, or brings them nearest, gives each particle its partner; one
-  with none stays as in B.
-- The plant's head opening its mouth is another mesh (1224 and 1422 vertices, own buffers) or
-  another first texture: paired with the draw in the same place of A (same program and target,
-  A's own signature gone from B), or by a signature without the texture.
-- The interface is the draws after the last depth-tested draw when replaying a capture (no
-  camera there).
-- All eleven captures: no unpaired draw but new batches; pictures sane.
-- Not yet run on the console (in use until about 02:40); a one-shot timer is set.
-
-## 2026-11-20 early morning: live PC runs find what the looser pairing broke
-
-- Live runs on the PC probe (the intro cinematic and the title demo, every picture written:
-  `MSR_INTERP=1 MSR_FRAME_EVERY=1 MSR_FRAMES_AFTER=<s>`) are scored by how much of an in-between
-  picture lies outside what its two frames span. The night's looser rules had faults the eleven
-  captures did not show; test switches `MSR_INTERP_OFF` (a sum: 1 rotations, 2 slides, 4 all looser
-  pairings, 8 slot shifts, 16 far particles, 32 sprites without depth, 64/128/256/512/1024 each
-  pairing pass), `MSR_INTERP_SKIP=a,b,c,d` (draws left as in B), `MSR_INTERP_DRAWS=N` (one
-  picture's draws) and `MSR_INTERP_OUT=picture,draw` (what its registers became) found them.
-- Light streaks in the intro, one picture every 21 frames: a batch that gained a particle. A
-  place row's fourth value is a register number and was blended (14 > 18.5); the rotation pass
-  took A's rows without the slot shift or the "A read it too" test, and turned the new particle's
-  texture matrix towards a leftover. A particle whose place stays as in B now keeps all of its
-  entry; the register before the first particle (c5) no longer passes the speed test; a shift of
-  slots with the count unchanged is found (shares of kept third rows compared, the cost eight
-  times lower).
-- Title demo, black ground for one picture: the "another shape in the same place" pass after a
-  draw had come or gone earlier in the frame. It now needs its neighbours paired in their own
-  places and B's signature new.
-- Storm scene: the "another size" and "another texture" passes took other effects' batches
-  (nearest free within 4 places). Size: the draw in its place among those the same but for the
-  count (or at its index); texture: models only, and near.
-- Three look-alike draws (the light shafts, one model at three sizes): the nearest of A was
-  another's; the one in the same place in their order is taken when about as near. Stray values
-  over 1e9 no longer count in the distance.
-- A block's hit flash getting its second particle, a pale stretched rectangle: registers c4 to c7
-  stay as in B when a batch's count changed.
-- After: intro worst picture 9.6% outside (was 26%), title demo 6.5% (was 35%), the rest chaotic
-  scenes; the eleven captures as before.
-- Console: not run. At 04:40 the screen showed a USB file transfer tool this work did not start
-  and a first test start was closed from outside after 5 s: the console was in use. Note: an empty
-  title id is also what an applet-mode homebrew gives; the screen must be looked at as well.
-- Console, 06:52 to 07:00 (free again): W1-3 bursts at 48 s (run433) and 53.5 s (run435): 24
-  pictures each, every picture as far from its neighbours as the others (no picture stands out,
-  none equal to a neighbour), receipt 150/150 and 151/151 blended, 0 mostly unpaired, 0 equal to
-  their frame. Build installed on the dev SD (byte-checked), burst.txt back, save and settings
-  equal to the restore point.
-- Seen, not from this work (run434, and br19/br22 of the evening before): on the "TOO BAD!" screen
-  the in-between pictures are made but not shown (280 made, 114 shown), every second picture is the
-  one before. Open.
-- Evening, the user's run436 (two right-stick bursts and a 30 s video, W1-3). Plant: one picture
-  of the burst (11 of 24, where the head turns back) has the shadow at about half the size of its
-  neighbours; no capture of that frame pair, not found. Waterfall "a slight glitch in the middle
-  about every 5 s": not in the burst's 24 pictures. The receipts show texture shifts that start
-  over after two pictures ((0 1 0 1.9661) > (0 1 0 0)); the slide rule only went through a wrap of
-  one and left those as in B (the water standing still for a picture every 2 s), and a wrap with
-  values over 2.5 was blended as a plain number (half a picture off). Now a row (unit axis, t)
-  whose t steps by nearly a whole number goes on through the wrap. Captures as before; W1-3 burst
-  at 48 s (run437) clean; installed. Whether this is the glitch the user saw: not confirmed.
-- Night (console free): the plant shadow found. Test tool: burst.txt "T N 1" keeps, for the
-  in-between pictures of a burst, every paired draw's rows in A, in B and as drawn (binary, in
-  memory, written at the burst's end as interp_draws.txt in the run folder; a text log of the same
-  slowed the in-between pictures so that every picture was shown twice). The console was steered
-  to the two piranha plants at W1-3's start (scratchpad play.sh: pause between steps, bursts by the
-  right stick).
-- Measured: in single in-between pictures the head's shadow is gone (dark pixels under a plant
-  4683 > 3759 > 4767). All shadow draws paired in place and blended exactly halfway; one of them
-  had its matrix turn 118 degrees in a frame (the head snapping round). That matrix is a rotation
-  with a size per axis (columns 30, 270, 100): its rows are no rotation's, the rotation pass
-  passed it by, and blended as plain numbers the volume collapsed halfway.
-- Now: three rows whose columns are square to each other, of the same lengths in A and B, turned
-  15 degrees or more, are blended as a rotation (columns made unit, blended, made square, sized
-  again); past 140 degrees B's stays. Console (run440, four bursts): the shadows change evenly
-  (worst dip 32 pixels, was about 1000). Captures: c8 and c9 (plants) changed slightly, the rest
-  as before. Installed; personal zip 0.9.29.
-
-## 2026-11-21 after midnight: the waterfall's flash, not yet found; a flash catcher
-
-- User: the plant's shadow is right; the middle of the waterfall still flashes about every 5 s
-  ("the animation being refreshed"). Run441: two bursts (nothing in their 24 pictures) and two
-  frame captures.
-- The captures, replayed with a test hook that moved one draw's texture row: the falls (draw 29,
-  rows c12 and c18, starting over every 2 s by 1 and by 2) come out the same picture through a
-  forced restart with the rule, and differ without it. Draw 3 (a 128x32 sheet, c12 going down a
-  hundredth a frame) has its row among three that pass as a rotation, so no slide rule saw it; but
-  moving its row changes no pixel of the PC picture. The rule now also takes such rows (values
-  under 16) and a restart by a half; whether that is the flash is not known.
-- Test tools on the Switch, burst.txt's third number (a sum) and fourth:
-  1 the draws of a burst's in-between pictures (interp_draws.txt, binary; scratchpad ilog.py);
-  2 a burst when a texture row starts over by 1.2 or more (after 45 s);
-  4 the flash catcher: every output picture into a ring of 24 (no cost seen: 60 pictures a second,
-    spread 0.3 ms), a picture that stands apart from both neighbours in 40 or more of 2400 cells is
-    saved with the 10 before and 13 after it (burst files, eight a run) and the draws of the last
-    15 to 36 in-between pictures; the right stick saves the ring as it is. The pause menu coming up
-    sets it off too.
-  fourth number: MSR_INTERP_OFF's sum.
-- Installed with burst.txt "-1 24 4" for the user's next visit to the waterfall (theirs was
-  "-1 24": scratchpad burst_user.txt). Personal zip 0.9.30.
-- The flash catcher as first made went off on anything that moved (the camera most of all): the
-  user's run446 had its eight files gone by 85 s, before the waterfall. Now the right stick arms it
-  for 20 s (the user stands still first); a cell must stand apart by 40 and twice what its
-  neighbours differ by. Console, standing 20 s armed at W1-3's start: nothing kept, 17 cells at
-  most. One real find among the false ones (run448, file 3): the picture in which Mario lands has
-  some of the landing smoke missing and Mario in another pose. Open.
-- Lost: the scratchpad copies of the first two of the eleven captures (u3, overwritten by a
-  download; not on the SD any more). The replay set is now run441's two (waterfall) and the nine
-  others. The scratchpad's volume ran full once (16 GB of bursts); a restore's compare failed for
-  that reason and was done again after making room: save, settings, burst.txt and the build as
-  they should be.
-- The waterfall's flash, found (user's run451: catcher armed twice at the waterfall, five rings
-  kept, each with a picture whose falls stand at another place in their flow). The draws kept
-  with them: the falls (draws 29 and 30) have three texture rows starting over together every
-  2 s: c12 (0 1 0 t) by 1, c18 (0 1 0 t) by 2 and c15 (0 3 0 t) by 3. The first two went through
-  the wrap; c15 has a 3 on its axis, was no "unit" row and no value under 2.5, and was blended
-  to 1.47: half a picture off. The user's "every 5 seconds or so" was every 2.
-- Now: a row with one value on its axis, of any size, the same in both frames, whose fourth
-  value (under 16 in both) steps by more than a half: near a whole number or a half it goes on
-  through the wrap, else (not in a rotation) it stays as in B.
-- PC, the waterfall capture with the three restarts forced on draws 29 and 30: the in-between
-  picture is the same as without a restart (0 pixels differ); with the slide rules off 6544 differ.
-  Console: not seen there yet (no falls in view near the start; the flash catcher armed there with
-  the rules off kept nothing). Installed, burst.txt back to the user's "-1 24". Personal zip 0.9.31.
-
-## 2026-11-22 early morning: camera up/down, the bottom screen audit
-
-- User (console, d3d7211): waterfall now right, plant shadow right, no scrolling faults seen,
-  landing smoke fine.
-- Right stick camera: up and down the other way round at the user's request (main_nx.c, after
-  the menu's "Camera direction"); left and right as before.
-- User's standing goal: the port should never need the second screen; anything that does gets a
-  single-screen route. The game's touch layouts (LayoutData): ButtonItemStock (item box: ZR
-  already), ButtonLuigi (Mario/Luigi switch on the map, later in the game), CameraMenu (in-course
-  camera and gyro buttons: ChangeCamera, ChangeGyro), PhotoAlbumMenu (Toad house album: pages,
-  save to SD, back), ButtonBack, StreetPass screens, Cursor. Which of these also take buttons is
-  not known yet; each one without a button gets one (or a port-menu entry), the pointer stays as
-  the fallback.
-- "TOO BAD!" screen (in-between pictures made, about half shown): a PC run to reach it went to the
-  game's opening instead (that save starts a new game). Console runs 454 and 455 (W1-3, Mario
-  walked into the piranha plants until a life was lost): the five seconds holding the loss and
-  the "TOO BAD!" screen had 149/149 and 141/141 in-between pictures shown, 16.7 ms apart; the
-  only late picture is the game's own 220 ms frame at the course restart. The earlier "280 made,
-  114 shown" covered a 14 s stretch with a burst saved in it: saving a burst stalls the screen
-  output (1.4 s and 6.1 s in run455, "319 made, 93 shown") while the game goes on. Run455's two
-  bursts have no picture equal to its neighbour. Not a fault of the port; closed.
-- Camera, console run454: right stick up now lowers the camera (looking up toward the sky).
-- Build installed on the dev SD (byte-checked); the user's save had changed since the last
-  restore point and was taken as the new one before the tests; save, settings and burst.txt
-  equal to it after both runs. Personal zip 0.9.32.
-
-## 2026-11-22 (day): the bottom screen without the touch screen
-
-- Console run456 (side by side, to see the bottom screen): in a course it shows the item box
-  (ZR / minus already) and two arrow buttons that turn the camera (the right stick does that).
-  The pause menu and its "Return to course selection?" take A and B. The World map's bottom
-  screen: world tabs (a shortcut; walking off the map's edge goes to the next world, R does not
-  switch tabs), course info (display only), and later in the game the Mario/Luigi button.
-- The Mario/Luigi button is the one thing found that only a touch reaches: a left stick click on
-  its own (released without the right stick, so the screenshot combo is untouched) on the World
-  map now touches it (LayoutData/ButtonLuigi: 48x48 at 132,-72 from the centre, the bottom
-  screen's 292,190; the item box's layout gives 160,128 the same way, where the ZR tap works).
-  The map is told by its bottom screen (light strip at the top, a coloured panel, the light HUD
-  bar at the bottom; not any of the other kinds). Console run457 (single screen): in the course
-  "not the World map, nothing done", on the map "World map, Mario/Luigi button touched". The
-  change of character itself is not tested: Luigi is not open in any save here.
-- Not reached yet and not checked: the Toad House photo album (PhotoAlbumMenu: pages, save to
-  SD, back) and the StreetPass screens; the touch pointer (right stick held in) covers them.
-- Build on the dev SD (byte-checked), save, settings and burst.txt equal to the restore point.
-  Personal zip 0.9.33.
-
-## 2026-11-22 (afternoon): every touch-only screen that can be reached
-
-- The game's own text (SystemMessage) names what takes a touch: the Mario/Luigi icon ("Tap ... on
-  the Touch Screen"), the world tabs ("to go back to worlds you've visited"), the stored item and
-  the P-Wing ("tap the Touch Screen": the item tap on ZR / minus covers both).
-- File select (console runs 460-467, side by side and single screen): A, D-pad, X, Y, L, R do not
-  reach a file's options button; on a file's own screen Copy and Erase take only a touch (A and the
-  D-pad do nothing there, B goes back). The questions after them ("Copy this file?", "Erase this
-  file?") and the choice of the file to copy over take the D-pad, A and B.
-- Now: a left stick click on the file select touches the options button of the file the cursor is
-  on (its dark red brackets; nothing on an empty file or the back button); on the file's screen X
-  touches Copy and Y Erase (the game still asks first). Single screen shows the file's screen
-  (new kind BK_INFO: orange frame, light sheet) and the list of files to copy over (the source
-  row is white) by themselves; it now waits 30 pictures instead of 10 before going back to the
-  top screen, as the fade between a file's screen and its question took longer and the top
-  screen came up for a moment (run466); a scene change still ends it at once. Run467: Erase and
-  Copy each up to their question and cancelled with B, the bottom screen shown throughout;
-  run468: the usual start into the course unchanged.
-- Binoculars: Zoom In/Out on the bottom screen, but R held zooms as well (11-19). World tabs: a
-  shortcut only; the start pipe and the map's edge lead between worlds. Pause menu, Game Over
-  menu, dialogs: buttons.
-- Not reached: the photo album (a Toad House in World 3; world_swap "3 1 3" swapped the table, 8
-  values, but the game still started the old course) and StreetPass (no other consoles to meet on
-  the Switch). The pointer (right stick held in) stays for them.
-- Build on the dev SD (byte-checked), save, settings and burst.txt equal to the restore point after
-  every run. Personal zip 0.9.34.
-
-## 2026-11-22 (afternoon, 2): a finished save: Luigi, the photo album, the 3DS's SD card
-
-- The user gave a finished save found online (GameData.bin, same 18444-byte format; files B and C
-  at Special 8, five stars). Kept in the scratch folder only, used as the test save (play.sh
-  TSAVE); the user's own save restored and checked after every run.
-- Mario/Luigi: on the World map the L button sits where the layout put it (bottom screen 292,190);
-  a left stick click changed Mario to Luigi and the button to M (run469 side by side, run473/475
-  single screen).
-- Photo album (World 3's Toad House, walked to on the map): the pages turn with the D-pad; "Save
-  to SD Card" takes only a touch (A, X, Y, R do nothing). A left stick click on the album now
-  touches it (album told by its beige sheet, the white page number between the dark red arrows,
-  the yellow bar).
-- The save went to the 3DS's SD card (archive 9: the camera's phtcache.bin, then
-  DCIM/100NIN03/HNI_0001.JPG and .MPO), which the port refused (ERR_UNSUPPORTED; the receipt calls
-  every refused request "save data", nothing reached the save folder). Archive 9 is now a folder
-  3ds_sd next to the save folder: run472 "Saved to SD Card", a 400x240 JPEG of the album page
-  (EXIF Nintendo 3DS) and the 3D MPO. Single screen (run474): the message is shown, OK and back
-  work. The test photos were deleted from the console again.
-- Single screen: entering a course the bottom screen is all yellow with a light corner for a few
-  pictures, which the file select's rule took (run474, now logged with the colours it saw); both
-  file select rules now want the white margin left of the files. A finished file's screen has its
-  stars and the crown by the lives where the file-screen rule looked: two other light points
-  instead. Run475-478 (both saves): file select, a file's screen, Copy, the list to copy over and
-  back, all on the bottom screen in single screen; no false file select entering W3-2.
-- Build on the dev SD (byte-checked). Personal zip 0.9.35.
-
-## 2026-11-22 (evening): the black-screen hang after many course starts (thread slots)
-
-- Course sweep with the finished save (scratch sweep.sh: walk the map, enter, ~20 s of dash and
-  jumps, three screenshots, back to the map; the receipt split per course by a left stick click):
-  World 2-1 to 2-4 at 30/60 with no faults; then on World 2's airship both screens went black and
-  stayed so (game threads 5% busy, five draws a frame, silent), also in an earlier run after a
-  course exit.
-- Reproduced (run483, run484): left on the airship Mario dies at the first burner by himself; at
-  the 11th death the restart never came. The receipt at quit now lists every game thread and what
-  it waits on (sched_summary), and quit_dump.txt in the game folder (test only, "address words"
-  lines) adds words of game memory. The main thread waited in its VSync loop (0x223C1C, counters
-  at 0x41CFA0+0x154/0x158, the GSP interrupt dispatcher at 0x41D1B0 still counting); 20 threads
-  "ended": the game starts a loader thread (0x1073B8) at every course start and restart, and the
-  scheduler never gave an ended thread's slot back (32 slots). The 33rd thread could not start and
-  the game waited for it forever. Every ended thread's host thread (8 MB stack) also stayed parked.
-- Fix (os/sched.c): an ended thread hands the baton on and its host thread exits; creating a
-  thread first frees the slots of exited ones (a handle of such a thread still reads as ended). A
-  receipt line if no slot is free. Console run485: 42 deaths in a row on the airship (lives 95 to
-  53), 60 loader threads created, no hang.
-- Anyone playing long enough (about 30 course starts, restarts and exits in one session) would have
-  met this.
-- Build on the dev SD (byte-checked). Personal zip 0.9.36.
-
-## 2026-11-22 (night): every course with the finished save; the Special 8 map at 60
-
-- Course sweep (scratch sweep.sh, course.sh, plan.py, kind.py: the map walked with its steps
-  checked on the bottom screen, each course entered, ~20 s of dash and jumps, three screenshots,
-  back to the map by pause / To Course Selection / its question, each checked; the receipt split
-  per course): every course of Worlds 1-8, World 8's extension and final castle (8-6, the last
-  Bowser castle), and Special Worlds 1-8 with their castles and airships and the crown course,
-  about 95 courses (Toad Houses and Mystery Boxes left out; the album house and Toad houses were
-  visited by hand). Runs 486-496. Every course loads and plays, 30 game frames a second, in-between
-  pictures made and shown for all but the deliberate cuts, no warnings in any receipt, nothing
-  wrong in the screenshots.
-- The thread-slot hang (evening entry) came out of this sweep.
-- The Special 8 map: 22 pictures a second (console screenshots "22.0 FPS"), game threads 84-92%
-  busy, the in-between thread's matching 3.8 s of every 5 s (about 35 ms a frame; 400 draws, a few
-  hundred of them sparkle batches of one kind, each B draw measured against up to 97 A draws twice).
-  Capture of the map (run497) replayed on the PC with MSR_INTERP_BENCH=N (probe only: the matching
-  N times, its time and a checksum of the pairs): 13.6 ms a frame on the PC.
-- Faster with the same result (interp.c): each candidate measured once, nearest and second nearest
-  in the same pass, the distance kept for the "same place in the order" check (7.0 ms); which
-  components of each register count in a distance worked out once per draw (Snap.ok), the sums in
-  the same order (4.0 ms). Checksums and in-between pictures byte-equal before and after on the
-  map capture and on W1-3's waterfall capture (0.74 > 0.61 ms there).
-- Console run498: the Special 8 map at 60 pictures a second (59.9-60.1 refreshes), the matching
-  about 9 ms a frame, game threads 30% busy.
-- At the user's request the dev console keeps the finished save as its active save (the user's
-  own save backed up on the SD as save_backups/GameData-own-before-100percent.bin and in the work
-  folder's test_saves); the tests restore the finished save; the personal zip keeps the user's own.
-  Personal zip 0.9.37.
-
-## 2026-11-24 (morning): the item box past World 1, world tabs on L and R
-
-- User on 0.8.0: camera fine; file select, Copy and Erase work; the Special 8 map does not
-  stutter. A left stick click on the World map changes Mario and Luigi (as meant: the photo album
-  is not on the map but in World 3's photo Toad House, where the click saves the page to the SD
-  card). The item box was missing from the top screen in courses; wanted: a way to move between
-  worlds on the map.
-- Item box: single screen draws the course bar and the item box over the top screen only while
-  the bottom screen is the course HUD, which bottom_kind() told by the bar's green. The bar takes
-  each world's colour (green in World 1 only; blue, orange, grey, near-white, pink ... elsewhere:
-  the sweep's 130 course screenshots had 16 colours), so past World 1 neither was shown. Now also
-  the item box's yellow ring (160,58 / 160,198 / 90,128 / 230,128) on the light sheet; no other
-  bottom screen of the ~1000 kept from the sweeps (maps, pause, files, album, dialogs) matches it.
-  Console run501: W3-1, the blue bar and the stored Statue Leaf at the top right.
-- World tabs (touch only in the game; LayoutData/CourseSelectWorld and ...WorldSP: BoxW1-8,
-  40 wide at 20 + 40 k, y 20): on the World map L and R touch the tab left or right of the open
-  one, whose pointer below it (y 44) has the panel's colour (sweep maps: within 20 for it, 130 or
-  more for the others). The tabs reach the worlds of the row shown; the pipes lead between W and
-  S ("You can now use pipes to travel to Special Worlds"). Runs 500/501 (single screen): at W1,
-  L does nothing; R three times to W4, L back to W3, each "world tab N touched (tab M was open)";
-  L in a course does nothing on the map's account.
-- Test rig: a refused start (the console's save had changed since the restore point: the user had
-  played) let the script's later steps press buttons on the HOME menu and its end step put the old
-  restore point over the user's newer save. The save was put back at once from the copy taken
-  just before (byte-checked), the HOME menu left as it was (one B closed a user picker the presses
-  had opened). play.sh now refuses steps and the end step without a started game. The user's
-  current save is the new restore point.
-
-## 2026-11-24 (day): the World map told in every world; automated rounds through all 16 worlds
-
-- The map test of the bottom screen (Mario/Luigi click, L/R tabs) wanted the tab strip neutral at
-  160,10, which is World 5's own tab while it is open, and a strongly coloured panel, which World 6
-  (light blue) and World 7 (pink) are not: there the click and the tabs did nothing (run504: the
-  receipt's tab lines stop at 5). Now colour-free: six of the eight tabs grey at y 10 and one tab's
-  pointer (y 44) in the panel's colour, the nearest at least 50 closer than the next (a grey panel:
-  21 against 97). On the sweeps' screenshots it takes all 522 maps the sweep's own classifier took
-  and nothing else (869 other bottom screens).
-- Automated rounds (single screen, the 100% save, screenshots checked on the top screen): W1..W8 by
-  R with a course in each, the W7 start pipe to S7, L to S1, S1..S8 by R with a course in each, the
-  S7 pipe back to W7, L to W1. Run509, two rounds: 32 courses, 57 tab jumps, each the tab expected
-  (receipt); the item box (its ring) on the top screen in every course (the two misses are Mario
-  falling into S2-1's pit, black pictures); every course 28-30 game pictures a second shown at 60,
-  no warnings, the only pictures over 100 ms late the game's own frames while a course loads.
-  Over 34 course starts in one session: no hang, thread slots given back.
-- Plus is not taken for about 3 s while Mario drops back in after a lost life (runs 507/508, side by
-  side and single screen; the menu comes on a later press). Presumably the game's own rule.
-- The receipt cannot be read over FTP while the game runs (0 bytes): the tests check screenshots
-  (single screen: map, pause, the question, the item box ring) and read the receipt after quitting.
-
-## 2026-11-24 (afternoon): the replay test set and shader records rebuilt
-
-- A cleanup of old test output also deleted the replay captures (run441's two and the nine others),
-  the fragment records behind shaders.pack and the probe's starting saves. None was in the repo.
-- New replay set: 12 two-frame captures made with the probe alone (MSR_CAPTURE, MSR_CAPTURE_AT;
-  1-1, 1-3, the maps of S7 and S8). MSR_NO_RIGHT_EYE=1 is needed while capturing: with the right eye
-  drawn every picture comes twice and the two pictures compared are the same frame (0 moving pixels;
-  the probe captures of 11-19 had this). The S8 map: matching 4.1 ms.
-- Not covered any more: 1-3's waterfall (foam batches, the falls' texture rows), and the plants as
-  captured in play on the console; a change there needs new captures from the console.
-- Fragment records: every course slot of the 16 world tables run in the probe (MSR_FS_DUMP), with
-  the console logs left: 653 configurations, 454 of the pack's 465 and 199 others. A trial pack: 1314
-  shaders, the 916 it shares with the present one byte-equal. The present pack is unchanged.
-
-## 2026-11-24 (evening): release 0.8.1
-
-- Asked by the user: GitHub, the release and the personal zip brought up to date. Version 0.8.1, notes
-  in release-0.8.1.md, personal zip 0.8.1 (the user's own save, as before).
-- Against the build of the automated rounds (09:42) the NRO differs in 45 bytes: the build ID twice, the
-  version digit and four bytes in vram_store, vram_transfer and vram_transfer_img. uam is not
-  deterministic there: six compiles of the same sources gave 4, 5 and 4 variants of these three (all
-  other shaders the same each time). Not started on the console again.
-- build_nro.sh run from the repository instead of the work folder fails at the link, after making
-  empty build/ and gen/ folders in the repository (removed).
-
-## 2026-11-24 (night): the user's test of the 0.8.1 code
-
-- User, on the console's build (the 09:42 one: 0.8.1's source with the version number of 0.8.0): "looks
-  perfect", no issues in any item of the test list: Mario/Luigi click in Worlds 5 to 7; L and R on the
-  map and the item box in ordinary play; boss fights; 1-3's waterfall; binoculars; a long session with
-  many course starts; port menu settings. Left unconfirmed: StreetPass.
-- README and the 0.8.1 notes brought up to date (text only, no new build).
-- The homebrew menu showed version 0.0.1 for every build (user, from the 0.8.1 zip): nxbuild.sh had it
-  fixed in the nacptool line. It now takes MSR_VERSION from main_nx.c; personal zip 0.8.1 remade (the NRO
-  otherwise differs in the build ID and two bytes of the three shaders above). The v0.8.1 tag has the old line.
-
-## 2026-11-24 (night, 2): the Thorhax intro, the homebrew menu's name (0.8.2)
-
-- Asked by the user: name "Super Mario 3D Land NX" and author "Thorhax" in the homebrew menu (nxbuild.sh),
-  and the intro of the Shaolin Monks port (the same video and sound as in the other ports).
-- The module is in runtime/switch/thorhax_intro with this port's log and hold (its README.md). The deko3d
-  swapchain is made and audout opened only after it (one window, one libnx audout session); input is not
-  polled meanwhile, and afterwards not before all buttons are up. Everything else loads behind it; the
-  game runs to its first picture or sound (3 black pictures) and is held there by the port menu's pause,
-  so its logo fade and jingle are not missed. The sound starts near the writer (stretch_start_near): the
-  game had mixed up to 38240 silent samples while held, more than the ring.
-- Console (two starts, to the title screen): run511 169 of 169 video frames shown, none late, decode 8.3 ms
-  on average, then the logo fade at 60, clean quit; run512 (final build) skipped with A at 5.5 s, the press
-  did not reach the game, clean quit. Not tried: HOME or sleep during the video.
-- Test runs: intro_off.txt in the game folder leaves the intro out.
-- Release 0.8.2 asked for by the user; the new build copied to the console.

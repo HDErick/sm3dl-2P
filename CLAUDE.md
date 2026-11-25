@@ -26,5 +26,5 @@ Metroid: Samus Returns port; most `runtime/` and `tools/` code comes from there.
 ## Build and test
 
 - Switch builds: devkitPro `devkitpro/devkita64` Docker image on this PC (see tools/switch/README.md).
-- Console on the LAN: sys-botbase, FTP and nxlink; login and scripts in the MK9 project's rig
-  (`/root/tmp/claudecode/xbox/mortalkombat9/mk9-nx/rig/rig.env`, never copied into this repo).
+- Console on the LAN: sys-botbase, FTP and nxlink (scripts in `rig/`; addresses and
+  logins in `rig/rig.env`, which is never committed).
