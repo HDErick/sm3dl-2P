@@ -303,6 +303,8 @@ static int is_green(u32 c) { return PG(c) > 200 && PR(c) < 150 && PB(c) < 150; }
 static int is_yellow(u32 c) { return PR(c) > 215 && PG(c) > 170 && PG(c) < 240 && PB(c) < 70; }
 static int is_orange(u32 c) { return PR(c) > 215 && PG(c) > 140 && PG(c) < 235 && PB(c) < 70; }
 static int is_grey(u32 c) { return c_min(c) > 195 && c_max(c) < 236 && c_max(c) - c_min(c) < 12; }
+static int is_btn_yellow(u32 c) { return PR(c) > 215 && PG(c) > 170 && PB(c) < 70; }   // the arrow buttons' yellow reaches green 246
+static int is_dark_red(u32 c) { return PR(c) > 70 && PR(c) < 170 && PG(c) < 60 && PB(c) < 60; }
 static int g_files_rule;   // which rule found the file select last (1 the list, 2 the list to copy over): the receipt
 static int bottom_kind(void) {
     if (is_green(bpx(4, 4)) && is_green(bpx(4, 30)) && is_green(bpx(316, 30)) &&
@@ -313,6 +315,18 @@ static int bottom_kind(void) {
     // 900 other bottom screens from the sweeps: no other screen has it)
     if (is_yellow(bpx(160, 58)) && is_yellow(bpx(160, 198)) && is_yellow(bpx(90, 128)) && is_yellow(bpx(230, 128)) &&
         is_light(bpx(8, 120)) && is_light(bpx(20, 100))) return BK_HUD;
+    // with the item box empty its ring is grey ("NO ITEM"), so past World 1 neither rule above held and the
+    // course HUD was missing from the top screen (tester 11-30; the item cheat kept the box full in our own
+    // rounds). The box's two arrow buttons (yellow, dark red arrows) are there in every course: on the
+    // light sheet, under a bar of one colour that is not light (the album's arrow buttons sit elsewhere on
+    // an all-light sheet). Probe S4-1 with the box empty, and no other screen of the probe runs, 11-30.
+    {
+        u32 b0 = bpx(4, 4), b1 = bpx(316, 30);
+        int bar = abs(PR(b0) - PR(b1)) + abs(PG(b0) - PG(b1)) + abs(PB(b0) - PB(b1)) < 24 && !is_light(b0);
+        if (bar && is_btn_yellow(bpx(270, 162)) && is_btn_yellow(bpx(287, 145)) && is_btn_yellow(bpx(255, 207)) &&
+            is_btn_yellow(bpx(240, 190)) && is_dark_red(bpx(290, 163)) && is_dark_red(bpx(236, 207)) &&
+            is_light(bpx(8, 120)) && is_light(bpx(20, 100)) && is_light(bpx(8, 200))) return BK_HUD;
+    }
     if (is_yellow(bpx(4, 4)) && is_yellow(bpx(8, 120)) && is_yellow(bpx(312, 120)) && is_yellow(bpx(8, 200)) && is_yellow(bpx(312, 200))) {
         int d = 0;
         for (int y = 8; y < 34; y += 2) for (int x = 10; x < 90; x += 2) if (c_max(bpx(x, y)) < 70) d++;

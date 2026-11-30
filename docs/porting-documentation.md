@@ -672,7 +672,7 @@ MSR_FRAME_EVERY=60 build/probe/sm3dl_probe extract runs/name
 ```
 
 `MSR_INPUT` holds buttons over game-time ranges (`A B X Y L R START SELECT UP DOWN LEFT RIGHT`, circle pad
-`CUP CDOWN CLEFT CRIGHT`, right stick `RSUP ...`, `TOUCHITEM`). A run starts from `<run>/save`, `<run>/save_ext7` and
+`CUP CDOWN CLEFT CRIGHT`, right stick `RSUP ...`, `TOUCHITEM`, a touch anywhere `T<x>_<y>`). A run starts from `<run>/save`, `<run>/save_ext7` and
 `<run>/save_cec` together. Section 20 lists the switches.
 
 ### Level 2: captures

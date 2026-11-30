@@ -5,6 +5,27 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-11-30: the corner HUD with the item box empty
+
+- A tester's report (0.8.2, single screen): the corner HUD missing outside World 1 with HD textures off (a clip
+  with no corner HUD), and with them on from after World 3's Boom Boom (4-1 too); turning HD textures back on
+  seemed to bring it back. Also a Mystery Box text box with gaps ("D id you get the Star Medal ?") with HD off.
+- Cause of the first: bottom_kind() took the course HUD by World 1's green bar or by the item box's yellow ring.
+  With the box empty the ring is grey ("NO ITEM"), so past World 1 neither held. Our rounds (run509) had the item
+  cheat on (cheat_item=4), so the box was never empty. Not the HD textures: the probe (no pack) shows the same.
+- The probe's world swap keeps World 1's bar (the slots stay World 1's), so it cannot test this. New probe input
+  T<x>_<y>@t0-t1 touches anywhere on the bottom screen; with it the 100% save reaches World 4's map tab and S4-1.
+- Rule 3: the item box's two arrow buttons (yellow up to green 246, dark red arrows) on the light sheet under a
+  bar of one colour that is not light. On 261 probe bottom pictures: all 32 the old rules took, the 34 of S4-1
+  with the box empty they missed, none of the 195 others (title, files, maps, loading).
+- Console run513 (new build, test profile, 100% save, item cheat off, HD on): S8-1 (yellow bar) with the box
+  empty, the corner HUD with "NO ITEM" drawn in all eight course screenshots; clean quit, save/settings/burst
+  restored and compared. Run514 (HD textures off, item cheat off): S8, the S7 pipe to W7, L to W4; 4-1 with the
+  stored item used: the corner HUD with "NO ITEM" in every course screenshot; clean quit, all restored.
+- Open: the Mystery Box text gaps (MysteryBox_Introduce in SystemMessage; the gaps are where the message's
+  icon and colour codes are). Not reproduced yet: the game shows it only at a file's first Mystery Box, and the
+  100% save has seen it (run514 went straight to the box's challenge, HD off).
+
 ## 2026-11-24 (night, 2): the Thorhax intro, the homebrew menu's name (0.8.2)
 
 - Asked by the user: name "Super Mario 3D Land NX" and author "Thorhax" in the homebrew menu (nxbuild.sh),

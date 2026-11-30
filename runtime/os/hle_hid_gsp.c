@@ -414,7 +414,11 @@ static void probe_script(void) {
     char buf[2048];
     snprintf(buf, sizeof buf, "%s", e);
     for (char* tok = strtok(buf, ","); tok; tok = strtok(0, ",")) {
-        char name[16]; double t0, t1;
+        char name[16]; double t0, t1; int tx, ty;
+        if (sscanf(tok, "T%d_%d@%lf-%lf", &tx, &ty, &t0, &t1) == 4) {   // T<x>_<y>: a touch anywhere on the bottom screen
+            if (now >= t0 && now < t1) { msr_touch_down = 1; msr_touch_x = tx; msr_touch_y = ty; touch = 1; }
+            continue;
+        }
         if (sscanf(tok, "%15[A-Z]@%lf-%lf", name, &t0, &t1) != 3) continue;
         for (int k = 0; k < 12; k++)
             if (!strcmp(name, names[k]) && now >= t0 && now < t1) b |= 1u << k;
@@ -436,7 +440,7 @@ static void probe_script(void) {
     { extern volatile float msr_cam_stick_y; msr_cam_stick_y = rsy; }
     if (getenv("MSR_CAM")) msr_cam_mode = atoi(getenv("MSR_CAM"));
     if (getenv("MSR_ITEM")) msr_cheat_item = atoi(getenv("MSR_ITEM"));
-    if (!touch && getenv("MSR_INPUT") && strstr(getenv("MSR_INPUT"), "TOUCHITEM")) msr_touch_down = 0;
+    if (!touch && getenv("MSR_INPUT") && (strstr(getenv("MSR_INPUT"), "TOUCHITEM") || strstr(getenv("MSR_INPUT"), ",T") || !strncmp(getenv("MSR_INPUT"), "T", 1))) msr_touch_down = 0;
     {   // MSR_MEMDUMP="t1,t2,...": the game's data/bss and linear heap to <run>/mem_<t>.bin (cheat hunting)
         static double done_t = -1;
         const char* md = getenv("MSR_MEMDUMP");
