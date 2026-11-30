@@ -646,7 +646,8 @@ int pica_draw_wide_class(int indexed) {
         ys[i] = v.pos.y / v.pos.w; xs[i] = v.pos.x / v.pos.w;
     }
     float y0 = 9, y1 = -9, x0 = 9, x1 = -9;
-    int lo = 0, hi = 0, mid = 0;
+    int lo = 0, hi = 0, mid = 0, both = 0;
+    WBox side[2] = {{9, -9, 9, -9, 0}, {9, -9, 9, -9, 0}};   // the pieces on the clip -y side, on the +y side
     if (whole) {   // triangle by triangle (text keeps its unused letters as empty triangles at the origin: left out)
         u32 step = mode == 0 ? 3 : 1;
         for (u32 i = 0; i + 2 < n; i += step) {
@@ -662,12 +663,16 @@ int pica_draw_wide_class(int indexed) {
             if (t1 > y1) y1 = t1;
             if (u0 < x0) x0 = u0;
             if (u1 > x1) x1 = u1;
+            if (t0 >= 0.55f || t1 <= -0.55f) {
+                WBox* sb = &side[t0 >= 0.55f];
+                if (t0 < sb->y0) sb->y0 = t0; if (t1 > sb->y1) sb->y1 = t1; if (u0 < sb->x0) sb->x0 = u0; if (u1 > sb->x1) sb->x1 = u1;
+            }
             if (t0 >= 0.55f) hi++; else if (t1 <= -0.55f) lo++; else mid++;
         }
         if (!lo && !hi && !mid) return 0;
         // (a draw across the whole width is not treated apart: a wipe is several draws that must stay joined;
         // squeezed like the rest, with its vertices on the screen's edge left there by the vertex shader)
-        if (hi && lo && !mid) return mode == 0 ? 4 : 0;   // pieces at both sides, none across the middle (4: drawn once per side)
+        if (hi && lo && !mid) { if (mode != 0) return 0; both = 1; }   // pieces at both sides, none across the middle (4, below)
     } else {
         for (u32 i = 0; i < m; i++) { if (ys[i] < y0) y0 = ys[i]; if (ys[i] > y1) y1 = ys[i]; if (xs[i] < x0) x0 = xs[i]; if (xs[i] > x1) x1 = xs[i]; }
     }
@@ -695,6 +700,24 @@ int pica_draw_wide_class(int indexed) {
         memcpy(last, cur, sizeof(WBox) * ncur);
         nlast = ncur;
         ncur = 0;
+    }
+    // Pieces at both sides and none across the middle: corner HUD pieces of both sides in one draw (4:
+    // drawn once per side, each from its own edge), unless a side touches something placed with the
+    // middle: then it is the ends of a centred thing. A line of text is a draw per font sheet, and the
+    // Mystery Box's "Did you get the Star Medal?" has its "D" and "?" alone in one: they were moved to
+    // the edges, away from the rest of the line ("D  id ... Medal  ?". Tester, 11-30).
+    if (both) {
+        int joined = 0;
+        for (int s = 0; s < 2 && !joined; s++) {
+            for (unsigned g = 0; g < nlast && !joined; g++) if (last[g].w == 0 && WTOUCH(side[s], last[g])) joined = 1;
+            for (unsigned g = 0; g < ncur && !joined; g++) {
+                float cw; WWEIGHT(cur[g].y0, cur[g].y1, cw);
+                if (cw == 0 && WTOUCH(side[s], cur[g])) joined = 1;
+            }
+        }
+        if (!joined) return 4;
+        static int said;
+        if (!said) { said = 1; msr_receipt("widescreen: a draw with pieces at both sides kept with the middle (the ends of a centred line)"); }
     }
     WBox me = {y0, y1, x0, x1, 0};
     WWEIGHT(y0, y1, me.w);

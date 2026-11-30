@@ -5,6 +5,26 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-11-30 (2): the Mystery Box text gaps were widescreen (0.8.4)
+
+- Console A/B of the same Mystery Box line (the user's own save copy, test_tools/boxtext.sh), 0.8.3: HD textures
+  on, widescreen on (run517): gaps as with HD off, so not the HD pack (the tester's "HD on fixes it" did not
+  hold). HD off, widescreen off, 60 fps still on (run518): no gaps. 60 fps off was not needed.
+- Cause: pica_draw_wide_class() class 4, "corner HUD pieces of both sides in one draw", drawn once per side
+  from its own edge. A line of text is a draw per font sheet, and this line's "D" and "?" are alone in one
+  draw, at the two ends of a wide box: both sides, nothing across the middle, so class 4 moved them out to the
+  wider picture's edges while the rest of the line stayed fitted around the centre. The receipts show it:
+  0.8.3's "corner HUD" draws were 0 in the course and 600 per 5 s report (one per picture) while the line was up.
+- Fix: such a draw is class 4 only if neither side touches a group placed with the middle (this frame's groups
+  so far, or the last frame's, with the same touch rule as the rest); else it stays with the middle (class 0).
+  A receipt line says when that happens.
+- Console run519 (0.8.4, HD off, widescreen on): "Did you get the [medal] Star Medal?" without gaps in all
+  pictures; the new receipt line once; corner HUD draws 2 (as 0.8.3's runs before the line); the course HUD
+  (coins, item box at the edges) as in 0.8.3; per-draw widescreen time the same (15.8 vs 15.9 us mean). Clean
+  quit; save, settings and burst.txt restored and compared.
+- Not shown: other two-sided draws in places these runs did not reach (none were counted in the course).
+- Console build 0.8.4 (untagged) installed; ELF kept as build/nx/sm3dl-0.8.4.elf.
+
 ## 2026-11-30: the corner HUD with the item box empty
 
 - A tester's report (0.8.2, single screen): the corner HUD missing outside World 1 with HD textures off (a clip
