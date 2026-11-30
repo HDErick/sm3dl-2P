@@ -5,6 +5,18 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-11-30 (3): the corner HUD in Mystery Boxes and Toad Houses (0.8.5)
+
+- User report (0.8.4): the corner HUD missing in Mystery Boxes and Toad Houses outside World 1 with the game's own
+  textures; fine with HD textures on. Our run514 (0.8.3, HD off, box empty) shows it too in W4's box (missed then).
+- Cause (probe pictures of World 1's box): there the item box's arrow buttons are dimmed (pale yellow 255,255,156,
+  olive arrows 222,205,98), no item can be swapped, so rule 3 failed; with the box empty no rule held past World 1
+  (World 1's green bar rule 1 covered its own box). That the HD pack's buttons pass rule 3 is not shown.
+- Fix: the same rule with the dimmed colours. On 446 probe bottom pictures: the 24 of World 1's box, none else.
+- Console 0.8.5, test_tools/boxhud.sh (100% save, item cheat off, box empty, W4's box): run520 HD off and run521
+  HD on: the W4 bar and the NO ITEM box drawn on the top screen; clean quit, save/settings/burst restored and
+  compared. Not shown: a Toad House (no picture of one; its buttons are taken to be dimmed the same way).
+
 ## 2026-11-30 (2): the Mystery Box text gaps were widescreen (0.8.4)
 
 - Console A/B of the same Mystery Box line (the user's own save copy, test_tools/boxtext.sh), 0.8.3: HD textures

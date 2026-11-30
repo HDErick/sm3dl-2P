@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <switch.h>
 #include "boot.h"
-#define MSR_VERSION "0.8.4"
+#define MSR_VERSION "0.8.5"
 #include "frame_plan.h"
 #include "audio_stretch.h"
 #include "msr_cpu.h"
@@ -305,6 +305,9 @@ static int is_orange(u32 c) { return PR(c) > 215 && PG(c) > 140 && PG(c) < 235 &
 static int is_grey(u32 c) { return c_min(c) > 195 && c_max(c) < 236 && c_max(c) - c_min(c) < 12; }
 static int is_btn_yellow(u32 c) { return PR(c) > 215 && PG(c) > 170 && PB(c) < 70; }   // the arrow buttons' yellow reaches green 246
 static int is_dark_red(u32 c) { return PR(c) > 70 && PR(c) < 170 && PG(c) < 60 && PB(c) < 60; }
+// the same buttons dimmed (no item can be swapped: Mystery Boxes, Toad Houses): pale yellow, olive arrows
+static int is_dim_btn(u32 c) { return PR(c) > 235 && PG(c) > 235 && PB(c) > 115 && PB(c) < 200; }
+static int is_dim_arrow(u32 c) { return PR(c) > 185 && PR(c) < 245 && PG(c) > 165 && PG(c) < 235 && PB(c) > 55 && PB(c) < 145 && PR(c) - PB(c) > 70; }
 static int g_files_rule;   // which rule found the file select last (1 the list, 2 the list to copy over): the receipt
 static int bottom_kind(void) {
     if (is_green(bpx(4, 4)) && is_green(bpx(4, 30)) && is_green(bpx(316, 30)) &&
@@ -323,9 +326,14 @@ static int bottom_kind(void) {
     {
         u32 b0 = bpx(4, 4), b1 = bpx(316, 30);
         int bar = abs(PR(b0) - PR(b1)) + abs(PG(b0) - PG(b1)) + abs(PB(b0) - PB(b1)) < 24 && !is_light(b0);
-        if (bar && is_btn_yellow(bpx(270, 162)) && is_btn_yellow(bpx(287, 145)) && is_btn_yellow(bpx(255, 207)) &&
-            is_btn_yellow(bpx(240, 190)) && is_dark_red(bpx(290, 163)) && is_dark_red(bpx(236, 207)) &&
-            is_light(bpx(8, 120)) && is_light(bpx(20, 100)) && is_light(bpx(8, 200))) return BK_HUD;
+        int sheet = is_light(bpx(8, 120)) && is_light(bpx(20, 100)) && is_light(bpx(8, 200));
+        if (bar && sheet && is_btn_yellow(bpx(270, 162)) && is_btn_yellow(bpx(287, 145)) && is_btn_yellow(bpx(255, 207)) &&
+            is_btn_yellow(bpx(240, 190)) && is_dark_red(bpx(290, 163)) && is_dark_red(bpx(236, 207))) return BK_HUD;
+        // In Mystery Boxes and Toad Houses the buttons are dimmed, so with the box empty past World 1 the HUD was
+        // missing there with the game's own textures (user 11-30; the HD pack's buttons passed the rule above).
+        // Probe: the 24 bottom pictures of World 1's box, none of 422 others.
+        if (bar && sheet && is_dim_btn(bpx(270, 162)) && is_dim_btn(bpx(287, 145)) && is_dim_btn(bpx(255, 207)) &&
+            is_dim_btn(bpx(240, 190)) && is_dim_arrow(bpx(290, 163)) && is_dim_arrow(bpx(236, 207))) return BK_HUD;
     }
     if (is_yellow(bpx(4, 4)) && is_yellow(bpx(8, 120)) && is_yellow(bpx(312, 120)) && is_yellow(bpx(8, 200)) && is_yellow(bpx(312, 200))) {
         int d = 0;
