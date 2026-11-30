@@ -22,9 +22,14 @@ rewritten to change the commits' author details; those commits are on the branch
   empty, the corner HUD with "NO ITEM" drawn in all eight course screenshots; clean quit, save/settings/burst
   restored and compared. Run514 (HD textures off, item cheat off): S8, the S7 pipe to W7, L to W4; 4-1 with the
   stored item used: the corner HUD with "NO ITEM" in every course screenshot; clean quit, all restored.
-- Open: the Mystery Box text gaps (MysteryBox_Introduce in SystemMessage; the gaps are where the message's
-  icon and colour codes are). Not reproduced yet: the game shows it only at a file's first Mystery Box, and the
-  100% save has seen it (run514 went straight to the box's challenge, HD off).
+- Open: the Mystery Box text gaps (MysteryBox_Introduce in SystemMessage). The game shows it only at a file's first
+  Mystery Box (the 100% save has seen it: run514 went straight to the challenge). With the user's own save from
+  before the 100% save (W1-3, World 1's box not visited): reproduced on the console, 0.8.3, HD off (run516):
+  "D  id you get the [medal] Star Medal  ?" in every picture once the box's 10 s run out. The probe draws the same
+  line without gaps (runs/own_box), so it is the Switch build (renderer, widescreen, in-between pictures ...),
+  not the game or the font. The box's other lines with colour and an icon ("Clear the room ... before time runs
+  out ... a [coin]!") have no gaps on the console. Not yet tried: HD on, widescreen off, 60 fps off.
+- Console build 0.8.3 (untagged) installed on the dev console; the 0.8.2 NRO and ELF kept in build/nx/.
 
 ## 2026-11-24 (night, 2): the Thorhax intro, the homebrew menu's name (0.8.2)
 
