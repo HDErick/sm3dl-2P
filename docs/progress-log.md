@@ -5,6 +5,25 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-03: the bars in the Luigi photo (0.8.6)
+
+- Tester report (0.8.5): the jail picture of Luigi (story and Toad House album) drawn with 3 bars at twice
+  the spacing, or white/olive stripes; the real 3DS has 6 even bars. The bars are pane PicPrison of
+  LayoutData/PhotoLuigi, texture MyPhotoL_08.bclim: a 512x8 ETC1A4 strip, decoded on the CPU (not in VRAM).
+  The ROM data and our ETC1A4 decoder give 6 right bars (PC harness); the probe's pictures are right.
+- Console run524 (0.8.5 + a test switch that pictures the GPU's copy of the strip): the strip was decoded
+  and uploaded once and never changed; the GPU's copy itself was wrong from the start (3 bars, green between,
+  that day's green stripes on screen). So the upload, not the decoder or a later overwrite.
+- Console self-test (mip_test.txt, dk_pica.c dkr_mip_selftest: textures of 18 shapes uploaded the way the
+  renderer does, level 0 read back), run525: every texture 8 texels high (64x8 to 1024x8) wrong in all but
+  the first 16 texels (64 bytes) of each row, with or without mip levels; 512x16, 8x512 and 12 other shapes
+  right. dkCmdBufCopyBufferToImage into an image 8 rows high spreads its 64-byte columns at twice the spacing.
+- Fix: tex_upload() sends textures under 16 high through a scratch image 16 high (g_ld_mem, K_LOAD's) and
+  the K_IMGCOPY kernel into the texture. Console run526: all 54 self-test cases right (8x8 to 1024x8
+  included); the album's Luigi page with even bars on a dark blue wall (runs/album4/14later.jpg). run527
+  (final build, test switches removed): 54 of 54 again. Save/settings/burst restored and compared after each.
+- Not looked at: other 8-high textures in the game (any CPU-decoded one was affected the same way).
+
 ## 2026-11-30 (3): the corner HUD in Mystery Boxes and Toad Houses (0.8.5)
 
 - User report (0.8.4): the corner HUD missing in Mystery Boxes and Toad Houses outside World 1 with the game's own

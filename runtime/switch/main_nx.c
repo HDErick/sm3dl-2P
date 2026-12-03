@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <switch.h>
 #include "boot.h"
-#define MSR_VERSION "0.8.5"
+#define MSR_VERSION "0.8.6"
 #include "frame_plan.h"
 #include "audio_stretch.h"
 #include "msr_cpu.h"
@@ -1804,6 +1804,10 @@ int main(int argc, char** argv) {
         dkr_selftest(msr_fsrec_data, msr_fsrec_data ? (size_t)(msr_fsrec_end - msr_fsrec_data) : 0, st_png);
         void dkr_scaler_selftest(void);
         dkr_scaler_selftest();
+        {   // mip_test.txt (tests): textures of several shapes and their mip levels (dk_pica.c)
+            FILE* mf = fopen(DIR "/mip_test.txt", "r");
+            if (mf) { fclose(mf); void dkr_mip_selftest(void); dkr_mip_selftest(); }
+        }
         g_gpu_render = 1;
     }
     {   // how the game runs

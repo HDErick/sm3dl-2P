@@ -984,6 +984,46 @@ static void tex_mips(Tex* t) {
     }
 }
 
+// A decoded texture (w x h RGBA8 rows at off in the dynamic area) into level 0 of its image.
+// Textures 8 texels high go through a scratch image 16 high and an image copy on the GPU: the copy
+// engine put such an upload's 64-byte columns at twice their spacing, the second half of every row
+// lost and old memory between (12-03: the bars in the Luigi photo, a 512x8 ETC1A4 strip, drawn as
+// three bars and green or white stripes; the console self-test mip_test.txt: every 64x8 to 1024x8
+// wrong, 512x16 and 8x512 right).
+static void tex_upload(Tex* t, u32 off) {
+    DkCopyBuf cb = {g_dyn_gpu + off, 0, 0};
+    DkImageRect r = {0, 0, 0, t->w, t->h, 1};
+    if (t->h < 16) {
+        DkImageLayoutMaker lm;
+        DkImageLayout lay;
+        dkImageLayoutMakerDefaults(&lm, g_dev);
+        lm.flags = DkImageFlags_UsageLoadStore | DkImageFlags_Usage2DEngine;
+        lm.format = DkImageFormat_RGBA8_Unorm;
+        lm.dimensions[0] = t->w;
+        lm.dimensions[1] = 16;
+        dkImageLayoutInitialize(&lay, &lm);
+        if (dkImageLayoutGetSize(&lay) <= LD_SIZE) {
+            DkImage tmp;
+            dkImageInitialize(&tmp, &lay, g_ld_mem, 0);
+            gpu_barrier();   // an earlier user of the scratch image is done with it
+            DkImageView tv;
+            dkImageViewDefaults(&tv, &tmp);
+            dkCmdBufCopyBufferToImage(g_cmd, &cb, &tv, &r, 0);
+            GPU_WORK();
+            u32 q[16] = {0};
+            q[12] = t->w; q[13] = t->h;
+            g_bound_color = g_bound_depth = 0;   // the image is written outside the render pass
+            kernel(K_IMGCOPY, q, t->w * t->h, &tmp, &t->img);   // ends with a barrier
+            return;
+        }
+    }
+    DkImageView iv;
+    dkImageViewDefaults(&iv, &t->img);
+    iv.mipLevelCount = 1;
+    dkCmdBufCopyBufferToImage(g_cmd, &cb, &iv, &r, 0);
+    GPU_WORK();
+}
+
 static Tex* g_tex_last;   // the cache entry tex_get just returned (0 for a shadow texture)
 static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
     g_tex_last = 0;
@@ -1063,13 +1103,7 @@ static DkImage* tex_get(u32 paddr, u32 fmt, u32 w, u32 h) {
     u32 off = dyn_alloc(w * h * 4, 256);
     decode_texture(g_mem + v, fmt, w, h, g_dyn_cpu + off);
     MSR_PERF_END(PERF_TEX_UPLOAD);
-    DkImageView iv;
-    dkImageViewDefaults(&iv, &hit->img);
-    DkCopyBuf cb = {g_dyn_gpu + off, 0, 0};
-    DkImageRect r = {0, 0, 0, w, h, 1};
-    iv.mipLevelCount = 1;
-    dkCmdBufCopyBufferToImage(g_cmd, &cb, &iv, &r, 0);
-    GPU_WORK();
+    tex_upload(hit, off);
     tex_mips(hit);
     hit->rep_e = texpack_loaded() ? texpack_find(g_mem + v, w, h, fmt) : 0;
     hit->rep_gen = ~0u;
@@ -3154,6 +3188,69 @@ static void sc_compare(const char* what, const u32* gpu, const u32* cpu, u32 w, 
             else msr_receipt("scaler self-test:   GPU %u,%u = pattern %u,%u", x, y, hit % g_sc_pat_w, hit / g_sc_pat_w);
         }
     }
+}
+// Test (mip_test.txt in the game folder): textures of several shapes through the renderer's own path
+// (allocation after the last texture, upload, mip levels by blits) next to a neighbour texture, then
+// level 0 read back and compared with what was uploaded. Variant 0: the full mip chain (tex_create);
+// 1: the full chain, no mip blits; 2: levels only until the short side is 1.
+static int mt_make(Tex* t, u32 w, u32 h, int levels) {
+    memset(t, 0, sizeof *t);
+    DkImageLayoutMaker lm;
+    DkImageLayout lay;
+    dkImageLayoutMakerDefaults(&lm, g_dev);
+    lm.flags = DkImageFlags_UsageLoadStore | DkImageFlags_Usage2DEngine;
+    lm.format = DkImageFormat_RGBA8_Unorm;
+    lm.dimensions[0] = w; lm.dimensions[1] = h;
+    lm.mipLevels = levels;
+    dkImageLayoutInitialize(&lay, &lm);
+    u32 off = img_alloc_in(&g_tex_pos, IMG_SIZE, &lay);
+    if (off == ~0u) return 0;
+    dkImageInitialize(&t->img, &lay, g_img, off);
+    t->w = w; t->h = h; t->levels = levels;
+    msr_receipt("mip test:   image %ux%u levels %d at %u size %u align %u", w, h, levels, off, (u32)dkImageLayoutGetSize(&lay), (u32)dkImageLayoutGetAlignment(&lay));
+    return 1;
+}
+static void mt_fill(Tex* t, const u32* pat) {   // the renderer's own upload (tex_upload)
+    u32 off = dyn_alloc(t->w * t->h * 4, 256);
+    memcpy(g_dyn_cpu + off, pat, t->w * t->h * 4);
+    tex_upload(t, off);
+}
+void dkr_mip_selftest(void) {
+    static const u32 shapes[][2] = {{512, 8}, {1024, 8}, {256, 8}, {128, 8}, {64, 8}, {32, 8}, {16, 8}, {8, 8}, {512, 16}, {512, 32}, {512, 64}, {8, 512}, {16, 256}, {256, 256}, {128, 64}, {64, 128}, {256, 32}, {32, 256}};
+    u32 keep = g_tex_pos;
+    for (u32 si = 0; si < sizeof shapes / sizeof shapes[0]; si++)
+        for (int var = 0; var < 3; var++) {
+            u32 w = shapes[si][0], h = shapes[si][1];
+            int full = 1, small = 1;
+            for (u32 m = w > h ? w : h; m > 1 && full < 11; m >>= 1) full++;
+            for (u32 m = w < h ? w : h; m > 1; m >>= 1) small++;
+            int levels = var == 2 ? small : full;
+            Tex a, b;
+            if (!mt_make(&a, w, h, levels) || !mt_make(&b, 128, 128, 8)) { msr_receipt("mip test: no room"); g_tex_pos = keep; return; }
+            u32* pat = malloc(w * h * 4);
+            u32* nb = malloc(128 * 128 * 4);
+            for (u32 i = 0; i < w * h; i++) pat[i] = (sc_rand() & 0x00FFFFFF) | 0xFF000000u;
+            for (u32 i = 0; i < 128 * 128; i++) nb[i] = 0xFF00C000u;   // green
+            mt_fill(&a, pat);
+            mt_fill(&b, nb);
+            if (var != 1) tex_mips(&a);
+            tex_mips(&b);
+            gpu_barrier();
+            const u32* got = sc_read(&a.img, w, h);
+            u32 bad = 0, badf = 0, green = 0, fx = 0, fy = 0, first = 1;
+            for (u32 y = 0; y < h; y++)
+                for (u32 x = 0; x < w; x++) {
+                    u32 g = got[y * w + x];
+                    if (g != pat[y * w + x]) { bad++; if (first) { first = 0; fx = x; fy = y; } }
+                    if (g != pat[(h - 1 - y) * w + x]) badf++;
+                    if (g == nb[0]) green++;
+                }
+            msr_receipt("mip test: %ux%u levels %d %s: %u of %u texels wrong (flipped %u), %u from the neighbour, first at %u,%u",
+                        w, h, levels, var == 0 ? "full chain" : var == 1 ? "no blits" : "short side", bad < badf ? bad : badf, w * h, badf, green, fx, fy);
+            free(pat); free(nb);
+            flush(1);
+        }
+    g_tex_pos = keep;
 }
 void dkr_scaler_selftest(void) {
     if (!g_shadow_mem) return;
