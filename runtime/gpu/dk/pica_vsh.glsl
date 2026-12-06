@@ -33,7 +33,7 @@ vec4 fetch_attr(uint reg) {
         if (type == 0u) x = float(int(vbyte(p) << 24u) >> 24);
         else if (type == 1u) x = float(vbyte(p));
         else if (type == 2u) x = float(int((vbyte(p) | (vbyte(p + 1u) << 8u)) << 16u) >> 16);
-        else x = uintBitsToFloat(vbyte(p) | (vbyte(p + 1u) << 8u) | (vbyte(p + 2u) << 16u) | (vbyte(p + 3u) << 24u));
+        else x = uintBitsToFloat(((vbyte(p) | (vbyte(p + 1u) << 8u) | (vbyte(p + 2u) << 16u) | (vbyte(p + 3u) << 24u)) + 0x40u) & 0xFFFFFF80u);   // loaded as a 24-bit float (16-bit mantissa), as the PICA does: two copies of a surface 0.001 apart become one (W6-4)
         if (c == 0u) v.x = x; else if (c == 1u) v.y = x; else if (c == 2u) v.z = x; else v.w = x;
     }
     return v;
@@ -238,6 +238,7 @@ void main() {
     v_quat = quat;
     v_view = view;
     // PICA clip space keeps -w <= z <= 0; the Switch takes 0 <= z <= w.
+    pos = uintBitsToFloat((floatBitsToUint(pos) + 0x40u) & 0xFFFFFF80u);   // the PICA's 24-bit output registers (16-bit mantissa), as in vsgen.c
     { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001; if (wk != 0.0 && !(o_ ? abs(pos.y) >= 0.999 : (base.y != 0u && abs(pos.y) >= 0.999 * abs(pos.w)))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider, squeezed into the same picture; an orthographic vertex at the screen's edge stays there, a 3D one too without the depth test (base.y: letterbox bars)
     gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);
 }

@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <switch.h>
 #include "boot.h"
-#define MSR_VERSION "0.8.6"
+#define MSR_VERSION "0.8.9"
 #include "frame_plan.h"
 #include "audio_stretch.h"
 #include "msr_cpu.h"

@@ -3,6 +3,7 @@
 // Encodings from 3dbrew "GPU/Shader Instruction Set". PICA float rules kept here: 0 times anything,
 // infinity included, is 0.
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "msr_log.h"
 #include "pica.h"
@@ -82,8 +83,24 @@ static int flow_cond(Ctx* x, u32 w) {
 }
 
 void pica_shader_run(ShaderUnit* u, const u32* rb, const Vec4* in, Vec4* out) {
+    {   // probe: MSR_VSIN_DRAW=n logs the inputs of every vertex of draw n (and of the draw before, its numbering)
+        static long want = -2; if (want == -2) { const char* e = getenv("MSR_VSIN_DRAW"); want = e ? atol(e) : -1; }
+        if (want >= 0 && (g_pica.draws == (u32)want || g_pica.draws + 1 == (u32)want)) {
+            static unsigned n; if (n++ < 400)
+                msr_log("vsin: draw %u in0 %.9g %.9g %.9g %.9g in1 %.9g %.9g %.9g %.9g in2 %.9g %.9g %.9g %.9g in3 %.9g %.9g %.9g %.9g in4 %.9g %.9g %.9g %.9g in5 %.9g %.9g %.9g %.9g", g_pica.draws,
+                        in[0].x, in[0].y, in[0].z, in[0].w, in[1].x, in[1].y, in[1].z, in[1].w, in[2].x, in[2].y, in[2].z, in[2].w, in[3].x, in[3].y, in[3].z, in[3].w, in[4].x, in[4].y, in[4].z, in[4].w, in[5].x, in[5].y, in[5].z, in[5].w);
+        }
+    }
     Ctx x;
     memset(&x, 0, sizeof x);
+    Vec4 in24[16];
+    {   // the PICA loads every attribute as a 24-bit float (16-bit mantissa) (MSR_F24IN=0: 32 bits, for comparisons)
+        static int on = -1; if (on < 0) { const char* e = getenv("MSR_F24IN"); on = !e || atoi(e); }
+        if (on) {
+            for (int k = 0; k < 16; k++) { const float* q = &in[k].x; float* d = &in24[k].x; for (int j = 0; j < 4; j++) { u32 b; memcpy(&b, &q[j], 4); b = (b + 0x40u) & 0xFFFFFF80u; memcpy(&d[j], &b, 4); } }
+            in = in24;
+        }
+    }
     x.u = u; x.rb = rb; x.in = in; x.out = out;
     for (int k = 0; k < 16; k++) out[k] = (Vec4){0, 0, 0, 1};
     Frame st[16];
@@ -243,5 +260,10 @@ void pica_map_outputs(const Vec4* out, PicaVertex* v) {
             }
         }
         o++;
+    }
+    {   // the PICA's output registers hold 24-bit floats (16-bit mantissa): the position rounded to
+        // that (MSR_F24POS=0 leaves it at 32 bits, for comparisons)
+        static int on = -1; if (on < 0) { const char* e = getenv("MSR_F24POS"); on = !e || atoi(e); }
+        if (on) { float* p = &v->pos.x; for (int j = 0; j < 4; j++) { u32 b; memcpy(&b, &p[j], 4); b = (b + 0x40u) & 0xFFFFFF80u; memcpy(&p[j], &b, 4); } }
     }
 }

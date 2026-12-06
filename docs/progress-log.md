@@ -5,6 +5,29 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-06: the shimmering block in W6-4 (0.8.9)
+
+- Tester report (0.8.5) and the user's own runs: of the four wooden blocks Mario stands on in W6-4, the right one
+  shimmers (fine streaks across its top) while he moves; every other block is fine.
+- Ruled out by the user's console tests (runs 530, 531, videos): the in-between pictures (the same at 30 frames a
+  second) and texture filtering (0.8.7 gave game-mipped textures trilinear filtering with anisotropy under Smooth
+  textures: no change either way; reverted).
+- Probe replay of the user's capture (MSR_PIXWATCH, now logging each fragment's outcome; MSR_PIXALL every vertex): no
+  shadow pass on that block; one draw (90 vertices) holds two quads on its top, with different texture coordinates,
+  at almost the same depth (24-bit depth EB1D6A for both), depth test LESS: the winner changed pixel by pixel.
+- 0.8.8 rounded the vertex shaders' output position to 24-bit floats (the PICA's output registers): the user saw the
+  streaks turn into large patches of the other quad ("different, not better"; the probe showed the same).
+- Cause (probe MSR_VSIN_DRAW, the vertex shader's inputs): the two quads' positions are the same but for one corner,
+  z 2994.00903 against 2994.01001. The PICA loads float attributes as 24-bit floats (16-bit mantissa, a step of 0.046
+  there): both become the same value, every result after that is the same, and the first quad always wins.
+- Fix (0.8.9): float attributes rounded to 24-bit floats on load (fetch_attr in pica_vsh.glsl, pica2glsl.py and
+  vsgen.c), the output position too; the reference renderer (pica_shader.c) the same, on by default (MSR_F24IN=0,
+  MSR_F24POS=0 to compare). Probe replays of both captures (runs 530, 533): the block's top clean, about 600
+  pixels of the picture changed. The shader pack's 8 vertex shaders rebuilt (same registers, no scratch); the
+  console's cache names vertex shaders v3_<key> so those made before (vs_, v2_) are not loaded.
+- Console: run534 (0.8.9, W6-4, 60 frames a second, every draw on a translated vertex shader); the user at the spot:
+  "finally fixed".
+
 ## 2026-12-03: the bars in the Luigi photo (0.8.6)
 
 - Tester report (0.8.5): the jail picture of Luigi (story and Toad House album) drawn with 3 bars at twice

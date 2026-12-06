@@ -326,12 +326,13 @@ static int g_pixhit;
 static void fragment(Target* T, int x, int y, float depth, Color c) {
     g_st_frag++;
     const u32* r = g_pica.reg;
+    int pw = 0;   // this fragment is the watched pixel's (MSR_PIXWATCH): its outcome logged too
     {   // probe: MSR_PIXWATCH="x,y,t0,t1": every fragment at render-target pixel x,y between game times t0 and t1 (s)
         static int on = -1; static int wx, wy; static double t0, t1;
         if (on < 0) { const char* e = getenv("MSR_PIXWATCH"); on = e && sscanf(e, "%d,%d,%lf,%lf", &wx, &wy, &t0, &t1) == 4; }
         extern u64 sched_now_ns(void);
         double now = on ? sched_now_ns() / 1e9 : 0;
-        if (on && x == wx && y == wy && T->w == 240 && now >= t0 && now < t1 && (g_pixhit = 1))
+        if (on && x == wx && y == wy && T->w == 240 && now >= t0 && now < t1 && (g_pixhit = 1) && (pw = 1))
             msr_log("pixwatch: t %.3f depth %.7f c %.3f %.3f %.3f %.3f depthreg %08X alpha %08X blend %08X/%08X dscale %g doff %g tex %X fmt %X/%X/%X addr %08X/%08X/%08X tev0 %08X %08X %08X lit %u",
                     now, depth, c.r, c.g, c.b, c.a, r[0x107], r[0x104], r[0x100], r[0x101], pica_f24(r[0x4D]), pica_f24(r[0x4E]),
                     r[0x80] & 7, r[0x8E] & 15, r[0x96] & 15, r[0x9E] & 15, r[0x85] << 3, r[0x95] << 3, r[0x9D] << 3,
@@ -340,7 +341,7 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
     // alpha test
     u32 at = r[0x104];
     u32 a8 = (u32)(clampf(c.a, 0, 1) * 255 + 0.5f);
-    if ((at & 1) && !compare((at >> 4) & 7, a8, (at >> 8) & 0xFF)) { g_st_alpha++; return; }
+    if ((at & 1) && !compare((at >> 4) & 7, a8, (at >> 8) & 0xFF)) { g_st_alpha++; if (pw) msr_log("pixwatch:   -> alpha test fails"); return; }
     { int pica_fog(float, float*); float fr[3] = {c.r, c.g, c.b}; if (pica_fog(depth, fr)) { c.r = fr[0]; c.g = fr[1]; c.b = fr[2]; } }
     u32 my = T->h - 1 - (u32)y;   // memory rows run top to bottom
     u32 off = tiled_offset((u32)x, my, T->w);
@@ -361,14 +362,16 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
             u32 so = r[0x106];
             if (!compare((st >> 4) & 7, ref & im, sv & im)) {
                 dp[3] = (u8)((sv & ~wm) | (stencil_op(so & 7, sv, ref) & wm));
+                if (pw) msr_log("pixwatch:   -> stencil %08X ops %08X fails (value %u -> %u)", st, so, sv, dp[3]);
                 return;
             }
             int zp = !(dm & 1) || compare((dm >> 4) & 7, z, old);
             u8 nv = stencil_op(zp ? (so >> 8) & 7 : (so >> 4) & 7, sv, ref);
             dp[3] = (u8)((sv & ~wm) | (nv & wm));
+            if (pw) msr_log("pixwatch:   -> stencil %08X ops %08X passes, depth %s (z %06X old %06X), value %u -> %u", st, so, zp ? "passes" : "fails", z, old, sv, dp[3]);
             if (!zp) return;
         } else if ((dm & 1) && !compare((dm >> 4) & 7, z, old)) depth_ok = 0;
-        if (!depth_ok) { g_st_depth++; return; }
+        if (!depth_ok) { g_st_depth++; if (pw) msr_log("pixwatch:   -> depth fails (z %06X old %06X)", z, old); return; }
         if ((dm >> 12) & 1 && r[0x115]) {
             dp[0] = (u8)z; dp[1] = (u8)(z >> 8);
             if (dbytes >= 3) dp[2] = (u8)(z >> 16);
@@ -400,6 +403,7 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
         if (!(wm & 8)) o.a = d.a;
     }
     encode_color(cp, T->cfmt, o);
+    if (pw) msr_log("pixwatch:   -> written %.3f %.3f %.3f %.3f (stencil %u)", o.r, o.g, o.b, o.a, dp && dbytes == 4 ? dp[3] : 0);
 }
 
 // ---- triangles ------------------------------------------------------------------------------------
@@ -504,7 +508,8 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
         const u32* r = g_pica.reg;
         msr_log("pixwatch:   draw %u: %u verts, vs entry %08X, outmap %08X %08X %08X %08X %08X %08X %08X, attr %08X %08X %08X, tex0 dim %08X par %08X lod %08X",
                 g_pica.draws, count, r[0x2BA], r[0x50], r[0x51], r[0x52], r[0x53], r[0x54], r[0x55], r[0x56], r[0x201], r[0x202], r[0x2BB], r[0x82], r[0x83], r[0x84]);
-        for (unsigned k = 0; k < count && k < 6; k++)
+        msr_log("pixwatch:   cull(0x40) %X", r[0x40] & 3);
+        for (unsigned k = 0; k < count && k < (getenv("MSR_PIXALL") ? 96u : 6u); k++)
             msr_log("pixwatch:   v%u pos %g %g %g %g uv %g %g col %g %g %g %g", k, v[k].pos.x, v[k].pos.y, v[k].pos.z, v[k].pos.w, v[k].uv0[0], v[k].uv0[1], v[k].color.x, v[k].color.y, v[k].color.z, v[k].color.w);
     }
     extern u64 sched_now_ns(void);

@@ -2662,7 +2662,7 @@ static void compile_thread(void* arg) {
         mutexUnlock(&g_jmutex);
         u64 t0 = armGetSystemTick();
         char tmp[300], final[300];
-        const char* pre = j->vert ? "vs" : "fs";
+        const char* pre = j->vert ? "v3" : "fs";   // v3: vertex shaders with 24-bit attributes and position (0.8.9); older vs_/v2_ ones are not loaded
         snprintf(tmp, sizeof tmp, "%s/%s_%016llX.tmp", g_cache_dir, pre, (unsigned long long)j->key);
         snprintf(final, sizeof final, "%s/%s_%016llX.dksh", g_cache_dir, pre, (unsigned long long)j->key);
         int ok = j->vert ? msr_uam_compile_vert(j->glsl, tmp) : msr_uam_compile_frag(j->glsl, tmp);
@@ -2776,7 +2776,7 @@ void dkr_compiler_init(const char* cache_dir) {
         struct dirent* e;
         while ((e = readdir(d)) != 0) {
             const char* nm = e->d_name;
-            if ((strncmp(nm, "fs_", 3) && strncmp(nm, "vs_", 3)) || strlen(nm) != 3 + 16 + 5 || strcmp(nm + 19, ".dksh")) continue;
+            if ((strncmp(nm, "fs_", 3) && strncmp(nm, "v3_", 3)) || strlen(nm) != 3 + 16 + 5 || strcmp(nm + 19, ".dksh")) continue;   // (vs_, v2_: vertex shaders from before the 24-bit attributes)
             u64 key = strtoull(nm + 3, 0, 16);
             if (pack_find(key) || rt_find(key)) continue;
             char path[300];

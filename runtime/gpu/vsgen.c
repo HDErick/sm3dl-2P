@@ -378,7 +378,7 @@ static const char k_head[] =
     "        if (type == 0u) x = float(int(vbyte(p) << 24u) >> 24);\n"
     "        else if (type == 1u) x = float(vbyte(p));\n"
     "        else if (type == 2u) x = float(int((vbyte(p) | (vbyte(p + 1u) << 8u)) << 16u) >> 16);\n"
-    "        else x = uintBitsToFloat(vbyte(p) | (vbyte(p + 1u) << 8u) | (vbyte(p + 2u) << 16u) | (vbyte(p + 3u) << 24u));\n"
+    "        else x = uintBitsToFloat(((vbyte(p) | (vbyte(p + 1u) << 8u) | (vbyte(p + 2u) << 16u) | (vbyte(p + 3u) << 24u)) + 0x40u) & 0xFFFFFF80u);   // loaded as a 24-bit float (16-bit mantissa), as the PICA does: two copies of a surface 0.001 apart become one (W6-4)\n"
     "        if (c == 0u) v.x = x; else if (c == 1u) v.y = x; else if (c == 2u) v.z = x; else v.w = x;\n"
     "    }\n"
     "    return v;\n"
@@ -437,6 +437,7 @@ char* vsgen_glsl(const VsConfig* cfg, const char** why) {
         oi++;
     }
     put(&o, "    v_color = col; v_uv01 = uv01; v_uv2w = uv2w; v_quat = quat; v_view = view;\n");
+    put(&o, "    pos = uintBitsToFloat((floatBitsToUint(pos) + 0x40u) & 0xFFFFFF80u);   // the PICA's 24-bit output registers (16-bit mantissa): two copies of a surface a hair apart land on the same depth, as on the 3DS (W6-4's blocks: streaks where both were drawn, user 12-06)\n");
     put(&o, "    { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001; if (wk != 0.0 && !(o_ ? abs(pos.y) >= 0.999 : (base.y != 0u && abs(pos.y) >= 0.999 * abs(pos.w)))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider, squeezed into the same picture; an orthographic vertex at the screen's edge stays there, a 3D one too without the depth test (base.y: letterbox bars)\n");
     put(&o, "    gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);\n");
     put(&o, "}\n");
