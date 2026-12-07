@@ -1,0 +1,78 @@
+{
+ "aa_fsh": {
+  "dksh": "67cbaaff4b166694959da63cf565f55e6ba7520c28027e350f76d010182c5987",
+  "glsl": "37d9e601e2c709ed0a647517eeb8235b722171c678eeabdc15e12d42b6bfea9f"
+ },
+ "hud_fsh": {
+  "dksh": "bfef920664483cd277fa1af8cbbe80c925f5b5b22efccb1b91b4e0040a5b6f4b",
+  "glsl": "26a2a3bb48137f546334225b3ea0b7b811c4bf763ee0c378e437a8b21b0db187"
+ },
+ "hud_vsh": {
+  "dksh": "d13ae4babf2ab6695cc51383a838a7fbc67fc5dc2e27150feda0b03dbd8ecbff",
+  "glsl": "81f133dedcd0654cd6ec9eb2cbcfca2511599d9a78ae2ebf988077e082f26b95"
+ },
+ "pica_fsh": {
+  "dksh": "babaf95d0d3ead58d53f3f6a28f2a2ce560cfb437e5e03f628db47ab93943d75",
+  "glsl": "f7ca65a84dc75a828d3cae44288a3f33b6e7ebdbf3fc6f9075c33fe5f9af0661"
+ },
+ "pica_vsh": {
+  "dksh": "b32a5cb6d84446073b05e16fed2a209aef8f42cf6a5d76794c5f53ed6c63f404",
+  "glsl": "96fa542eb3b6e858a450988d8eacb3d4951d60e1b41c562acd27f1dcf8ebd7d9"
+ },
+ "selftest_vsh": {
+  "dksh": "5d56e942d967bde8d2c1b3cb5f9a36b6b97a9d29cbb63cc1c863533c79449806",
+  "glsl": "0153823a88805d221b971606dd252d29d04e4d4de40209a407ae00c3f467bc7c"
+ },
+ "vram_copy": {
+  "dksh": "ee979843a696bb139530fa532425312480aef5c5032e0f8f1bf35845811751a7",
+  "glsl": "6f3f378e7cd2470f512c6d0fa3d70fc432ed7395a617ebbde304bc624d9c41b1"
+ },
+ "vram_copy_img": {
+  "dksh": "69afc9bd82dddba984e57a84bc344517ff2fe70e62b1239113bc57365548b178",
+  "glsl": "824e04a1b54d5b6827c1cce6a6621d3337bdf20adb00d08debf49bd92f0c472f"
+ },
+ "vram_dump": {
+  "dksh": "7c77bc2e29c2ce930fba81164f6147dee7193166c5c688ac1cad4c43efea78b3",
+  "glsl": "c30ee17a5797af4f6e16c9c69705d253e2707d954d5e3a31eb583572ba9c27b6"
+ },
+ "vram_fill": {
+  "dksh": "097e85e1e78800d5cb8fdb13244e66e4b64156a82cf69b6bb604faa6a3e5fee2",
+  "glsl": "ee2246b65b3a3ea4d3b958e6a33673445706ae9c21fdffaa14d477be09387ac5"
+ },
+ "vram_hires": {
+  "dksh": "8039dc75924b478d64836f56a292def4b9e7f0efc7fe0fc30149099ca34bcc57",
+  "glsl": "715998cbeb5061c777f6dfed8d04d134d8db0d673bddaad2b3f428b50e2ff5f9"
+ },
+ "vram_imgcopy": {
+  "dksh": "b948eaa4331e6a46cb96c0adf7c05c25dced5b4f206ddf09a37b185bb2f1919c",
+  "glsl": "b787880ee659370d67ca7b27c1cd9c59db64b1f7dd0ea3e2873fb149eb686398"
+ },
+ "vram_load": {
+  "dksh": "a5739cfdc49a9dd9b0b17e2c4aa499548ef572b5d7848edb1b6093a0c75cfaef",
+  "glsl": "365f1a34425558cba6b4afb0b081c5bb9c04f5259c76dafbea0ce5555f069eb3"
+ },
+ "vram_screen": {
+  "dksh": "e1ddf8f632f472273315a0188fb5e27e37d31efb4bb80408aebd7869d77d479d",
+  "glsl": "3213d3b7b43990fa2cfc27077230ddda7a4c37204eb8611c57376db6c26295ac"
+ },
+ "vram_store": {
+  "dksh": "c8d5d2d43abff099fa541ee4a485565efc29060cc968474599a0e1da65b41f3e",
+  "glsl": "8ef8e671fcd555512818c7d5aaca6b73d126e707f62b1b7ce9acea54823bedbc"
+ },
+ "vram_texdecode": {
+  "dksh": "7b751679a96ec1148b71afbd6c634aa9ea586475688fb9bf399acbf820f75c7c",
+  "glsl": "44508aac2f6eb47100b4958d4ffa6df41006ab9f9bc4e7fc30caafc6887bbb2d"
+ },
+ "vram_texup": {
+  "dksh": "38457470e53e9144cd2f82dd61ec8cf92d249d6ca324ffba05411605c2cfc2de",
+  "glsl": "2156cf8bcccfd8882f16dd6382dfda6eba8e6e983fc1ff99b66de803fd066a52"
+ },
+ "vram_transfer": {
+  "dksh": "e90182b67fbc94716769404563851bc933a5e8b99914994c3cead4302587a1c8",
+  "glsl": "d0bf64dc5f53fc087114e454b8aefe4cff63d96661e3134f30816f78d4fa8c0d"
+ },
+ "vram_transfer_img": {
+  "dksh": "8145ca4a8bfceb2db5f0e1cbba66d5940b9670b00a73166821b8b30c0e48d00d",
+  "glsl": "c0088b65ecb91f83d7c6787772fb13462eb589a0c78f975d9abfe594a3c899d4"
+ }
+}

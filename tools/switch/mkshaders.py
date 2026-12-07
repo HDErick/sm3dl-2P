@@ -7,12 +7,20 @@ with the repository's runtime folder at R:  python3 mkshaders.py <R> <W>
 pica_vsh.glsl and pica_fsh.glsl are the general (interpreter) shaders. The VRAM compute shaders are
 made from runtime/gpu/dk/vram_ops.inc: one small wrapper per kernel (k_fill, k_copy, ...), so the
 code the GPU runs is the code tools/tests/vram_ops_test.cpp checks on the CPU.
+
+uam does not always give the same bytes for the same shader (some kernels come out scheduled differently from run
+to run), so the shaders of the tested build are kept in tools/switch/prebuilt_shaders/ (our own shaders, made from
+this repository's GLSL; no game data), with the SHA-256 of the GLSL each was made from. A shader whose GLSL still
+matches is taken from there, so every build of the same sources is the same NRO; one whose GLSL changed is compiled
+by uam. After testing a build: python3 mkshaders.py --save <R> <W> keeps its shaders (W/nxout/*.dksh) there.
 """
+import hashlib
+import json
 import os
 import subprocess
 import sys
 
-UAM = '/opt/devkitpro/tools/bin/uam'
+UAM = os.environ.get('MSR_UAM', '/opt/devkitpro/tools/bin/uam')   # nxbuild.py passes a native devkitPro's
 KERNELS = ['fill', 'copy', 'transfer', 'store', 'load', 'texdecode', 'screen', 'transfer_img', 'copy_img', 'hires', 'texup', 'imgcopy', 'dump']
 
 WRAPPER = '''#version 460
@@ -33,8 +41,21 @@ void main() { k_%s(gl_GlobalInvocationID.x); }
 '''
 
 
+PREBUILT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'prebuilt_shaders')
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def glsl(path):
+    """a shader's source with Unix line ends (a Windows checkout may have changed them)"""
+    return open(path, 'rb').read().replace(b'\r\n', b'\n')
+
+
 def main():
-    R, W = sys.argv[1], sys.argv[2]
+    save = sys.argv[1] == '--save'
+    R, W = sys.argv[1 + save], sys.argv[2 + save]
     out_dir = os.path.join(W, 'nxout')
     os.makedirs(out_dir, exist_ok=True)
     jobs = [('pica_vsh', 'vert', os.path.join(R, 'gpu/dk/pica_vsh.glsl')),
@@ -48,19 +69,42 @@ def main():
         src = os.path.join(out_dir, 'vram_%s.glsl' % k)
         open(src, 'w').write(WRAPPER % (inc, k))
         jobs.append(('vram_' + k, 'comp', src))
+    mpath = os.path.join(PREBUILT, 'manifest.json')
+    manifest = json.load(open(mpath)) if os.path.isfile(mpath) else {}
+    if save:
+        os.makedirs(PREBUILT, exist_ok=True)
+        new = {}
+        for name, stage, src in jobs:
+            d = open(os.path.join(out_dir, name + '.dksh'), 'rb').read()
+            open(os.path.join(PREBUILT, name + '.dksh'), 'wb').write(d)
+            new[name] = {'glsl': sha(glsl(src)), 'dksh': sha(d)}
+        json.dump(new, open(mpath, 'w'), indent=1, sort_keys=True)
+        print('%d shaders kept in %s' % (len(new), PREBUILT))
+        return
     out = ['// generated from the .dksh files built by uam; not hand-edited', '#pragma once', '#include <stdint.h>']
+    compiled = []
     for name, stage, src in jobs:
         dksh = os.path.join(out_dir, name + '.dksh')
-        subprocess.run([UAM, '-s', stage, '-o', dksh, src], check=True)
-        d = open(dksh, 'rb').read()
+        text = glsl(src)
+        m = manifest.get(name, {})
+        pre = os.path.join(PREBUILT, name + '.dksh')
+        if m.get('glsl') == sha(text) and os.path.isfile(pre) and sha(open(pre, 'rb').read()) == m.get('dksh'):
+            d = open(pre, 'rb').read()
+            open(dksh, 'wb').write(d)
+        else:
+            tmp = os.path.join(out_dir, name + '.src.glsl')
+            open(tmp, 'wb').write(text)
+            subprocess.run([UAM, '-s', stage, '-o', dksh, tmp], check=True)
+            d = open(dksh, 'rb').read()
+            compiled.append(name)
         out.append('static const uint8_t %s_dksh[] __attribute__((aligned(256))) = {%s};' % (name, ','.join(str(b) for b in d)))
         out.append('static const uint32_t %s_dksh_size = %d;' % (name, len(d)))
     # the general fragment shader's source too: the Switch build specializes and compiles it for
     # configurations missing from the pack (dk_pica.c, fs_compile)
-    src = open(os.path.join(R, 'gpu/dk/pica_fsh.glsl'), 'rb').read() + b'\0'
+    src = glsl(os.path.join(R, 'gpu/dk/pica_fsh.glsl')) + b'\0'
     out.append('static const char pica_fsh_glsl[] = {%s};' % ','.join(str(b) for b in src))
     open(os.path.join(out_dir, 'dk_shaders.h'), 'w').write('\n'.join(out) + '\n')
-    print('%d shaders' % len(jobs))
+    print('%d shaders, %d compiled (changed since the prebuilt ones): %s' % (len(jobs), len(compiled), ' '.join(compiled) or '-'))
 
 
 if __name__ == '__main__':

@@ -1,0 +1,14 @@
+{
+ "comment": "Files make_sd.py downloads from this version's GitHub release (tools/make_sd.py, release_files): no game data. libuam.a: devkitPro's uam shader compiler built for the Switch (tools/switch/uam/build.sh; zlib licence, Mesa parts MIT). shader-template.sealed: the game's fragment configurations, sealed with the game's code (tools/shaders/template.py).",
+ "repo": "Thorhax/sm3dl-nx",
+ "files": {
+  "libuam.a": {
+   "sha256": "ce37f1e92a41f429fac201e62c903d90e3069a665ff68ceeecd08d3041828a83",
+   "size": 6633460
+  },
+  "shader-template.sealed": {
+   "sha256": "6ab1440d6291d0d22caf8368a82d6f5debb79acfa951461c5455e068afb647f0",
+   "size": 251228
+  }
+ }
+}

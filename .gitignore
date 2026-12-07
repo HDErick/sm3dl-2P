@@ -22,6 +22,8 @@ out/
 *.o
 *.a
 *.dksh
+# except the renderer's own shaders, made from this repository's GLSL (tools/switch/mkshaders.py --save)
+!tools/switch/prebuilt_shaders/*.dksh
 shadercache/
 
 # Upstream checkouts and local tools
@@ -41,3 +43,7 @@ __pycache__/
 # Switch test folders (hold the .nro and game data)
 /switch-test*/
 /rig/rig.env
+
+# the installer's build outputs (installer/build.sh)
+installer/bin/
+installer/obj/
