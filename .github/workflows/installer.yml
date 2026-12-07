@@ -1,0 +1,65 @@
+name: Installers (Windows, macOS, Linux)
+
+# On a published release: the installers for every system, attached to it (installer/build.sh). By hand on any
+# branch: the same, as the run's artifacts, to try an installer change before a release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "The release (tag) a test installer builds, e.g. v1.0.1-test.1 (empty: its own version)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  # a pre-release's installers build that pre-release's source
+  SM3DL_RELEASE: ${{ github.event_name == 'release' && github.event.release.prerelease && github.ref_name || inputs.release || '' }}
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  windows-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build
+        run: installer/build.sh win-x64 linux-x64 linux-arm64
+      - name: Run artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SM3DL-nx-Installer-windows-linux
+          path: installer/bin/SM3DL-nx-Installer-*
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/bin/SM3DL-nx-Installer-*
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build and sign (ad hoc)
+        run: installer/build.sh osx-arm64 osx-x64
+      - name: Run artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SM3DL-nx-Installer-macos
+          path: installer/bin/SM3DL-nx-Installer-*
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/bin/SM3DL-nx-Installer-*

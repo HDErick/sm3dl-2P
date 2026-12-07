@@ -60,7 +60,11 @@ resolution down there and back up when there is room.
 ## HD textures
 
 Custom texture packs made for Citra/Azahar (files `tex1_{w}x{h}_{hash}_{format}_mip0.png` under
-`load/textures/0004000000054000/`) work once converted on a PC (Python 3 with Pillow and numpy):
+`load/textures/0004000000054000/`) work once converted on a PC (Python 3 with Pillow and numpy). The port was
+tested with HenrikoMagnifico's *Super Mario 3D Land 4K* pack (the 1080p version), free from its author at
+<https://www.henrikomagnifico.com/super-mario-3d-land-hd>; it is not part of this repository. The installer (see
+Install) converts it for you: choose the pack as you downloaded it (.zip, .7z or .rar). So does `make_sd.py
+--textures <the pack's archive or folder>`; by hand:
 
 ```
 python3 tools/texpack.py "<pack>/load/textures/0004000000054000" sm3dl_textures.pak --max 1024
@@ -88,6 +92,46 @@ Item numbers and the moon jump follow the community Action Replay codes for the 
 memory layout is not).
 
 ## Install
+
+### With the installer (easiest)
+
+Download the installer for your computer from the [release page](https://github.com/Thorhax/sm3dl-nx/releases)
+(Windows: `SM3DL-nx-Installer-win-x64.zip`; macOS: `osx-arm64` for Apple Silicon, `osx-x64` for Intel; Linux:
+`linux-x64` or `linux-arm64`), unpack it and start it. On macOS the first start needs right-click, Open.
+
+Choose your own decrypted dump (step 1 below) and, if you like, the HD texture pack as you downloaded it (below), and
+press Install. Nothing needs installing first: the installer downloads its own Python (python-build-standalone, its
+packages by hash), the Switch tools it needs from devkitPro (fixed versions, checked), and this release's source and
+its two files (`libuam.a`, `shader-template.sealed`: no game data). It then checks the dump, translates the game's
+code, builds `sm3dl.nro` with the shaders, converts the textures, and copies everything to the SD card, reading each
+file back. The first install takes 10 to 30 minutes and about 3 GB in the work folder (`SM3DL-nx-Build` in your user
+folder); later ones reuse it. Then go on with step 5.
+
+Without internet for those downloads, put the release's `libuam.a`, `shader-template.sealed` and its "Source code
+(zip)" (`sm3dl-nx-<version>.zip`) next to the installer: it uses them instead (the Python and devkitPro downloads
+are still needed once).
+
+Everything happens on your computer, and what it makes contains the game: it is for your own console only. The
+installer follows the design of SwitchWakerHD's installers ([centollOS/SwitchWakerHD](https://github.com/centollOS/SwitchWakerHD)).
+
+### In one command
+
+The installer's work, from a terminal: Python 3 with `capstone` (`python3 -m pip install capstone==5.0.3`; `numpy` and
+`pillow` too for HD textures) and your own decrypted dump.
+
+```
+python3 tools/make_sd.py --dump "Super Mario 3D Land (USA).3ds"
+                         [--textures <HD pack: .zip, .7z, .rar or folder>] [--mii <CFL_Res.dat or .romfs>]
+                         [--toolchain pinned|docker|devkitpro]
+```
+
+It checks the dump, translates the game's code to C, downloads the pinned devkitPro packages (`--toolchain pinned`,
+the default; or Docker's `devkitpro/devkita64` image, or your own devkitPro) and this release's `libuam.a` and
+`shader-template.sealed` (checked against `tools/release_files.json`; or give them with `--libuam` and `--shaders`),
+builds `sm3dl.nro` and lays out `sm3dl-build/sd/switch/sm3dl/`: copy the contents of `sm3dl-build/sd/` to the root
+of the SD card and go on with step 5. A second run only redoes what changed.
+
+### By hand
 
 1. Dump the USA cartridge **decrypted** as a `.3ds` file (GodMode9: "Dump cartridge", "Decrypt").
 2. `python3 tools/extract_3ds.py "Super Mario 3D Land (USA).3ds" sm3dl_files` writes `code.bin`,

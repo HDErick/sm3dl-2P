@@ -5,6 +5,92 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-07 (evening): the installer; devkitPro's packages pinned like SwitchWakerHD
+
+- Toolchain (user: "do number one the same way as switch waker hd"): tools/toolchain/lock.json pins the devkitPro
+  packages the build needs (gcc 15.2.0-7, binutils 2.45.1-2, libnx 4.12.0-1, deko3d 0.5.0-1, switch-tools 1.13.1-1,
+  uam 1.1.0-1 and the portlibs) with their SHA-256 per system; tools/toolchain/fetch.py downloads them from
+  pkg.devkitpro.org with pacman's User-Agent (the server refuses others, as SwitchWakerHD found), checks them and
+  unpacks them into the work folder (13 packages, 118 MB, 16 s). make_sd.py --toolchain pinned is the default.
+  Two fixes on the way: hard links in the packages (aarch64-none-elf-g++) were copied without their mode (now
+  copy2), and libnx's switch.specs reads DEVKITPRO (nxbuild.py now sets it for every tool it runs).
+- Pinned build from an empty folder with only the dump: sm3dl.nro identical to the Docker build (f8248fde...);
+  with the template 0fe9be8a..., pack of 1322 shaders.
+- tools/release_files.json: the release's two files that are no game data, libuam.a and shader-template.sealed,
+  with their SHA-256; make_sd.py downloads them from the release of its version (or SM3DL_RELEASE) when not given,
+  and checks them. Without a v1.0.0 release yet the download gives a clear message (404, use --libuam/--shaders).
+  libuam.a has no local paths or other private strings (strings). --no-shaders leaves the template out.
+- make_sd.py --textures takes .7z and .rar too (bsdtar, tar or 7-Zip); an archive is unpacked once and again when
+  another (or a changed) archive is given (a stamp; before, a second archive would have reused the first's images).
+- installer/: SM3DL-nx-Installer, .NET 8 + Avalonia, one self-contained file per system (win-x64, osx-arm64,
+  osx-x64, linux-x64, linux-arm64), modelled on SwitchWakerHD's desktop installer. It downloads its own Python
+  (python-build-standalone 3.14.7, SHA-256 from the release's SHA256SUMS), installs capstone, numpy and Pillow by
+  hash (pip --require-hashes --only-binary :all:, isolated; installer/python_lock.py writes python_lock.json),
+  downloads this release's source and runs make_sd.py, showing its steps; then copies to a chosen SD card and reads
+  each file back (a second copy when one differs). Window: dump, optional HD pack (with a link to the author's
+  page), work folder; progress with details; card choice. --cli for the same without the window, --screenshots
+  for the pages headlessly (looked at: setup, progress, error, done). installer/build.sh (dotnet, or the SDK's
+  Docker image); .github/workflows/installer.yml builds all five on a published release (macOS on a Mac runner,
+  signed ad hoc: Apple Silicon runs nothing unsigned) and attaches them.
+- Test, Linux x64, --cli, empty work folder, source as a GitHub-style zip, the .7z texture pack, copy to a folder:
+  6 min 14 s; all six SD files identical to make_sd.py's, sm3dl.nro identical. The texture pak differed at first:
+  Pillow 12.0.0 in the lock against 13.0.0 in the venv (both fine; same index); the lock now has 13.0.0 and the
+  second run gives an identical pak. Second run on the same folder: 1 min 1 s, every step reused.
+- The release's files next to the installer (sm3dl-nx-<version>.zip, libuam.a, shader-template.sealed) are used
+  instead of downloads: offline, and for testing while the repository is private (anonymous downloads get 404).
+  Tested: the Linux installer with only those three next to it, same NRO.
+- Not shown: the Windows and macOS installers were built (Windows cross-built here) but not run; the window was
+  only rendered headlessly, not clicked through; the installer's NRO was not run on the console (its runtime is
+  run536's, its pack the same 1322 entries). The Mii data option of make_sd.py is not in the window.
+
+## 2026-12-07 (later): the shader template; version 1.0.0
+
+- Version 1.0.0 (user: "time to bump the game version to 1.0.0").
+- Fragment configuration records hold 45 registers each, all configuration (texture units 080/083/08F, combiner
+  stages C0-FC without the constant colours, alpha test 104, light configurations 149-1B9, lighting 1C2-1C6, table
+  inputs, absolute flags and scales 1D0-1D2, permutation 1D9); no table data (1C8-1CF, the fog table) and no
+  colours. Records found: fs_all.bin, fs_run005-007.bin, one fs_new.bin, and 17 probe replays of every capture with
+  MSR_FS_DUMP: 661 configurations. They make 908 of the current pack's 930 fragment shaders; the other 22 have no
+  record anywhere and no replay asked for them (probably keys from before a key change).
+- tools/shaders/template.py: make / open / guard. Sealed with a key from code.bin's contents (SHA-256 counter-mode
+  stream, HMAC tag; standard library). The guard refuses a record with any other register and any run of 48 bytes
+  shared with code.bin or romfs.bin (32-byte windows at a 16-byte step; 5 s). Checked: the real records pass; 48
+  bytes of code.bin or 60 bytes of romfs.bin at an odd offset are found; a register 1C8 is refused; a different
+  code.bin does not open it. shader-template.sealed: 661 configurations, 251,228 bytes.
+- Vertex shaders stay out: their records are the game's own programs (6 of 8 are not stored plainly in
+  code.bin or romfs.bin, so no recipe without unpacking archives). The console compiles them (below).
+- tools/shaders/build_pack.py: records -> fsgen.py -> uam (parallel) -> mkpack.py: 1322 fragment shaders in 25 s
+  (7 jobs). make_sd.py --shaders <template>: step 3 of 6, in Docker or natively; the pack goes into the NRO.
+- Clean copy, Docker, with the template: NRO 1.0.0 (nro_info: name, Thorhax, 1.0.0). Console run536 (W6-4 on the
+  test save): pack 1322 shaders, every fragment draw specialized, none waited for a compile; the 8 vertex shaders
+  compiled on the console in 0.24 to 4.7 s (in the background, interpreter meanwhile; once, kept in shadercache4).
+  60 frames a second. Save, settings and burst restored.
+
+## 2026-12-07: one command from a dump to the SD card (make_sd.py)
+
+- Goal (user): a public release players can install from their own dump, modelled on SwitchWakerHD (no NRO
+  published: the player's computer translates and builds; shader states as a sealed template; installer apps).
+  Step 1 of 3, the script; the shader template and the installer apps come next.
+- tools/switch/nxbuild.py: nxgen.sh, mkshaders.py and nxbuild.sh as one Python build with the paths as arguments,
+  run by tools/switch/build_nro.sh in the Docker image and by make_sd.py natively (DEVKITPRO) or in Docker. Paths
+  in the objects are mapped to the container's (-ffile-prefix-map), so both give the same NRO.
+- uam is not deterministic: vram_store and vram_transfer_img came out in 6 and 6 variants in 12 runs each (the
+  same with address randomisation off: one variant per memory layout). The renderer's own 19 shaders are now
+  kept in tools/switch/prebuilt_shaders/ (from the tested 0.8.9 build, with the SHA-256 of their GLSL; an
+  exception in .gitignore); a shader whose GLSL changed is compiled again (mkshaders.py --save keeps a new set).
+- tools/make_sd.py --dump <.3ds> --libuam <libuam.a> [--toolchain docker|devkitpro] [--textures <pack>]
+  [--mii <file>]: extract (checked), translate (capstone 5.0.3), build, extras, lay out <work>/sd/switch/sm3dl/;
+  each step is skipped when its result is up to date.
+- Checked: the new build of 0.8.9 (Docker, from scratch) = the tested NRO byte for byte; build_nro.sh through it,
+  the same. A clean copy of the repository with a fresh Python (capstone only), the dump and a native devkitPro
+  (copied out of the same image): 4 min 20 s, NRO = the Docker build without pack and with the standard icon
+  (eb4df89a...). A rerun skips extract and translation (39 s). --textures with the HenrikoMagnifico pack folder:
+  same index as the personal zip's .pak, 10 of 282 images a few bytes apart (numpy 2.5.5 here).
+- Not done: devkitPro's package server answers this PC with Cloudflare's 403, so no pinned toolchain download yet
+  (left alone); libuam.a must come with the release (built by tools/switch/uam/build.sh); Windows and macOS not
+  tried. HD textures: the pack's author offers it free (henrikomagnifico.com, "free and non-commercial"); the
+  README links there, not re-hosted.
+
 ## 2026-12-06: the shimmering block in W6-4 (0.8.9)
 
 - Tester report (0.8.5) and the user's own runs: of the four wooden blocks Mario stands on in W6-4, the right one

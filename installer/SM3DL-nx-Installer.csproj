@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The SM3DL-nx installer: .NET 8 + Avalonia, published self-contained as one file per system (build.sh, and
+       .github/workflows/installer.yml): nothing to install first. Modelled on SwitchWakerHD's desktop installer
+       (centollOS/SwitchWakerHD). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifiers>win-x64;osx-arm64;osx-x64;linux-x64;linux-arm64</RuntimeIdentifiers>
+    <SelfContained>true</SelfContained>
+    <AssemblyName>SM3DL-nx-Installer</AssemblyName>
+    <RootNamespace>Sm3dlInstaller</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <DebugType>none</DebugType>
+    <Product>SM3DL-nx</Product>
+    <Company>Thorhax</Company>
+    <Copyright>SM3DL-nx by Thorhax - github.com/Thorhax/sm3dl-nx</Copyright>
+    <Version>1.0.0</Version>
+    <!-- bin/ holds only the archives build.sh makes -->
+    <BaseOutputPath>obj/build/</BaseOutputPath>
+    <ApplicationIcon Condition="Exists('icon.ico')">icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <!-- Sm3dlRelease: the release whose source the installer builds (a pre-release), instead of its own version -->
+  <ItemGroup Condition="'$(Sm3dlRelease)' != ''">
+    <AssemblyMetadata Include="Sm3dlRelease" Value="$(Sm3dlRelease)" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.22" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.22" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.22" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.22" />
+    <PackageReference Include="Avalonia.Headless" Version="11.3.22" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="python_lock.json" LogicalName="python_lock.json" />
+  </ItemGroup>
+</Project>
