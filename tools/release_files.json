@@ -1,5 +1,5 @@
 {
- "comment": "Files make_sd.py downloads from this version's GitHub release (tools/make_sd.py, release_files): no game data. libuam.a: devkitPro's uam shader compiler built for the Switch (tools/switch/uam/build.sh; zlib licence, Mesa parts MIT). shader-template.sealed: the game's fragment configurations, sealed with the game's code (tools/shaders/template.py).",
+ "comment": "Files make_sd.py downloads from this version's GitHub release (tools/make_sd.py, release_file): no game data. libuam.a: devkitPro's uam shader compiler built for the Switch (tools/switch/uam/build.sh; zlib licence, Mesa parts MIT). shader-template.sealed: the game's fragment configurations, sealed with the game's code (tools/shaders/template.py). sm3dl_textures.pak (optional, --hd-textures): HenrikoMagnifico's Super Mario 3D Land 4K pack 1.2.0b (1080p), converted with tools/texpack.py; used with the author's permission.",
  "repo": "Thorhax/sm3dl-nx",
  "files": {
   "libuam.a": {
@@ -9,6 +9,11 @@
   "shader-template.sealed": {
    "sha256": "6ab1440d6291d0d22caf8368a82d6f5debb79acfa951461c5455e068afb647f0",
    "size": 251228
+  },
+  "sm3dl_textures.pak": {
+   "sha256": "42186fb10b4ed075afebd6518ee0f5216834acf2c51a432114794e6ff1ac1ad4",
+   "size": 75593976,
+   "optional": true
   }
  }
 }

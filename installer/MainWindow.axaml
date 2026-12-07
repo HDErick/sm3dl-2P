@@ -27,19 +27,19 @@
         <TextBlock Classes="hint" Margin="0,4,0,0"
                    Text="A decrypted dump of the USA cartridge (.3ds), as GodMode9 makes it (&quot;Dump cartridge&quot;, then &quot;Decrypt&quot;). You can also drop the file on this window." />
 
-        <TextBlock Classes="h2" Text="2. HD textures (optional)" />
-        <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Classes="h2" Text="2. HD textures" />
+        <RadioButton x:Name="TexHd" GroupName="tex" IsChecked="True" Content="HenrikoMagnifico's HD texture pack (downloaded, about 75 MB)" />
+        <Grid ColumnDefinitions="*,Auto" Margin="28,0,0,2">
+          <TextBlock Classes="hint" VerticalAlignment="Center"
+                     Text="Super Mario 3D Land 4K (1080p) by HenrikoMagnifico, used with permission; already converted for the Switch." />
+          <Button Grid.Column="1" x:Name="TexLink" Content="The author's page" Padding="6,1" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center" />
+        </Grid>
+        <RadioButton x:Name="TexOwn" GroupName="tex" Content="A Citra/Azahar texture pack I downloaded (converted here)" />
+        <Grid ColumnDefinitions="*,Auto" Margin="28,0,0,2" x:Name="TexOwnRow" IsEnabled="False">
           <TextBox x:Name="TexBox" IsReadOnly="True" Watermark="the pack as downloaded (.zip, .7z, .rar) or its folder" />
           <Button Grid.Column="1" x:Name="TexButton" Content="Choose…" Margin="8,0,0,0" />
-          <Button Grid.Column="2" x:Name="TexClear" Content="None" Margin="8,0,0,0" />
         </Grid>
-        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-          <TextBlock Classes="hint" VerticalAlignment="Center"
-                     Text="HenrikoMagnifico's Super Mario 3D Land HD pack, free from its author: " />
-          <Button x:Name="TexLink" Content="get it here" Padding="6,1" FontSize="13" />
-        </StackPanel>
-        <TextBlock Classes="hint" Margin="0,2,0,0"
-                   Text="Download the 1080p version; the installer converts it for the Switch." />
+        <RadioButton x:Name="TexNone" GroupName="tex" Content="None (the game's own textures)" />
 
         <TextBlock Classes="h2" Text="Work folder" />
         <Grid ColumnDefinitions="*,Auto">
@@ -50,7 +50,7 @@
 
         <Button Classes="main" x:Name="InstallButton" Content="Install" HorizontalAlignment="Left" Margin="0,22,0,0" IsEnabled="False" />
         <TextBlock Classes="hint" Margin="0,8,0,0"
-                   Text="The first time takes 10 to 30 minutes and downloads about 200 MB (the installer's Python, the Switch tools from devkitPro, this release's source). Later runs reuse them." />
+                   Text="The first time takes 10 to 30 minutes and downloads about 200 MB (the installer's Python, the Switch tools from devkitPro, this release's source), plus the HD textures if chosen. Later runs reuse them." />
       </StackPanel>
     </ScrollViewer>
 

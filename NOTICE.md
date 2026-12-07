@@ -28,3 +28,11 @@ Read as reference while writing our own code (no code copied):
 | [3dbrew](https://www.3dbrew.org/) | 3DS hardware and service documentation | wiki |
 
 The game itself (code and data) is Nintendo's and is not included: every user supplies their own dump.
+
+The release also carries, and the installer downloads:
+
+| Part | Used for | Terms |
+| --- | --- | --- |
+| *Super Mario 3D Land 4K* 1.2.0b (1080p) by [HenrikoMagnifico](https://www.henrikomagnifico.com/super-mario-3d-land-hd), converted by `tools/texpack.py` (`sm3dl_textures.pak`) | the HD textures | the author's work, included with the author's permission; not under this project's license |
+| [python-build-standalone](https://github.com/astral-sh/python-build-standalone) (Astral), with capstone, numpy and Pillow | the installer's own Python | PSF and their own licenses |
+| [Avalonia](https://avaloniaui.net/) | the installer's window | MIT |

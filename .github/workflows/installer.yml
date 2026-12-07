@@ -1,14 +1,14 @@
 name: Installers (Windows, macOS, Linux)
 
-# On a published release: the installers for every system, attached to it (installer/build.sh). By hand on any
-# branch: the same, as the run's artifacts, to try an installer change before a release.
+# On a published release: the installers for every system, attached to it (installer/build.sh). By hand: the same,
+# attached to the release named (run it on that release's tag), or without one as the run's artifacts.
 on:
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       release:
-        description: "The release (tag) a test installer builds, e.g. v1.0.1-test.1 (empty: its own version)"
+        description: "The release (tag) to build the installers for and attach them to, e.g. v1.0.0 (empty: run artifacts only)"
         required: false
         default: ""
 
@@ -32,15 +32,16 @@ jobs:
       - name: Build
         run: installer/build.sh win-x64 linux-x64 linux-arm64
       - name: Run artifact
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.release == ''
         uses: actions/upload-artifact@v4
         with:
           name: SM3DL-nx-Installer-windows-linux
           path: installer/bin/SM3DL-nx-Installer-*
       - name: Attach to the release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.release != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release || github.ref_name }}
           files: installer/bin/SM3DL-nx-Installer-*
 
   macos:
@@ -53,13 +54,14 @@ jobs:
       - name: Build and sign (ad hoc)
         run: installer/build.sh osx-arm64 osx-x64
       - name: Run artifact
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.release == ''
         uses: actions/upload-artifact@v4
         with:
           name: SM3DL-nx-Installer-macos
           path: installer/bin/SM3DL-nx-Installer-*
       - name: Attach to the release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.release != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.release || github.ref_name }}
           files: installer/bin/SM3DL-nx-Installer-*

@@ -30,7 +30,9 @@ public sealed class InstallException : Exception
 public sealed class Options
 {
     public string Dump = "";
-    public string? Textures;          // the HD pack as downloaded (.zip, .7z, .rar) or its folder
+    public bool HdTextures;           // HenrikoMagnifico's pack, converted, from the release (make_sd.py --hd-textures)
+    public string? Textures;          // or a pack as downloaded (.zip, .7z, .rar) or its folder, converted here
+    public string? HdPak;             // tests, offline: the release's sm3dl_textures.pak given
     public string Work = Engine.DefaultWork();
     public string? Source;            // tests: a source folder or .zip instead of the release's
     public string? Libuam, Shaders;   // tests: the release's files given instead of downloaded
@@ -41,6 +43,7 @@ public sealed class Engine
 {
     public const string Repo = "Thorhax/sm3dl-nx";
     public const string TexturesPage = "https://www.henrikomagnifico.com/super-mario-3d-land-hd";
+    public const string TexturesCredit = "Super Mario 3D Land 4K by HenrikoMagnifico, used with permission";
     // the steps the window lists; make_sd.py's "[n/6]" lines are steps 3 to 8
     public static readonly string[] Steps =
     {
@@ -123,6 +126,7 @@ public sealed class Engine
             var args = new List<string> { "-u", "-I", Path.Combine(src, "tools", "make_sd.py"), "--dump", o.Dump,
                                           "--work", Path.Combine(o.Work, "build"), "--out", sd };
             if (o.Textures != null) { args.Add("--textures"); args.Add(o.Textures); }
+            else if (o.HdTextures) { args.Add("--hd-textures"); if (o.HdPak != null) args.Add(o.HdPak); }
             if (o.Libuam != null) { args.Add("--libuam"); args.Add(o.Libuam); }
             if (o.Shaders != null) { args.Add("--shaders"); args.Add(o.Shaders); }
             if (o.NoShaders) args.Add("--no-shaders");
@@ -135,7 +139,8 @@ public sealed class Engine
                 Say(line);
             }, ct);
             if (code != 0)
-                throw new InstallException(LastError ?? "The build stopped (exit code " + code + "): see the details.");
+                throw new InstallException(LastError ?? "The build stopped (exit code " + code + ")" +
+                                            (LastLine != null ? ": " + LastLine : "") + ". See the details.");
             StepChanged?.Invoke(step, true);
             var nro = Path.Combine(sd, "switch", "sm3dl", "sm3dl.nro");
             if (!File.Exists(nro)) throw new InstallException("The build made no sm3dl.nro: see the details.");
@@ -149,7 +154,7 @@ public sealed class Engine
         }
     }
 
-    string? LastError;
+    string? LastError, LastLine;
 
     static void CheckSpace(string dir, long need)
     {
@@ -238,6 +243,7 @@ public sealed class Engine
         if (o.Source == null && Here($"sm3dl-nx-{Version}.zip") is string zip) { o.Source = zip; Say("Using the source next to the installer: " + zip); }
         if (o.Libuam == null && Here("libuam.a") is string lib) { o.Libuam = lib; Say("Using " + lib); }
         if (o.Shaders == null && !o.NoShaders && Here("shader-template.sealed") is string t) { o.Shaders = t; Say("Using " + t); }
+        if (o.HdPak == null && o.HdTextures && o.Textures == null && Here("sm3dl_textures.pak") is string pak) { o.HdPak = pak; Say("Using " + pak); }
     }
 
     // ---- the source ------------------------------------------------------------------------------------------------
@@ -406,6 +412,7 @@ public sealed class Engine
         void Line(string? l)
         {
             if (l == null) return;
+            if (l.Trim().Length > 0) LastLine = l.Trim();
             if (l.StartsWith("make_sd: ") || l.StartsWith("fetch: ") || l.StartsWith("template: ")) LastError = l[(l.IndexOf(' ') + 1)..];
             onLine(l);
         }

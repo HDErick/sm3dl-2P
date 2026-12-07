@@ -5,6 +5,22 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-07 (night): HenrikoMagnifico's HD pack in the installer
+
+- User: permission from HenrikoMagnifico to use the HD textures; add them to the installer, with credit.
+- The release carries sm3dl_textures.pak (Super Mario 3D Land 4K 1.2.0b, 1080p, converted by texpack.py with
+  Pillow 13.0.0 / numpy 2.5.5; 75,593,976 bytes, SHA-256 42186fb1...) in tools/release_files.json (optional).
+  make_sd.py --hd-textures [file] downloads it (streamed to .part, checked) or takes a copy; no numpy or Pillow
+  needed. A run without textures now removes a pak left in the output by an earlier run.
+- Installer: HD textures as three choices, HenrikoMagnifico's pack (default; credit line and a link to the
+  author's page), a downloaded Citra/Azahar pack, none; pak next to the installer used offline.
+  Error shown on a crash: the last output line (a syntax error of mine showed only "see the details").
+- Credit: README (HD textures section, Credits), NOTICE.md (with the installer's Python and Avalonia).
+- Tests (Linux --cli): with the pak next to the installer, only capstone installed, pak on the card identical
+  to the release's; then "none": the pak gone from the output; make_sd download while private: clear 404 message.
+- The port turns HD textures on whenever a pak is there (port_menu.c: g_set.hd = 1 by default).
+- Workflow: by hand with a release tag, it builds and attaches the installers to that release.
+
 ## 2026-12-07 (evening): the installer; devkitPro's packages pinned like SwitchWakerHD
 
 - Toolchain (user: "do number one the same way as switch waker hd"): tools/toolchain/lock.json pins the devkitPro

@@ -1,5 +1,6 @@
 // SM3DL-nx installer: the window (Avalonia), or without one:
-//   SM3DL-nx-Installer --cli --dump <.3ds> [--textures <pack>] [--work <dir>] [--copy-to <card root>]
+//   SM3DL-nx-Installer --cli --dump <.3ds> [--hd-textures | --hd-pak <file> | --textures <pack>] [--work <dir>]
+//                      [--copy-to <card root>]
 //                      [--source <folder or .zip>] [--libuam <file>] [--shaders <file>] [--no-shaders]
 //   SM3DL-nx-Installer --screenshots <dir>      the window's pages as PNG files (headless; for checking the layout)
 using System;
@@ -54,6 +55,8 @@ static class Program
             {
                 case "--dump": o.Dump = Path.GetFullPath(Next()); break;
                 case "--textures": o.Textures = Path.GetFullPath(Next()); break;
+                case "--hd-textures": o.HdTextures = true; break;
+                case "--hd-pak": o.HdTextures = true; o.HdPak = Path.GetFullPath(Next()); break;
                 case "--work": o.Work = Path.GetFullPath(Next()); break;
                 case "--source": o.Source = Path.GetFullPath(Next()); break;
                 case "--libuam": o.Libuam = Path.GetFullPath(Next()); break;

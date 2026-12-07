@@ -4,7 +4,7 @@
     python3 tools/make_sd.py --dump "Super Mario 3D Land (USA).3ds"
                              [--toolchain pinned|docker|devkitpro] [--work DIR] [--out DIR]
                              [--libuam libuam.a] [--shaders shader-template.sealed | --no-shaders]
-                             [--textures <HD texture pack: folder or .zip>]
+                             [--hd-textures [sm3dl_textures.pak] | --textures <HD pack: folder, .zip, .7z, .rar>]
                              [--mii <CFL_Res.dat or .romfs>] [--jobs N] [--icon icon.jpg]
 
 Steps (each one is skipped when its result is already there and up to date):
@@ -23,7 +23,10 @@ Steps (each one is skipped when its result is already there and up to date):
                switch-tools and uam). The on-console shader compiler libuam.a comes from the release too.
   The release's two files (libuam.a, shader-template.sealed: no game data) are downloaded from this version's
   GitHub release and checked against tools/release_files.json, or given with --libuam and --shaders.
-  5. extras    optional: an HD texture pack converted with tools/texpack.py (needs numpy and Pillow), the Mii data
+  5. extras    optional: HD textures, the Mii data. --hd-textures: HenrikoMagnifico's "Super Mario 3D Land 4K" pack
+               (1080p), already converted for the Switch, from the release (used with the author's permission;
+               about 75 MB). --textures: a Citra/Azahar pack you downloaded, converted here with tools/texpack.py
+               (needs numpy and Pillow)
   6. lay out   <out>/switch/sm3dl/ : copy the contents of <out> to the root of the SD card
 
 Defaults: --work sm3dl-build (extract/, analysis/, gen/, build/ inside), --out <work>/sd.
@@ -68,15 +71,21 @@ def release_file(name, given, work):
     say('      downloading %s' % url)
     import urllib.request
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    option = {'libuam.a': 'libuam', 'shader-template.sealed': 'shaders', 'sm3dl_textures.pak': 'hd-textures'}[name]
+    h = hashlib.sha256()
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'SM3DL-nx make_sd'}), timeout=120) as r:
-            data = r.read()
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'SM3DL-nx make_sd'}), timeout=120) as r, \
+                open(path + '.part', 'wb') as f:
+            for b in iter(lambda: r.read(1 << 20), b''):
+                h.update(b)
+                f.write(b)
     except Exception as e:
         sys.exit('make_sd: could not download %s (%s): download it from the release page and give it with --%s '
-                 '(the installer: put it next to the installer)' % (name, e, 'libuam' if name == 'libuam.a' else 'shaders'))
-    if hashlib.sha256(data).hexdigest() != want['sha256']:
+                 '(the installer: put it next to the installer)' % (name, e, option))
+    if h.hexdigest() != want['sha256']:
+        os.remove(path + '.part')
         sys.exit('make_sd: the downloaded %s is not the one this version expects (SHA-256 differs)' % name)
-    open(path, 'wb').write(data)
+    os.replace(path + '.part', path)
     return path
 
 
@@ -322,12 +331,19 @@ def find_pack(path, work):
 
 
 def extras(a, work, sd):
-    if not a.textures and not a.mii:
+    pak = os.path.join(sd, 'sm3dl_textures.pak')
+    if not a.textures and not a.hd_textures and os.path.exists(pak):
+        os.remove(pak)   # from an earlier run: not asked for this time
+    if not a.textures and not a.hd_textures and not a.mii:
         say('[5/6] extras: none asked for')
         return
     say('[5/6] extras')
-    if a.textures:
-        pak = os.path.join(sd, 'sm3dl_textures.pak')
+    if a.hd_textures:
+        src = release_file('sm3dl_textures.pak', None if a.hd_textures == 'download' else a.hd_textures, work)
+        say('      HD textures: Super Mario 3D Land 4K by HenrikoMagnifico (used with permission)')
+        os.makedirs(sd, exist_ok=True)
+        shutil.copyfile(src, pak)
+    elif a.textures:
         folder = find_pack(a.textures, work)
         try:
             import numpy, PIL   # noqa: F401
@@ -354,7 +370,9 @@ def main():
     p.add_argument('--libuam')
     p.add_argument('--shaders', help='the release\'s shader-template.sealed (downloaded when not given)')
     p.add_argument('--no-shaders', action='store_true')
-    p.add_argument('--textures')
+    p.add_argument('--hd-textures', nargs='?', const='download',
+                   help='HenrikoMagnifico\'s HD pack converted, from the release (or the release\'s sm3dl_textures.pak)')
+    p.add_argument('--textures', help='an HD pack you downloaded (Citra/Azahar format), converted here')
     p.add_argument('--mii')
     p.add_argument('--icon')
     p.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))

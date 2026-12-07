@@ -40,8 +40,9 @@ public partial class MainWindow : Window
         }
 
         DumpButton.Click += async (_, _) => { var f = await PickFile("Your Super Mario 3D Land dump", "*.3ds", "*.cci"); if (f != null) SetDump(f); };
-        TexButton.Click += async (_, _) => { var f = await PickFile("The HD texture pack", "*.zip", "*.7z", "*.rar"); if (f != null) TexBox.Text = f; };
-        TexClear.Click += (_, _) => TexBox.Text = "";
+        TexButton.Click += async (_, _) => { var f = await PickFile("The HD texture pack", "*.zip", "*.7z", "*.rar"); if (f != null) TexBox.Text = f; UpdateInstall(); };
+        foreach (var r in new[] { TexHd, TexOwn, TexNone })
+            r.IsCheckedChanged += (_, _) => { TexOwnRow.IsEnabled = TexOwn.IsChecked == true; UpdateInstall(); };
         TexLink.Click += (_, _) => Open(Engine.TexturesPage);
         WorkButton.Click += async (_, _) =>
         {
@@ -73,7 +74,7 @@ public partial class MainWindow : Window
                 if (p == null) continue;
                 var ext = Path.GetExtension(p).ToLowerInvariant();
                 if (ext is ".3ds" or ".cci") SetDump(p);
-                else if (ext is ".zip" or ".7z" or ".rar" || Directory.Exists(p)) TexBox.Text = p;
+                else if (ext is ".zip" or ".7z" or ".rar" || Directory.Exists(p)) { TexBox.Text = p; TexOwn.IsChecked = true; }
             }
 #pragma warning restore CS0618
         });
@@ -98,8 +99,12 @@ public partial class MainWindow : Window
     void SetDump(string path)
     {
         DumpBox.Text = path;
-        InstallButton.IsEnabled = File.Exists(path);
+        UpdateInstall();
     }
+
+    // Install: a dump, and a pack when "a pack I downloaded" is chosen
+    void UpdateInstall() =>
+        InstallButton.IsEnabled = File.Exists(DumpBox.Text) && (TexOwn.IsChecked != true || !string.IsNullOrWhiteSpace(TexBox.Text));
 
     async Task<string?> PickFile(string title, params string[] patterns)
     {
@@ -145,7 +150,8 @@ public partial class MainWindow : Window
         var o = new Options
         {
             Dump = DumpBox.Text ?? "",
-            Textures = string.IsNullOrWhiteSpace(TexBox.Text) ? null : TexBox.Text,
+            HdTextures = TexHd.IsChecked == true,
+            Textures = TexOwn.IsChecked == true && !string.IsNullOrWhiteSpace(TexBox.Text) ? TexBox.Text : null,
             Work = WorkBox.Text ?? Engine.DefaultWork(),
         };
         for (int i = 0; i < stepRows.Count; i++)
@@ -165,7 +171,7 @@ public partial class MainWindow : Window
         {
             sdFolder = await Task.Run(() => engine.RunAsync(o, cts.Token));
             DoneText.Text = "Everything for the SD card is in " + sdFolder + " (the folder switch/sm3dl)." +
-                            (o.Textures != null ? " The HD textures are included." : "");
+                            (o.HdTextures ? " With HD textures: " + Engine.TexturesCredit + "." : o.Textures != null ? " The HD textures are included." : "");
             CopyText.Text = "";
             CopyBar.IsVisible = false;
             FindCards();
@@ -230,8 +236,11 @@ public partial class MainWindow : Window
         }
         Shot("1-setup");
         w.SetDump(Engine.IsWindows ? @"C:\Users\Player\Downloads\Super Mario 3D Land (USA).3ds" : "/home/player/Downloads/Super Mario 3D Land (USA).3ds");
-        w.TexBox.Text = "SM3DL 4K 1.2.0b (1080p).7z";
         Shot("2-setup-filled");
+        w.TexOwn.IsChecked = true;
+        w.TexBox.Text = "SM3DL 4K 1.2.0b (1080p).7z";
+        Shot("2b-setup-own-pack");
+        w.TexHd.IsChecked = true;
         w.Show(w.ProgressPage);
         for (int i = 0; i < 4; i++) w.MarkStep(i, true);
         w.MarkStep(4, null);
@@ -248,7 +257,7 @@ public partial class MainWindow : Window
         w.BackButton.IsVisible = true;
         Shot("5-error");
         w.sdFolder = "/home/player/SM3DL-nx-Build/sd";
-        w.DoneText.Text = "Everything for the SD card is in " + w.sdFolder + " (the folder switch/sm3dl). The HD textures are included.";
+        w.DoneText.Text = "Everything for the SD card is in " + w.sdFolder + " (the folder switch/sm3dl). With HD textures: " + Engine.TexturesCredit + ".";
         w.CardBox.ItemsSource = new[] { "SWITCH SD (/media/player/SWITCH SD), 128 GB, 41.2 GB free, Switch card" };
         w.CardBox.SelectedIndex = 0;
         w.CopyButton.IsEnabled = true;
