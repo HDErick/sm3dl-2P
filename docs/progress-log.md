@@ -18,6 +18,16 @@ rewritten to change the commits' author details; those commits are on the branch
   gives the same NRO byte for byte (52ee22a2).
 - Console (run628, 1-1 start, catcher route): version 1.0.1 shown, no test-switch lines, shadow
   passes blended apart 0 in every line, 4 rings kept, none with streaks. Installed on the dev console.
+- Installer (Linux x64, --cli, empty work folder, source as a GitHub-style zip of c347cf2 and the
+  release files next to it, HD pack): 6 min 3 s; mkshaders compiled nothing (the prebuilt shaders
+  used); its NRO is not byte-equal to build_nro.sh's (it carries the template's shader pack: a larger
+  ro segment, the code laid out after it), so it was run on the console (run629): version 1.0.1,
+  1,322 shaders from the pack, 0 draws waited for a compile, passes blended apart 0, no catches, 60
+  fps with HD textures. (The Linux tarball unpacks to a folder: the release files go next to the
+  program inside it.)
+- Released: tag v1.0.1 = c347cf2, pre-release "SM3DL-nx 1.0.1 (test)" (repository still private),
+  the same three files as 1.0.0; the workflow attached all five installers. 1.0.0's macOS job had been
+  cancelled before it started (no runner given in 15 min); this time it ran.
 
 ## 2026-12-08 (late night): black streaks for one picture: one block's shadow pass followed another block
 
