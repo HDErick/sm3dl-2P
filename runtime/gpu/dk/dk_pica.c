@@ -212,8 +212,6 @@ enum { K_FILL, K_COPY, K_TRANSFER, K_STORE, K_LOAD, K_TEXDECODE, K_SCREEN, K_TRA
 static DkMemBlock g_vram;
 static DkGpuAddr g_vram_gpu;
 static DkShader g_k[K_COUNT];
-int g_no_qflip;   // qflip_off.txt on the SD: the quaternion flip left out (to compare)
-int g_pos_round;   // pos_round.txt on the SD (test): 1 every draw's position rounded to 24 bits (0.8.9), 2 only the stencil draws (shadow volumes)
 static u32 g_vram_ver[VRAM_PAGES];   // bumped whenever the GPU's VRAM page changes (textures recheck)
 static u8 g_cpu_stale[VRAM_PAGES];   // the GPU changed the page after the CPU's copy was taken
 static u32 g_vram_tick;
@@ -1684,7 +1682,8 @@ phase_c:
     vs.cfg[0] = r[0x2B0] & 0xFFFF; vs.cfg[1] = r[0x2BA] & 0xFFFF; vs.cfg[2] = r[0x2BD]; vs.cfg[3] = r[0x4F] & 7;
     for (int k = 0; k < 7; k++) { vs.outmap[k][0] = r[0x50 + k]; vs.outmap[k][1] = vs.outmap[k][2] = vs.outmap[k][3] = 0; }
     vs.base[0] = vs.base[1] = vs.base[2] = vs.base[3] = 0;
-    vs.base[2] = g_pos_round == 1 || (g_pos_round == 2 && (r[0x105] & 1));   // the 24-bit position (pos_round.txt; the vertex shaders)
+    // (base.z: the vertex shaders round the output position to 24 bits when set, as 0.8.9 did; never
+    // set since 1.0.1: that rounding made W1-1's bushes' dark patches (pos_round.txt was its test switch))
     // widescreen: the top screen's draws (its 240x400 target) see 16/15 wider, squeezed into the
     // same picture, which the output stretches to 16:9 (main_nx.c); the vertex shaders scale clip y
     // (the screen's horizontal) by this factor
@@ -1847,7 +1846,7 @@ phase_c:
     }
     // fragment lighting reads the interpolated quaternion: the PICA's per-triangle sign flip first
     // (pica_gsh.glsl); without lighting nothing reads it and the draw skips the geometry stage
-    if ((r[0x8F] & 1) && !(r[0x1C6] & 1) && !g_no_qflip) {
+    if ((r[0x8F] & 1) && !(r[0x1C6] & 1)) {
         DkShader const* sh3[3] = {sh[0], &g_gsh, sh[1]};
         dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh3, 3);
     } else
@@ -2866,15 +2865,6 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     shader_load(&g_vsh, pica_vsh_dksh, pica_vsh_dksh_size, &co);
     shader_load(&g_fsh, pica_fsh_dksh, pica_fsh_dksh_size, &co);
     shader_load(&g_gsh, pica_gsh_dksh, pica_gsh_dksh_size, &co);
-    {
-        FILE* f = fopen("sdmc:/switch/sm3dl/qflip_off.txt", "r");
-        if (f) { fclose(f); g_no_qflip = 1; msr_receipt("gpu: quaternion flip off (qflip_off.txt)"); }
-    }
-    {
-        FILE* f = fopen("sdmc:/switch/sm3dl/pos_round.txt", "r");
-        if (f) { int m = 1; if (fscanf(f, "%d", &m) < 1) m = 1; fclose(f); g_pos_round = m == 2 ? 2 : 1;
-                 msr_receipt("gpu: test: position rounded to 24 bits in %s (pos_round.txt)", g_pos_round == 2 ? "the stencil draws" : "every draw"); }
-    }
     shader_load(&g_test_vsh, selftest_vsh_dksh, selftest_vsh_dksh_size, &co);
     for (int k = 0; k < K_COUNT; k++) shader_load(&g_k[k], kcode[k], ksize[k], &co);
 

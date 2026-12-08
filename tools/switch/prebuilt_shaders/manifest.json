@@ -15,9 +15,13 @@
   "dksh": "babaf95d0d3ead58d53f3f6a28f2a2ce560cfb437e5e03f628db47ab93943d75",
   "glsl": "f7ca65a84dc75a828d3cae44288a3f33b6e7ebdbf3fc6f9075c33fe5f9af0661"
  },
+ "pica_gsh": {
+  "dksh": "b8e8475cad60ff8a27b9774b61a40e14669b626ec662d8c7e975b57ec6807c0e",
+  "glsl": "43e59cb2065e3c953c1773a195c02fa1c396d1dcec4841134e421bdca1036a5a"
+ },
  "pica_vsh": {
-  "dksh": "b32a5cb6d84446073b05e16fed2a209aef8f42cf6a5d76794c5f53ed6c63f404",
-  "glsl": "96fa542eb3b6e858a450988d8eacb3d4951d60e1b41c562acd27f1dcf8ebd7d9"
+  "dksh": "a3930f300af7260d87acda3e1164a8c753c54dd93a1445a065a69c50bba30b9f",
+  "glsl": "2a03337095f188addd46ca049e4935fb1e4a287934b7411126fdc04fbf7616bf"
  },
  "selftest_vsh": {
   "dksh": "5d56e942d967bde8d2c1b3cb5f9a36b6b97a9d29cbb63cc1c863533c79449806",

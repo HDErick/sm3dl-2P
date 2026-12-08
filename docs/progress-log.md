@@ -5,6 +5,20 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-08 (end): version 1.0.1; test switches removed; the tested shaders kept
+
+- Version 1.0.1 (main_nx.c, installer): the 12-07/08 fixes (W1-1 bushes, 60 fps shadows, Single
+  screen by default) for the installer. v1.0.0 stays the private test pre-release.
+- Removed the SD test switches qflip_off.txt and pos_round.txt (dk_pica.c): the flip stage always
+  on, the output position never rounded, as the user played and confirmed. The vertex shaders'
+  text is unchanged (base.z stays 0), so the console's shader caches (v5_) and packs stay valid.
+  The probe's MSR_F24POS and MSR_QFLIP stay for comparing.
+- prebuilt_shaders: pica_vsh (changed 12-07) and the new pica_gsh were compiled by uam in every
+  build (uam is not byte-stable); the 1.0.1 build's are kept (mkshaders.py --save). A rebuild then
+  gives the same NRO byte for byte (52ee22a2).
+- Console (run628, 1-1 start, catcher route): version 1.0.1 shown, no test-switch lines, shadow
+  passes blended apart 0 in every line, 4 rings kept, none with streaks. Installed on the dev console.
+
 ## 2026-12-08 (late night): black streaks for one picture: one block's shadow pass followed another block
 
 - Seen (user, run621 videos/bursts, then run623 with the flash catcher, build 88de1b8a): black

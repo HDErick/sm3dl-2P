@@ -63,7 +63,7 @@ public sealed class Engine
 
     public static string Version =>
         (typeof(Engine).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "Sm3dlRelease")?.Value
-         ?? typeof(Engine).Assembly.GetName().Version?.ToString(3) ?? "1.0.0").TrimStart('v');
+         ?? typeof(Engine).Assembly.GetName().Version?.ToString(3) ?? "1.0.1").TrimStart('v');
 
     public static bool IsWindows => RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
     public static bool IsMac => RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
