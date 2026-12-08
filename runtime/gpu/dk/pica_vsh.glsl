@@ -238,7 +238,8 @@ void main() {
     v_quat = quat;
     v_view = view;
     // PICA clip space keeps -w <= z <= 0; the Switch takes 0 <= z <= w.
-    pos = uintBitsToFloat((floatBitsToUint(pos) + 0x40u) & 0xFFFFFF80u);   // the PICA's 24-bit output registers (16-bit mantissa), as in vsgen.c
+    // (the position is not rounded to the PICA's 24-bit output registers: that moved the see-through second pass of W1-1's background bushes (0.0000056 nearer than the first, another vertex shader) behind the first on whole triangles: dark patches (user 12-07). The inputs stay rounded (W6-4).)
+    if (base.z != 0u) pos = uintBitsToFloat((floatBitsToUint(pos) + 0x40u) & 0xFFFFFF80u);   // base.z (dk_pica.c, pos_round.txt): the position rounded to the PICA's 24-bit output registers for this draw, as in 0.8.9
     { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001; if (wk != 0.0 && !(o_ ? abs(pos.y) >= 0.999 : (base.y != 0u && abs(pos.y) >= 0.999 * abs(pos.w)))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider, squeezed into the same picture; an orthographic vertex at the screen's edge stays there, a 3D one too without the depth test (base.y: letterbox bars)
     gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);
 }

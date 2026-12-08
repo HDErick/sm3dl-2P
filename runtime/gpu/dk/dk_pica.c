@@ -49,7 +49,7 @@ static DkMemBlock g_rb;
 static u8* g_rb_cpu;
 static DkGpuAddr g_rb_gpu;
 static DkCmdBuf g_cmd;
-static DkShader g_vsh, g_fsh, g_test_vsh;
+static DkShader g_vsh, g_fsh, g_gsh, g_test_vsh;   // g_gsh: quaternion flip for lit draws (pica_gsh.glsl)
 static u8* g_dyn_cpu;
 static DkGpuAddr g_dyn_gpu;
 static u32 g_dyn_pos, g_img_pos, g_tex_pos = SURF_REGION;
@@ -212,6 +212,8 @@ enum { K_FILL, K_COPY, K_TRANSFER, K_STORE, K_LOAD, K_TEXDECODE, K_SCREEN, K_TRA
 static DkMemBlock g_vram;
 static DkGpuAddr g_vram_gpu;
 static DkShader g_k[K_COUNT];
+int g_no_qflip;   // qflip_off.txt on the SD: the quaternion flip left out (to compare)
+int g_pos_round;   // pos_round.txt on the SD (test): 1 every draw's position rounded to 24 bits (0.8.9), 2 only the stencil draws (shadow volumes)
 static u32 g_vram_ver[VRAM_PAGES];   // bumped whenever the GPU's VRAM page changes (textures recheck)
 static u8 g_cpu_stale[VRAM_PAGES];   // the GPU changed the page after the CPU's copy was taken
 static u32 g_vram_tick;
@@ -1380,10 +1382,26 @@ static int dk_draw_inner(int indexed) {
     if (!n) return 1;
     {   // test switches (sdmc:/switch/sm3dl/dbg.txt, a number): 1 no draw with the stencil test on; 2 none of
         // the shadow pass's darkening (blend 10B0....); 4 no draw that writes stencil with colour blended away
+        {   // dbg_live.txt at the start: dbg.txt read again every 2 s, so a test can switch modes at one spot
+            static int live = -1; static u64 next;
+            if (live < 0) { FILE* f = fopen("sdmc:/switch/sm3dl/dbg_live.txt", "r"); live = f != 0; if (f) { fclose(f); msr_receipt("gpu: test switches read every 2 s (dbg_live.txt)"); } }
+            u64 now = armGetSystemTick();
+            if (live && dbg >= 0 && now >= next) {
+                next = now + armNsToTicks(2000000000ull);
+                int d = 0; FILE* f = fopen("sdmc:/switch/sm3dl/dbg.txt", "r");
+                if (f) { if (fscanf(f, "%d %d %d", &d, &g_dbg_k, &g_dbg_k2) < 1) d = 0; fclose(f); }
+                if (d != dbg) { dbg = d; msr_receipt("gpu: test switches now %d", dbg); }
+            }
+        }
         if (dbg < 0) { dbg = 0; FILE* f = fopen("sdmc:/switch/sm3dl/dbg.txt", "r"); if (f) { if (fscanf(f, "%d %d %d", &dbg, &g_dbg_k, &g_dbg_k2) < 1) dbg = 0; fclose(f); msr_receipt("gpu: test switches %d", dbg); } }
         g_dbgsw = dbg;
-        { static int forced; if ((dbg & 8192) && !forced) { forced = 1; void dkr_force_general(int, int); dkr_force_general(0, 1); msr_receipt("gpu: test: the general fragment shader for every draw"); }
-          if ((dbg & 4096) && !forced) { forced = 1; void dkr_force_general(int, int); dkr_force_general(1, 0); msr_receipt("gpu: test: the general vertex shader for every draw"); } }
+        {   static int forced = -1; int want = (dbg & 8192) ? 2 : (dbg & 4096) ? 1 : 0;
+            if (want != forced) {
+                void dkr_force_general(int, int);
+                if (want || forced > 0) { dkr_force_general(want == 1, want == 2); msr_receipt("gpu: test: %s", want == 2 ? "the general fragment shader for every draw" : want == 1 ? "the general vertex shader for every draw" : "the usual shaders again"); }
+                forced = want;
+            }
+        }
         if (dbg) {
             int st_on = r[0x105] & 1;
             if ((dbg & 1) && st_on) return 1;
@@ -1666,6 +1684,7 @@ phase_c:
     vs.cfg[0] = r[0x2B0] & 0xFFFF; vs.cfg[1] = r[0x2BA] & 0xFFFF; vs.cfg[2] = r[0x2BD]; vs.cfg[3] = r[0x4F] & 7;
     for (int k = 0; k < 7; k++) { vs.outmap[k][0] = r[0x50 + k]; vs.outmap[k][1] = vs.outmap[k][2] = vs.outmap[k][3] = 0; }
     vs.base[0] = vs.base[1] = vs.base[2] = vs.base[3] = 0;
+    vs.base[2] = g_pos_round == 1 || (g_pos_round == 2 && (r[0x105] & 1));   // the 24-bit position (pos_round.txt; the vertex shaders)
     // widescreen: the top screen's draws (its 240x400 target) see 16/15 wider, squeezed into the
     // same picture, which the output stretches to 16:9 (main_nx.c); the vertex shaders scale clip y
     // (the screen's horizontal) by this factor
@@ -1826,7 +1845,13 @@ phase_c:
             dkCmdBufPushConstants(g_cmd, ubo + VS_UBO_SIZE, FS_UBO_SIZE, (u32)((u8*)fs.depth - (u8*)&fs), sizeof dv, dv);
         }
     }
-    dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh, 2);
+    // fragment lighting reads the interpolated quaternion: the PICA's per-triangle sign flip first
+    // (pica_gsh.glsl); without lighting nothing reads it and the draw skips the geometry stage
+    if ((r[0x8F] & 1) && !(r[0x1C6] & 1) && !g_no_qflip) {
+        DkShader const* sh3[3] = {sh[0], &g_gsh, sh[1]};
+        dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh3, 3);
+    } else
+        dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, sh, 2);
     u32 mode = (r[0x25E] >> 8) & 3;
     DkPrimitive prim = mode == 1 ? DkPrimitive_TriangleStrip : mode == 2 ? DkPrimitive_TriangleFan : DkPrimitive_Triangles;
     int profd = prof_begin();
@@ -2662,7 +2687,7 @@ static void compile_thread(void* arg) {
         mutexUnlock(&g_jmutex);
         u64 t0 = armGetSystemTick();
         char tmp[300], final[300];
-        const char* pre = j->vert ? "v3" : "fs";   // v3: vertex shaders with 24-bit attributes and position (0.8.9); older vs_/v2_ ones are not loaded
+        const char* pre = j->vert ? "v5" : "fs";   // v5: vertex shaders with 24-bit attributes, the position rounded only when base.z asks (1.0.0); older vs_/v2_/v3_/v4_ ones are not loaded
         snprintf(tmp, sizeof tmp, "%s/%s_%016llX.tmp", g_cache_dir, pre, (unsigned long long)j->key);
         snprintf(final, sizeof final, "%s/%s_%016llX.dksh", g_cache_dir, pre, (unsigned long long)j->key);
         int ok = j->vert ? msr_uam_compile_vert(j->glsl, tmp) : msr_uam_compile_frag(j->glsl, tmp);
@@ -2776,7 +2801,7 @@ void dkr_compiler_init(const char* cache_dir) {
         struct dirent* e;
         while ((e = readdir(d)) != 0) {
             const char* nm = e->d_name;
-            if ((strncmp(nm, "fs_", 3) && strncmp(nm, "v3_", 3)) || strlen(nm) != 3 + 16 + 5 || strcmp(nm + 19, ".dksh")) continue;   // (vs_, v2_: vertex shaders from before the 24-bit attributes)
+            if ((strncmp(nm, "fs_", 3) && strncmp(nm, "v5_", 3)) || strlen(nm) != 3 + 16 + 5 || strcmp(nm + 19, ".dksh")) continue;   // (vs_, v2_, v3_, v4_: older vertex shaders: before the 24-bit attributes, the position always or never rounded)
             u64 key = strtoull(nm + 3, 0, 16);
             if (pack_find(key) || rt_find(key)) continue;
             char path[300];
@@ -2831,15 +2856,25 @@ void dkr_init(DkDevice dev, DkQueue q, Mutex* qlock) {
     static const u32 ksize[K_COUNT] = {vram_fill_dksh_size, vram_copy_dksh_size, vram_transfer_dksh_size, vram_store_dksh_size,
                                        vram_load_dksh_size, vram_texdecode_dksh_size, vram_screen_dksh_size, vram_transfer_img_dksh_size,
                                        vram_copy_img_dksh_size, vram_hires_dksh_size, vram_texup_dksh_size, vram_imgcopy_dksh_size, vram_dump_dksh_size};
-    u32 all = pica_vsh_dksh_size + pica_fsh_dksh_size + selftest_vsh_dksh_size;
+    u32 all = pica_vsh_dksh_size + pica_fsh_dksh_size + pica_gsh_dksh_size + selftest_vsh_dksh_size;
     for (int k = 0; k < K_COUNT; k++) all += ksize[k];
-    u32 code_size = ((all + (3 + K_COUNT) * DK_SHADER_CODE_ALIGNMENT + DK_SHADER_CODE_UNUSABLE_SIZE) + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1);
+    u32 code_size = ((all + (4 + K_COUNT) * DK_SHADER_CODE_ALIGNMENT + DK_SHADER_CODE_UNUSABLE_SIZE) + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1);
     dkMemBlockMakerDefaults(&mm, dev, code_size);
     mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code;
     g_code = dkMemBlockCreate(&mm);
     u32 co = 0;
     shader_load(&g_vsh, pica_vsh_dksh, pica_vsh_dksh_size, &co);
     shader_load(&g_fsh, pica_fsh_dksh, pica_fsh_dksh_size, &co);
+    shader_load(&g_gsh, pica_gsh_dksh, pica_gsh_dksh_size, &co);
+    {
+        FILE* f = fopen("sdmc:/switch/sm3dl/qflip_off.txt", "r");
+        if (f) { fclose(f); g_no_qflip = 1; msr_receipt("gpu: quaternion flip off (qflip_off.txt)"); }
+    }
+    {
+        FILE* f = fopen("sdmc:/switch/sm3dl/pos_round.txt", "r");
+        if (f) { int m = 1; if (fscanf(f, "%d", &m) < 1) m = 1; fclose(f); g_pos_round = m == 2 ? 2 : 1;
+                 msr_receipt("gpu: test: position rounded to 24 bits in %s (pos_round.txt)", g_pos_round == 2 ? "the stencil draws" : "every draw"); }
+    }
     shader_load(&g_test_vsh, selftest_vsh_dksh, selftest_vsh_dksh_size, &co);
     for (int k = 0; k < K_COUNT; k++) shader_load(&g_k[k], kcode[k], ksize[k], &co);
 

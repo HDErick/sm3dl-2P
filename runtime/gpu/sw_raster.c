@@ -322,6 +322,7 @@ typedef struct {
 } Target;
 
 static unsigned g_st_frag, g_st_alpha, g_st_depth, g_st_written;
+static unsigned g_ve[3];   // stencil draws with depth test GREATER (shadow volumes): fragments within 2, 16, 256 steps of the stored depth (drawlog)
 static int g_pixhit;
 static void fragment(Target* T, int x, int y, float depth, Color c) {
     g_st_frag++;
@@ -366,6 +367,7 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
                 return;
             }
             int zp = !(dm & 1) || compare((dm >> 4) & 7, z, old);
+            if (((dm >> 4) & 7) == 6) { u32 dd = z > old ? z - old : old - z; g_ve[0] += dd <= 2; g_ve[1] += dd <= 16; g_ve[2] += dd <= 256; }
             u8 nv = stencil_op(zp ? (so >> 8) & 7 : (so >> 4) & 7, sv, ref);
             dp[3] = (u8)((sv & ~wm) | (nv & wm));
             if (pw) msr_log("pixwatch:   -> stencil %08X ops %08X passes, depth %s (z %06X old %06X), value %u -> %u", st, so, zp ? "passes" : "fails", z, old, sv, dp[3]);
@@ -437,6 +439,16 @@ static void raster_tri(Target* T, const Screen* a, const Screen* b, const Screen
     u32 cull = r[0x40] & 3;
     if (cull == 1 && area > 0) return;   // keep clockwise
     if (cull == 2 && area < 0) return;   // keep counter-clockwise
+    // the PICA's triangle setup: corners whose quaternion points away from the first corner's are
+    // negated before interpolation (q and -q are the same rotation; dk: pica_gsh.glsl). MSR_QFLIP=0: off, to compare
+    static int qflip = -1; if (qflip < 0) { const char* e = getenv("MSR_QFLIP"); qflip = !e || atoi(e); }
+    Screen bq, cq;
+    if (qflip) {
+    #define QDOT(p, q) ((p)->v.quat.x * (q)->v.quat.x + (p)->v.quat.y * (q)->v.quat.y + (p)->v.quat.z * (q)->v.quat.z + (p)->v.quat.w * (q)->v.quat.w)
+    if (QDOT(a, b) < 0) { bq = *b; bq.v.quat.x = -bq.v.quat.x; bq.v.quat.y = -bq.v.quat.y; bq.v.quat.z = -bq.v.quat.z; bq.v.quat.w = -bq.v.quat.w; b = &bq; }
+    if (QDOT(a, c) < 0) { cq = *c; cq.v.quat.x = -cq.v.quat.x; cq.v.quat.y = -cq.v.quat.y; cq.v.quat.z = -cq.v.quat.z; cq.v.quat.w = -cq.v.quat.w; c = &cq; }
+    #undef QDOT
+    }
     int x0 = (int)floorf(fminf(a->x, fminf(b->x, c->x))), x1 = (int)ceilf(fmaxf(a->x, fmaxf(b->x, c->x)));
     int y0 = (int)floorf(fminf(a->y, fminf(b->y, c->y))), y1 = (int)ceilf(fmaxf(a->y, fmaxf(b->y, c->y)));
     int sx0 = 0, sy0 = 0, sx1 = (int)T->w - 1, sy1 = (int)T->h - 1;
@@ -501,6 +513,7 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
     if (!msr_draw_this_frame && (g_pica.reg[0x11E] & 0x7FF) == 240) { msr_skipped_triangles += count / 3; return; }   // (a picture drawn once into a texture, the Mii icons, is drawn in any frame)
     static unsigned logged;
     unsigned f0 = g_st_frag, a0 = g_st_alpha, d0 = g_st_depth, w0 = g_st_written;
+    unsigned ve0 = g_ve[0], ve1 = g_ve[1], ve2 = g_ve[2];
     void draw_body(const PicaVertex* v, unsigned count);
     draw_body(v, count);
     if (g_pixhit) {
@@ -524,6 +537,23 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
                 r[0x95] << 3, (r[0x92] >> 16) & 0x7FF, r[0x92] & 0x7FF, r[0x9D] << 3, (r[0x9A] >> 16) & 0x7FF, r[0x9A] & 0x7FF, r[0x101], r[0x100], r[0x104], r[0x107]);
         msr_log("raster:   depth scale %g offset %g map %u depthreg %08X stencil %08X v0 z/w %g w %g", pica_f24(r[0x4D]), pica_f24(r[0x4E]),
                 r[0x6D] & 1, r[0x107], r[0x105], v[0].pos.z / v[0].pos.w, v[0].pos.w);
+        msr_log("raster:   draw %u vbuf %08X+%08X index %08X vs entry %04X", g_pica.draws, r[0x200] << 3, r[0x203], r[0x227], r[0x2BA] & 0xFFFF);
+        if ((r[0x105] & 1) && getenv("MSR_STSEQ"))   // every stencil draw: depth test, stencil test and ops, culling, colour mask
+            msr_log("raster:   stseq draw %u: %u tris entry %04X depth %08X stencil %08X ops %08X cull %u frags %u depth-fail %u written %u", g_pica.draws, count / 3, r[0x2BA] & 0xFFFF,
+                    r[0x107], r[0x105], r[0x106], r[0x40] & 3, g_st_frag - f0, g_st_depth - d0, g_st_written - w0);
+        if (((r[0x107] >> 4) & 7) == 6 && count) {   // depth test GREATER (stencil shadow volumes): where the vertices lie against the far plane (z/w -1)
+            float lo = 1e9f, hi = -1e9f; unsigned on = 0, past = 0, near0 = 0;
+            for (unsigned k = 0; k < count; k++) {
+                float zw = v[k].pos.z / v[k].pos.w;
+                if (zw < lo) lo = zw; if (zw > hi) hi = zw;
+                if (v[k].pos.z == -v[k].pos.w) on++; else if (zw < -1.f) past++;
+                if (fabsf(zw + 1.f) < 1e-5f) near0++;
+            }
+            msr_log("raster:   volume: %u vertices, z/w %.9g .. %.9g; z == -w exactly %u, beyond %u, within 1e-5 of -1 %u", count, lo, hi, on, past, near0);
+            msr_log("raster:   volume: stencil ops %08X cull %u; fragments within 2/16/256 depth steps of the stored depth: %u/%u/%u", r[0x106], r[0x40] & 3, g_ve[0] - ve0, g_ve[1] - ve1, g_ve[2] - ve2);
+            static int vd = -1; if (vd < 0) vd = getenv("MSR_VOLDUMP") ? atoi(getenv("MSR_VOLDUMP")) : 0;
+            if (vd > 0) { vd--; for (unsigned k = 0; k < count; k++) msr_log("raster:   volv %u %.9g %.9g %.9g %.9g", k, v[k].pos.x, v[k].pos.y, v[k].pos.z, v[k].pos.w); }
+        }
         if (getenv("MSR_DRAWVS") && count / 3 >= 200 && (r[0x8F] & 1) && r[0x11D] == 0x18000080u >> 3 && g_st_frag - f0 > 200000) {
             // a lit model covering far more than the screen: its vertices and the shader's constants
             for (unsigned k = 0; k < count && k < 12; k++)

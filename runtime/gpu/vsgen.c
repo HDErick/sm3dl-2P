@@ -437,7 +437,8 @@ char* vsgen_glsl(const VsConfig* cfg, const char** why) {
         oi++;
     }
     put(&o, "    v_color = col; v_uv01 = uv01; v_uv2w = uv2w; v_quat = quat; v_view = view;\n");
-    put(&o, "    pos = uintBitsToFloat((floatBitsToUint(pos) + 0x40u) & 0xFFFFFF80u);   // the PICA's 24-bit output registers (16-bit mantissa): two copies of a surface a hair apart land on the same depth, as on the 3DS (W6-4's blocks: streaks where both were drawn, user 12-06)\n");
+    // (the position is not rounded to the PICA's 24-bit output registers: that moved the see-through second pass of W1-1's background bushes (0.0000056 nearer than the first, another vertex shader) behind the first on whole triangles: dark patches (user 12-07). The inputs stay rounded (W6-4).)
+    put(&o, "    if (base.z != 0u) pos = uintBitsToFloat((floatBitsToUint(pos) + 0x40u) & 0xFFFFFF80u);   // base.z (dk_pica.c, pos_round.txt): the position rounded to the PICA's 24-bit output registers for this draw, as in 0.8.9\n");
     put(&o, "    { float wk = uintBitsToFloat(base.x); bool o_ = abs(pos.w - 1.0) <= 0.0001; if (wk != 0.0 && !(o_ ? abs(pos.y) >= 0.999 : (base.y != 0u && abs(pos.y) >= 0.999 * abs(pos.w)))) pos.y *= wk; }   // widescreen (dk_pica.c): the top screen's draws see wider, squeezed into the same picture; an orthographic vertex at the screen's edge stays there, a 3D one too without the depth test (base.y: letterbox bars)\n");
     put(&o, "    gl_Position = vec4(pos.x, pos.y, -pos.z, pos.w);\n");
     put(&o, "}\n");

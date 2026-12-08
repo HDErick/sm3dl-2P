@@ -261,9 +261,11 @@ void pica_map_outputs(const Vec4* out, PicaVertex* v) {
         }
         o++;
     }
-    {   // the PICA's output registers hold 24-bit floats (16-bit mantissa): the position rounded to
-        // that (MSR_F24POS=0 leaves it at 32 bits, for comparisons)
-        static int on = -1; if (on < 0) { const char* e = getenv("MSR_F24POS"); on = !e || atoi(e); }
-        if (on) { float* p = &v->pos.x; for (int j = 0; j < 4; j++) { u32 b; memcpy(&b, &p[j], 4); b = (b + 0x40u) & 0xFFFFFF80u; memcpy(&p[j], &b, 4); } }
+    {   // the PICA's output registers hold 24-bit floats (16-bit mantissa): MSR_F24POS=1 rounds the
+        // position to that, for comparisons. Off, as on the Switch: rounded, the see-through second
+        // pass of W1-1's background bushes fell behind the first on whole triangles (user 12-07).
+        // MSR_F24POS=2: only the stencil draws (shadow volumes), as pos_round.txt 2 on the Switch.
+        static int on = -1; if (on < 0) { const char* e = getenv("MSR_F24POS"); on = e ? atoi(e) : 0; }
+        if (on == 1 || (on == 2 && (g_pica.reg[0x105] & 1))) { float* p = &v->pos.x; for (int j = 0; j < 4; j++) { u32 b; memcpy(&b, &p[j], 4); b = (b + 0x40u) & 0xFFFFFF80u; memcpy(&p[j], &b, 4); } }
     }
 }

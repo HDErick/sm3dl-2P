@@ -60,6 +60,7 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
     jobs = [('pica_vsh', 'vert', os.path.join(R, 'gpu/dk/pica_vsh.glsl')),
             ('pica_fsh', 'frag', os.path.join(R, 'gpu/dk/pica_fsh.glsl')),
+            ('pica_gsh', 'geom', os.path.join(R, 'gpu/dk/pica_gsh.glsl')),
             ('selftest_vsh', 'vert', os.path.join(R, 'gpu/dk/test/selftest_vsh.glsl')),
             ('hud_vsh', 'vert', os.path.join(R, 'switch/hud_vsh.glsl')),
             ('hud_fsh', 'frag', os.path.join(R, 'switch/hud_fsh.glsl')),

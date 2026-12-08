@@ -473,6 +473,7 @@ static volatile unsigned g_vsync_count;   // the display's refreshes (vsync_thre
 // (1 at 60 pictures a second: 0 or 2 is a picture shown for no or two refreshes), and how long after a refresh it was handed over
 static unsigned g_step_hist[5], g_phase_n; static double g_phase_sum, g_phase_max, g_phase_min = 1e9;
 #define BURST_ROWS 480u
+static int g_burst_top = 120;   // the burst's first row from the top of the picture (burst.txt)
 static unsigned long long g_ring_armed; static int g_ring_most;
 static u8* g_ring; static unsigned g_ring_n; static int g_ring_pending; static unsigned short g_ring_grid[3][2400];
 static u8* g_burst; static volatile int g_burst_go; static int g_burst_n, g_burst_on, g_burst_want, g_burst_files;
@@ -994,14 +995,15 @@ static void present(void) {
         }
         dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);   // before the blits that follow
     }
-    {   // burst.txt "T N" in the game folder: N consecutive output pictures (24 at most), rows 120 to 599, as
+    {   // burst.txt "T N" in the game folder: N consecutive output pictures (24 at most), rows 120 to 599 (a fifth
+        // number: the first row, 0 to 240), as
         // burst.raw in the run folder: from T seconds after the start, or, with T below 0, each time the
         // right stick is pressed in alone (burst.raw, burst1.raw, ... four a run). For looking at what
         // the display is given picture by picture (flicker, shimmer), which the console's 30 fps video hides.
         static int bst = -1; static float bt; static int bn; static int bl; static int bo;
         extern volatile int interp_wrap_event; extern int interp_off;
         extern int interp_drawlog; void interp_drawlog_open(const char* path); void interp_drawlog_note(const char* what, int n);
-        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { if (fscanf(f, "%f %d %d %d", &bt, &bn, &bl, &bo) >= 2 && bn > 0) { if (bo) interp_off = bo; if (bl) { char p[300]; snprintf(p, sizeof p, "%s/interp_draws.txt", g_run_dir); interp_drawlog_open(p); } if (bn > 24) bn = 24; bst = 1; { extern int interp_stats; interp_stats = 1; } } fclose(f); } }
+        if (bst < 0) { bst = 0; FILE* f = fopen(DIR "/burst.txt", "r"); if (f) { int by = 120; if (fscanf(f, "%f %d %d %d %d", &bt, &bn, &bl, &bo, &by) >= 2 && bn > 0) { g_burst_top = by < 0 ? 0 : by > 240 ? 240 : by;  if (bo) interp_off = bo; if (bl) { char p[300]; snprintf(p, sizeof p, "%s/interp_draws.txt", g_run_dir); interp_drawlog_open(p); } if (bn > 24) bn = 24; bst = 1; { extern int interp_stats; interp_stats = 1; } } fclose(f); } }
         // (third number 2 or 3: a burst each time a texture shift starts over in an unusual way; fourth: test switches, MSR_INTERP_OFF's sum)
         if (bst == 1 && (bl & 2) && interp_wrap_event) { interp_wrap_event = 0; if (!g_burst_n && !g_burst_want && (msr_now_ns() - g_start_ns) / 1e9 >= 45) { g_burst_go = 1; msr_receipt("test: a texture shift started over: burst"); } }
         // third number 4: the flash catcher. Every output picture goes into a ring of 24; a picture
@@ -1106,7 +1108,7 @@ static void present(void) {
         g_out_shot = 0; g_burst_on = 0;
         const u32* src = (const u32*)dkMemBlockGetCpuAddr(g_out_mem);
         armDCacheFlush((void*)src, FB_W * FB_H * 4);
-        const u32* rows = src + (FB_H - BURST_ROWS) / 2 * FB_W;
+        const u32* rows = src + (FB_H - BURST_ROWS - g_burst_top) * FB_W;
         memcpy(g_ring + (size_t)(g_ring_n % 24) * BURST_ROWS * FB_W * 4, rows, BURST_ROWS * FB_W * 4);
         // a grid of 80 by 30 cells, four samples of green each
         unsigned short* gr = g_ring_grid[g_ring_n % 3];
@@ -1155,7 +1157,7 @@ static void present(void) {
         g_out_shot = 0; g_burst_on = 0;
         const u32* src = (const u32*)dkMemBlockGetCpuAddr(g_out_mem);
         armDCacheFlush((void*)src, FB_W * FB_H * 4);
-        memcpy(g_burst + (size_t)g_burst_n * BURST_ROWS * FB_W * 4, src + (FB_H - BURST_ROWS) / 2 * FB_W, BURST_ROWS * FB_W * 4);
+        memcpy(g_burst + (size_t)g_burst_n * BURST_ROWS * FB_W * 4, src + (FB_H - BURST_ROWS - g_burst_top) * FB_W, BURST_ROWS * FB_W * 4);
         g_burst_n++;
     }
     if (g_burst_want && g_burst_n >= g_burst_want) {
@@ -2072,7 +2074,7 @@ int main(int argc, char** argv) {
                     {   extern unsigned interp_pic_stat[4]; static unsigned lp[4];
                         { extern unsigned interp_reads_made; static unsigned lm; msr_receipt("    in-between pictures by outcome: %u blended, %u mostly unpaired, %u equal to their frame; shaders run to see what a draw reads: %u", interp_pic_stat[0] - lp[0], interp_pic_stat[1] - lp[1], interp_pic_stat[2] - lp[2], interp_reads_made - lm); lm = interp_reads_made; }
                         memcpy(lp, interp_pic_stat, sizeof lp); }
-                    { extern unsigned interp_far_paired, interp_flat; static unsigned lf, l2; { extern unsigned interp_ord_paired; static unsigned lo; msr_receipt("    paired although far (nothing else they could be): %u draws, by their place among their kind: %u; interface draws left as they are: %u", interp_far_paired - lf, interp_ord_paired - lo, interp_flat - l2); lo = interp_ord_paired; } lf = interp_far_paired; l2 = interp_flat; }
+                    { extern unsigned interp_far_paired, interp_flat; static unsigned lf, l2; { extern unsigned interp_ord_paired; static unsigned lo; extern unsigned interp_vol_loose, interp_vol_sure, interp_vol_apart; static unsigned ll, ls, la; msr_receipt("    paired although far (nothing else they could be): %u draws, by their place among their kind: %u; interface draws left as they are: %u; shadow passes paired by object: %u, without a partner (as in B): %u, two passes of one blended apart: %u", interp_far_paired - lf, interp_ord_paired - lo, interp_flat - l2, interp_vol_sure - ls, interp_vol_loose - ll, interp_vol_apart - la); lo = interp_ord_paired; ll = interp_vol_loose; ls = interp_vol_sure; la = interp_vol_apart; } lf = interp_far_paired; l2 = interp_flat; }
                     { extern unsigned interp_part_same, interp_part_moved; static unsigned l1, l2; msr_receipt("    particles that went far: %u blended by their speed, %u found in another slot", interp_part_same - l1, interp_part_moved - l2); l1 = interp_part_same; l2 = interp_part_moved; }
                     {   extern unsigned interp_slides, interp_rot_blends; static unsigned ls, lr;
                         if (interp_slides != ls || interp_rot_blends != lr) { msr_receipt("    small values that slid, blended: %u; rotations blended as rotations: %u", interp_slides - ls, interp_rot_blends - lr); ls = interp_slides; lr = interp_rot_blends; }

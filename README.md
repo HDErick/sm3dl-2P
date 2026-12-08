@@ -172,7 +172,7 @@ shown.
 
 | Switch | Does |
 | --- | --- |
-| Hold minus (half a second) | Port menu, a see-through window over the dimmed game in the Switch's system font. Its pages: Display (layout, widescreen, corner HUD, resolution 1x to 3x (2.5x by default), smooth edges and textures, HD textures, frame rate 30 or 60), Performance (clocks, GPU sync), Controls (scheme, right stick camera, motion, rumble, button mapping), Cheats; and on the first page Restore save backup and Show FPS |
+| Hold minus (half a second) | Port menu, a see-through window over the dimmed game in the Switch's system font. Its pages: Display (layout (Single screen by default), widescreen, corner HUD, resolution 1x to 3x (2.5x by default), smooth edges and textures, HD textures, frame rate 30 or 60), Performance (clocks, GPU sync), Controls (scheme, right stick camera, motion, rumble, button mapping), Cheats; and on the first page Restore save backup and Show FPS |
 | Right stick | Turns the camera; up lowers it, down raises it (when the pointer is not showing) |
 | Left stick click | World map: Mario/Luigi (the bottom screen's button). File select: opens the screen of the file the cursor is on. Toad House photo album: Save to SD Card. (Touch-only buttons of the game; not with the right stick, that is the screenshot). The photo album is in World 3's photo Toad House |
 | L / R on the World map | The world tab left / right of the open one (the bottom screen's world tabs: jump between the worlds of the row shown; the start pipes lead between the World and Special rows) |

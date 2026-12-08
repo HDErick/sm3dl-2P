@@ -35,13 +35,13 @@
 #define MAX_OPS 512
 #define WINDOW 48
 
-typedef struct { u64 sig, sig2, sig3, prog; u32 used[3], own[3], dir[3]; int one, world, batch; u32 verts; Vec4 f[96]; unsigned char ok[96]; } Snap;   // ok: per register, the components that count in a distance (match_sets)
+typedef struct { u64 sig, sig2, sig3, prog; u32 used[3], own[3], dir[3]; int one, world, batch, vol; u32 verts; Vec4 f[96]; unsigned char ok[96]; } Snap;   // ok: per register, the components that count in a distance (match_sets)
 typedef struct { Snap* s; unsigned n; } SnapSet;
 typedef struct { u32 id, d[7]; } GxOp;
 typedef struct { u32 left, right, stride, format; unsigned swaps; } Fb;   // hle_hid_gsp.c MsrFramebuffer
 extern Fb msr_fb[2];
 
-int interp_off;                // test switches (probe MSR_INTERP_OFF, a sum): 1 rotations as rotations, 2 slides, 4 the looser pairings, 8 batch slot shifts, 16 far particles by their speed, 32 world sprites without depth testing
+int interp_off;                // test switches (probe MSR_INTERP_OFF, a sum): 1 rotations as rotations, 2 slides, 4 the looser pairings, 8 batch slot shifts, 16 far particles by their speed, 32 world sprites without depth testing, 2048 a shadow's two passes blended apart (match_sets)
 volatile int interp_on = -1;   // MSR_INTERP=1 (probe); the port menu's 60 fps (Switch)
 int interp_replaying;          // pica_cmd.c: draws skip the frame plan and right-eye machinery
 int interp_cur_turned;         // this replayed draw is one whose rotation turned far (test switch 16384 leaves it out)
@@ -193,6 +193,8 @@ static unsigned g_hud_from;   // B's draws from this one on are the interface (m
 unsigned interp_jumps;         // registers left as in B because a small value jumped
 unsigned interp_pic_stat[4];    // in-between pictures: fine, mostly unpaired, equal to their frame
 unsigned interp_reads_made;     // draws whose shader was run to see what it reads
+unsigned interp_vol_sure;       // shadow passes paired by object (match_sets)
+unsigned interp_vol_loose, interp_vol_apart;      // shadow passes left as in B: no partner near and sure enough (match_sets)
 unsigned interp_ord_paired;     // draws paired by their place among the draws of their signature
 unsigned interp_far_paired;     // draws paired although far: nothing else they could be
 unsigned interp_part_same, interp_part_moved;   // particles that went far: the same one by its speed; found in another slot
@@ -620,6 +622,7 @@ void interp_draw_pre(void) {
     s->s[s->n].sig = draw_sig();
     s->s[s->n].verts = g_pica.reg[0x228];
     s->s[s->n].batch = g_pica.reg[0x228] % 6 == 0 && g_pica.reg[0x228] <= 96 && (g_pica.reg[0x2BA] & 0xFFFF) == 0;   // particles: six vertices each, the particle program
+    s->s[s->n].vol = (g_pica.reg[0x105] & 1) && (g_pica.reg[0x106] & 0x777);   // writes the stencil: a pass of a shadow volume (match_sets)
     {   // the same without the number of vertices: a batch of particles that gained or lost one
         const u32* r = g_pica.reg;
         u64 h = 0xCBF29CE484222325ull;
@@ -750,9 +753,33 @@ static int turned(const Snap* a, const Snap* b, unsigned char* mask) {
 // otherwise take a neighbour's place and land halfway between two unrelated places).
 #define MAX_CAND 4
 #define FAR 0.12f
+#define VOL_NEAR 0.02f   // shadows this alike blend to the same place whichever takes which (match_sets: W1-1's 78-vertex ones 0.001 to 0.005 apart, another object 0.07 and more)
 float interp_far_reg[96];   // per float uniform register, its share of the far draws' distances
 unsigned interp_cut_draws, interp_cut_nosig, interp_cut_far, interp_cut_sigfar;   // in frames judged a scene change: draws, no same-signature draw in reach, one too different (and whether one existed anywhere)
 static unsigned g_nosig, g_far, g_sigfar;
+// Whether two draws are one shadow's two passes: every register both use the same, but for at most
+// one colour (c21: every value from 0 to 1 in both).
+// (12-08 night: "at most one register apart" took W1-1's row of blocks for twins. Their shadows
+// differ only in c25, their place (-150, -50, 50, 550, 1650); when the game drew one more block in
+// the second run, a block's second pass followed another block's partner and was drawn halfway
+// between two blocks 1,900 apart: black streaks for one picture, caught by the flash catcher,
+// run623.)
+static int vol_twins(const Snap* x, const Snap* y) {
+    int n = 0;
+    for (int w = 0; w < 3; w++) {
+        u32 m = x->used[w] | y->used[w];
+        while (m) {
+            int r = w * 32 + __builtin_ctz(m);
+            m &= m - 1;
+            if (!memcmp(&x->f[r], &y->f[r], sizeof(Vec4))) continue;
+            if (++n > 1) return 0;
+            const float* u = &x->f[r].x; const float* v = &y->f[r].x;
+            for (int c = 0; c < 4; c++) if (!(u[c] >= 0.f && u[c] <= 1.f && v[c] >= 0.f && v[c] <= 1.f)) return 0;
+        }
+    }
+    return 1;
+}
+
 static void match_sets(void) {
     g_nosig = g_far = g_sigfar = 0;
     SnapSet* a = &g_set[g_pa]; SnapSet* b = &g_set[g_pb];
@@ -961,6 +988,113 @@ static void match_sets(void) {
                 if (!gone || !(snap_dist(&a->s[k], &b->s[k]) <= FAR)) continue;   // (the plant's two heads: 0.003)
                 own[k] = (int)k; g_match[k] = (int)k; interp_ord_paired++;
             }
+    }
+    // A shadow is drawn twice into the stencil: its box once counting up, and the same box again
+    // counting down (every object's first pass, then all the second passes in the same order; the
+    // two differ only in one colour register, which is not drawn). Wherever the two boxes are not
+    // in the same place, the count is left over and the box itself shows as a dark shape. The
+    // passes were paired on their own: when an object came into view between A and B, the first
+    // pass of a new object took a neighbour's partner (halfway between two coins) while its second
+    // pass stayed as in B, and a tall dark band stood on W1-1's wall for one picture (user 12-08,
+    // burst of run604, in-between picture 2030). So the two passes are blended alike: both by the
+    // nearer of their two pairings when each has one, both as in B when either has none.
+    // A shadow is drawn twice into the stencil: its box once counting up, and the same box again
+    // counting down (every object's first pass, then all the second passes in the same order; the
+    // two differ at most in one colour register, which is not drawn). Wherever the two boxes are not
+    // in the same place, the count is left over and the box itself shows as a dark shape: a tall
+    // band on W1-1's wall for one picture when a new object's first pass took a neighbour's partner
+    // and its second pass stayed as in B (user 12-08, run604, in-between picture 2030). And a pass
+    // paired with another object of its kind stood halfway between the two (tree shadows on W1-1's
+    // grass, ? block shadows in W6-4: run607): all shadows come as two long runs of draws, so when
+    // an object comes or goes, a pass's own partner can lie beyond WINDOW and the nearest within it
+    // is another object.
+    // So shadows are paired here, by object: each object's first pass with an object of A (its kind:
+    // same program and number of vertices; not the signature, as some shadows' boxes are made anew
+    // each frame in another buffer), from the whole of A, when each is the other's nearest, or when
+    // the nearest free one is within VOL_NEAR (shadows that alike blend to the same place whichever
+    // takes which: W1-1's seven 78-vertex ones, 0.1 to 0.5% apart); the second pass with that
+    // object's second pass. Otherwise both stay as in B (half a frame behind for one picture, never
+    // somewhere else). Wrong objects measured 0.07 and more (run604).
+    // (Tried on 12-08 and not kept: three times as near as any other object: in camera turns every
+    // pass is far from its partner too, thousands left as in B (run608); leaving out the registers
+    // the camera changes: an object's place is in those (c3 to c5, the model-view rows), all of a
+    // kind looked alike (run612); pairs by signature and each pass apart: the 78-vertex boxes had no
+    // partner at all and Mario's identical two passes broke each other, so shadows shook every other
+    // picture in camera changes (user, run611; run615 and run617 showed why).)
+#define VOL_KIND(x, y) ((x)->prog == (y)->prog && (x)->verts == (y)->verts)
+    if (!(interp_off & 2048)) {
+        static int *tb, *ta, *ba, *bb; static float *da, *db; static unsigned bcap, acap;
+        if (bcap < b->n + 1) { bcap = b->n + 1; tb = (int*)realloc(tb, sizeof(int) * bcap); ba = (int*)realloc(ba, sizeof(int) * bcap); da = (float*)realloc(da, sizeof(float) * bcap); }
+        if (acap < a->n + 1) { acap = a->n + 1; ta = (int*)realloc(ta, sizeof(int) * acap); bb = (int*)realloc(bb, sizeof(int) * acap); db = (float*)realloc(db, sizeof(float) * acap); }
+        // each set's two passes of one object: tw[first] = second, tw[second] = -2, -1 alone or not a shadow
+        for (int w = 0; w < 2; w++) {
+            SnapSet* q = w ? a : b; int* tw = w ? ta : tb;
+            for (unsigned k = 0; k < q->n; k++) tw[k] = -1;
+            for (unsigned k = 0; k < q->n; k++) {
+                if (!q->s[k].vol || tw[k] != -1) continue;
+                for (unsigned k2 = k + 1; k2 < q->n; k2++)
+                    if (q->s[k2].vol && tw[k2] == -1 && VOL_KIND(&q->s[k2], &q->s[k]) && vol_twins(&q->s[k], &q->s[k2])) { tw[k] = (int)k2; tw[k2] = -2; break; }
+            }
+        }
+        unsigned pairs = 0;
+        for (unsigned k = 0; k < b->n && pairs <= 60000; k++) if (b->s[k].vol && tb[k] != -2) for (unsigned t = 0; t < a->n; t++) pairs += a->s[t].vol && ta[t] != -2 && VOL_KIND(&a->s[t], &b->s[k]);
+        if (pairs <= 60000) {   // (more than that: too slow to measure; the pairing above stands)
+            for (unsigned k = 0; k < b->n; k++)   // the pairings above are dropped for shadows
+                if (b->s[k].vol && g_match[k] >= 0) { own[g_match[k]] = -1; g_match[k] = -1; g_turn[k] = 0; if (g_part) g_part[k] = 0; }
+            for (unsigned t = 0; t < a->n; t++) bb[t] = -1;
+            for (unsigned k = 0; k < b->n; k++) {   // nearest both ways, first passes only
+                ba[k] = -1;
+                if (!b->s[k].vol || tb[k] == -2) continue;
+                for (unsigned t = 0; t < a->n; t++) {
+                    if (!a->s[t].vol || ta[t] == -2 || !VOL_KIND(&a->s[t], &b->s[k])) continue;
+                    float d = snap_dist(&a->s[t], &b->s[k]);
+                    if (ba[k] < 0 || d < da[k]) { ba[k] = (int)t; da[k] = d; }
+                    if (bb[t] < 0 || d < db[t]) { bb[t] = (int)k; db[t] = d; }
+                }
+            }
+            // mutual nearest first; then the nearest free one when near enough; then, when A and B have
+            // as many objects of the kind (none came or went), the nearest free one within FAR (the last of
+            // W1-1's twenty 78-vertex shadows, its nearest taken by a neighbour: run619)
+            for (int round = 0; round < 3; round++)
+                for (unsigned k = 0; k < b->n; k++) {
+                    if (!b->s[k].vol || tb[k] == -2 || g_match[k] >= 0) continue;
+                    int t = -1; float d = 0;
+                    if (round == 0) { t = ba[k]; d = t >= 0 ? da[k] : 0; if (t < 0 || bb[t] != (int)k || !(d <= FAR) || own[t] >= 0) continue; }
+                    else {
+                        unsigned nka = 0, nkb = 0;
+                        for (unsigned u = 0; u < a->n; u++) {
+                            if (!a->s[u].vol || ta[u] == -2 || !VOL_KIND(&a->s[u], &b->s[k])) continue;
+                            nka++;
+                            if (own[u] >= 0) continue;
+                            float e = snap_dist(&a->s[u], &b->s[k]);
+                            if (t < 0 || e < d) { t = (int)u; d = e; }
+                        }
+                        if (round == 2) for (unsigned q = 0; q < b->n; q++) nkb += b->s[q].vol && tb[q] != -2 && VOL_KIND(&b->s[q], &b->s[k]);
+                        if (t < 0 || !(d <= (round == 1 ? VOL_NEAR : FAR)) || (round == 2 && nka != nkb)) continue;
+                    }
+                    own[t] = (int)k; g_match[k] = t; dist[k] = d; interp_vol_sure++;
+                    g_turn[k] = turned(&a->s[t], &b->s[k], 0);
+                    if (tb[k] >= 0) {   // the second pass: that object's second pass (or the same one when A drew it once)
+                        unsigned k2 = (unsigned)tb[k]; int t2 = ta[t] >= 0 && own[ta[t]] < 0 ? ta[t] : t;
+                        if (t2 != t) own[t2] = (int)k2;
+                        g_match[k2] = t2; dist[k2] = d; g_turn[k2] = g_turn[k]; interp_vol_sure++;
+                    }
+                }
+            for (unsigned k = 0; k < b->n; k++) if (b->s[k].vol && g_match[k] < 0) interp_vol_loose++;
+            // test: a shadow's two passes (found here on their own) blended to two places leave a band
+            // of stencil: counted (receipt), 0 expected
+            for (unsigned k = 0; k < b->n; k++) tb[k] = 0;
+            for (unsigned k = 0; k < b->n; k++) {
+                if (!b->s[k].vol || tb[k]) continue;
+                for (unsigned k2 = k + 1; k2 < b->n; k2++) {
+                    if (!b->s[k2].vol || tb[k2] || !VOL_KIND(&b->s[k2], &b->s[k]) || !vol_twins(&b->s[k], &b->s[k2])) continue;
+                    tb[k] = tb[k2] = 1;
+                    int m1 = g_match[k], m2 = g_match[k2];
+                    if ((m1 < 0) != (m2 < 0) || (m1 >= 0 && m1 != m2 && !vol_twins(&a->s[m1], &a->s[m2]))) interp_vol_apart++;
+                    break;
+                }
+            }
+        }
     }
 }
 

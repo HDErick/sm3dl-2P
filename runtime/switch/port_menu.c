@@ -225,7 +225,7 @@ static void save(void) {
 
 void port_menu_init(const char* settings_path) {
     snprintf(g_path, sizeof g_path, "%s", settings_path);
-    g_set.layout = LAYOUT_BIG_SMALL;
+    g_set.layout = LAYOUT_TOP_ONLY;   // Single screen by default (user 12-07); a settings file keeps its own
     g_set.clock = CLOCK_STOCK;
     g_set.drs = 1;    // automatic resolution on unless the file says otherwise
     g_set.scale = 4;  // 2.5x: 3x was too heavy in busy places and when loading (user playtests)

@@ -5,6 +5,186 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-08 (late night): black streaks for one picture: one block's shadow pass followed another block
+
+- Seen (user, run621 videos/bursts, then run623 with the flash catcher, build 88de1b8a): black
+  vertical streaks for a moment, many places, first by W1-1's blue block and ? blocks. The catcher
+  kept 8 rings; the draw log was on.
+- Found (draw log, run623 pictures 598, 2273, 2493 = the caught ones): W1-1's row of blocks has
+  60-vertex shadows that differ only in c25, their place (-150, -50, 50, 550, 1650; 7025 to 8125).
+  The 12-08 night rule took "at most one register apart" for a shadow's two passes, so it took
+  neighbouring blocks for twins. When the game drew one more block in the second run, a pass
+  followed another block's partner: block 1750 drawn at 800 (paired with -150), 8125 at 7775. Its
+  two passes then stood in two places: streaks of stencil. All true twins in the logs differ only in
+  c21 (a colour) or in nothing.
+- Dead ends on the way: a race on vertex data (no: every replayed draw reuses the live copy,
+  receipt "replay draws using the live draw's data" N of N); rows kept as B (no: my tolerance was
+  too tight for values of 4,000); wrong partners by distance (no: all under 0.09).
+- Fix (interp.c vol_twins): twins differ in at most one register whose values all lie from 0 to 1
+  (a colour). Test counter (receipt): "two passes of one blended apart", true twins found on their
+  own, 0 expected.
+- Checked (same catcher route at the 1-1 start, back to back): old rule (test build, run625):
+  counter 2 to 17 per 5 s, 2 rings with streaks (pictures kept); fix (run626, a3cda230): counter 0
+  in all 29 lines, 4 rings kept, none with streaks (motion near the threshold). Pairing counts as
+  before. Installed on the dev console.
+- Confirmed (user, same night, a3cda230): W1-1 and W6-4 played, no graphical issues: no streaks,
+  shadow blinks or shake.
+
+## 2026-12-08 (night): shadows shook in camera changes after the evening fix; shadows paired by object
+
+- Seen (user, run611 and videos, build aff78b24): better, but shadows under objects shook at some
+  angles and in camera changes. Receipt: up to 3,700 shadow passes per 5 s left as in B (about 25 a
+  picture); a pass left as in B is half a frame behind every other picture: a shake.
+- Found with receipt lines for each pass left as in B (test builds, run613, run615, run617, run619):
+  1. The camera-register rule failed for W1-1's 78-vertex shadows: their place is in c3 to c5 too
+     (the model-view rows); with those left out all of a kind looked alike and none was sure.
+  2. Those 78-vertex shadows change signature every frame (their boxes are made anew in another
+     buffer): no draw of A had their signature. Before 12-08 a later pass (by place) paired them; the
+     shadow pass dropped that pairing and found none.
+  3. Mario's two passes are identical (not even c21 differs): both named the same partner, only one
+     could be paired, and the two-pass rule then left both as in B.
+  4. Mutual-nearest alone left near-identical shadows (0.1 to 0.5% apart) unpaired at random.
+- Fix (interp.c match_sets, replacing the earlier shadow passes and the two-pass rule): shadows are
+  paired by object. A shadow's kind is program and vertex count (not the signature). Each set's two
+  passes of one object are found (same kind, at most one register apart); only first passes are
+  paired, from the whole of A: mutual nearest within FAR; else the nearest free within VOL_NEAR
+  (0.02); else, when A and B have as many of the kind, the nearest free within FAR. The second pass
+  takes that object's second pass. Otherwise both stay as in B. interp_off 2048 turns it off.
+- Checked (run620, red/blue block area, camera swings, 4 bursts): 3,000 to 11,600 passes per 5 s
+  paired, 0 to 105 left as in B (one moment 578: objects coming into view); what is left was shown
+  (run619) to be objects with no partner of their kind in A, or new ones beyond A's count. 96 burst
+  pictures clean; matching 1.3 to 1.8 ms a frame. Installed on the dev console (88de1b8a).
+- Not shown: W6-4 (user to look); whether the shake is gone to the eye (user).
+
+## 2026-12-08 (evening): shadows paired with the wrong object (trees, ? blocks): shadow passes paired strictly
+
+- Seen (user, run607 and two videos, build 7b06dfda): most blinking gone; still some under ? blocks
+  and trees in W1-1, and under ? blocks in W6-4 (block textures there fine). Burst 1 of run607,
+  picture 3: the right-hand tree's round shadow missing, two round shadows on open grass.
+- Cause: a shadow pass paired with another object of its kind. The two passes now agreed (no box),
+  but both stood halfway between two trees. Shadows come as two long runs of draws, so a pass's own
+  partner can lie beyond WINDOW (48) when objects come or go, and the nearest within it is another
+  tree; it was within FAR (run604: own partner at most 0.013, another object's 0.07).
+- First try (deba6f8c, run608): whole of A, VOL_FAR 0.05 and three times as near as any other
+  object. Far too strict: 1,000 to 4,000 passes per 5 s left as in B, because in a camera turn every
+  pass is far from its own partner too. Not kept.
+- Fix (aff78b24, interp.c match_sets): a still object's pass differs from its own partner only in the
+  registers the camera changed (W1-1: c3 to c5), from another object also in its own place (c25,
+  c26). The camera's set is the most common set of differing registers between each pass and its
+  nearest candidate; a candidate in the whole of A differing only within it is the pass's own.
+  Others (moving objects) by distance: VOL_FAR and three times as near, or FAR when it is the only
+  object of its kind (Mario's shadow). Otherwise the pass stays as in B. Then the two-pass rule.
+- Checked (run609, run610, tree route at the W1-1 start with the camera turning): 2,000 to 7,000
+  passes per 5 s paired by the camera's registers, 0 to 320 left as in B; 96 burst pictures clean,
+  one burst with a ? block and its shadow through a camera turn. Matching 1.3 ms a frame as before,
+  late pictures as before. Installed on the dev console. W6-4 not checked by me (user to look).
+- The user's save had changed (they played): the backup restore uses was updated to it first
+  (old copy kept); play.sh refused to start until then, as it should.
+
+## 2026-12-08 (day): the shadow blinks caught and fixed: a shadow's two passes paired apart in in-between pictures
+
+- Seen: the user saw shadows blink (W1-1, the ? block by the red and blue blocks, past the water
+  right of the blue block, most while the camera pivots). Six 30 fps videos of scripted runs
+  (today's build 2366ede6 and 0.8.6) showed nothing, to me or to the user: a recording keeps every
+  other picture, so faults in in-between pictures mostly drop out.
+- Caught: bursts (burst.txt "-1 24 1 0 120", right-stick clicks while crossing the water). Run604,
+  first burst, picture 19: a tall dark band rising from the ground left of the crate, a thin dark
+  line through the crate and sign, the right side darker; not in pictures 18 or 20.
+- Found (draw log of the same burst, interp_draws.txt): in-between picture 2030 logged 145 draws
+  against about 177. Between its two frames an object came into view and the draw list shifted.
+  Shadows are drawn as stencil volumes: every object's box once counting up, then all objects again
+  in the same order counting down (W1-1: draws 64 to 78, then 79 to 93); the two passes of one
+  object have the same uniforms but for c21, a colour not drawn. They were paired on their own:
+  B72, a new object's first pass, took A72 (another object, 312 units away, distance under FAR),
+  while its second pass stayed as in B. The two boxes stood apart, the count was left over, and the
+  box showed as a dark shape. interp.c is unchanged since before 0.8.6, so this is older than the
+  W6-4 work; why it was seen only now is not known.
+- Fixed (interp.c match_sets, end): draws that write the stencil (Snap.vol: 0x105 bit 0 and ops in
+  0x106) are grouped with their other pass (same signature, at most one used register apart); when
+  the two were paired differently, both take the nearer pairing, or both stay as in B when either
+  has none. interp_off 2048 turns it off (burst.txt fourth number). Receipt: "shadows whose two
+  passes were paired apart, made alike".
+- Checked: build 7b06dfda, two runs of the crossing with four bursts each (run605, run606): the
+  rule fired 3 and 4 times a run (2 passes each), and all 96 burst pictures are clean. Installed on
+  the dev console as sm3dl.nro. The user's eyes are the final check.
+- Not shown: that nothing else blinks; pos_round.txt (output rounding for stencil draws) and the
+  quaternion-flip stage were not the cause found and stay as test switches for now.
+
+## 2026-12-08 (night): shadows blink after the bush fix (open); pos_round.txt to compare
+
+- The user, with the bush fix (2e727ea5): "a lot of flickering" of shadows (coin blocks, other objects) from
+  the red and blue blocks of W1-1 to the end of the stretch; two more videos and run577's two bursts.
+- What the recordings show (30 fps captures of the 60 fps output): one or two real one-picture shadow blinks
+  per 30 s (two dark rectangles by the crate for one picture, a strip by the yellow platform); the user's
+  older recordings (installer build, rounding on, no flip stage) none. The other one-frame events are the
+  whole picture off by a little (not new: 36 in an older video) and texture-edge shimmer between real and
+  in-between pictures (same count in every build: runs 571-573, fence bursts). Bursts (run577) caught no
+  blink. Not shown which change brings the blinks: the position no longer rounded, or the quaternion flip
+  stage (geometry shader for lit draws, shadow volumes included).
+- The shadows (probe, fence capture, MSR_STSEQ): each is a closed mesh drawn twice with depth test GREATER
+  (behind the scene), the same points, opposite winding, cull 1: INCR (ops 0300), then DECR (0400); then a
+  full-screen pass darkens where the stencil is not 0 (FF00FF31) and one clears it (0222). Partners' points
+  identical; no fragment within 2 of 16.7 million depth steps of the stored depth (MSR_STSEQ, volume lines);
+  no vertex at the far plane. Nothing fragile in the probe: the blinks are the Switch's alone.
+- Console, scripted (walk.sh: routes from the W1-1 start; a held CAPTURE saves the last 30 s, fetched from the
+  emuMMC album): the stream by the brick and ? blocks, and the route past the red and blue blocks to the crate,
+  each with the bush-fix build, it with qflip_off.txt, and the build before (rounding on): no blinks in any
+  (largest one-picture events 100 to 140 pixels against 150 to 250 for the user's). A Goomba at the crate ends
+  longer stays there (one run ended on the death screen with the game suspended on HOME: play.sh end now checks
+  the close).
+- Test switch for the user: pos_round.txt on the SD: 1 rounds every draw's position (0.8.9: bushes break), 2 only
+  the stencil draws (the shadow volumes: the candidate fix; probe: the fence picture equals rounding off but one
+  pixel at Mario's shadow). Vertex shaders: base.z asks for the rounding per draw (vsgen.c, pica2glsl.py,
+  pica_vsh.glsl; cache name v5_, the pack's 8 rebuilt); the probe: MSR_F24POS=2. Build 2366ede6 on the dev
+  console; fence spot fine with 2 and without (runs 590, 591).
+- Next: the user plays the stretch with pos_round.txt 2, then with qflip_off.txt; whichever stops the blinks.
+
+## 2026-12-07 (late): dark patches on W1-1's background bushes (fixed: the 24-bit output position dropped); Single screen by default
+
+- Cause (probe, capture at the fence just up from the W1-1 start, where the user sees it at once): each bush is
+  drawn twice from a 630-triangle mesh, the solid pass (vertex shader entry 0185, depth written) and a lighter
+  see-through pass over it (entry 0000, another vertex buffer, depth test LESS, not written), only 0.0000056
+  nearer at w ~59500. 0.8.9 rounded every vertex shader's output position to 24-bit floats (the PICA's output
+  registers); that error is as large as the gap, so the second pass fell behind the first on whole triangles
+  and the darker solid pass showed through: hard-edged patches. Probe: the second pass's depth failures 1128
+  rounded, 632 not; the second bush's dark polygon there with the rounding, gone without.
+- Fix: the output position is no longer rounded (pica_vsh.glsl, vsgen.c, pica2glsl.py; the reference
+  renderer the same, MSR_F24POS=1 to compare). The inputs stay rounded: that was what fixed W6-4's block; the
+  probe replays of both W6-4 captures equal the earlier rounding-off check (block clean). The console's
+  cache names vertex shaders v4_<key> now, so v3_ ones made with the rounding are not loaded; the dev pack's 8
+  vertex shaders rebuilt (the installer's pack holds only fragment shaders).
+- Console run567 at the fence, 3x, the user's settings: the dark band on the left bush gone in every burst
+  picture (run558 the same spot before); the user, watching: "it might be fixed".
+- Ruled out on the way (console runs 538-566, the user's tests): the shadow darkening (dbg.txt 2),
+  resolution (1x shows it), widescreen, 30 fps, HD textures off, the general fragment shader (8192). The
+  general vertex shader (4096) cannot draw this scene (blue screen at about 1 fps): not tested.
+- Also: dbg_live.txt (test only) makes the game read dbg.txt again every 2 s.
+
+The first look, before the cause:
+
+
+- User report (1.0.0 from the installer, main Switch, 4 videos; "the dev switch has the same issue"): darker
+  patches on the round background bushes of W1-1, at the level start, by the fence after the stream and
+  largest in the binoculars near the goal. Zoomed: hard-edged, evenly darker parallelograms that change from
+  picture to picture, while the camera moves. Also seen in video 4 at 30 fps (after a resolution change), so
+  not only in-between pictures.
+- Not shown yet: the cause. Ruled out or weakened so far:
+  - Fragment lighting's quaternion sign: the PICA (and Citra) negate a triangle's corners whose quaternion
+    points away from the first's before interpolating; we did not. Added (pica_gsh.glsl, a geometry stage
+    for lit draws; sw_raster.c; qflip_off.txt and MSR_QFLIP=0 turn it off). Probe, W1-1 start, 41 frames:
+    off against on, at most 5 pixels a frame differ. The bushes do not need it there, and a quaternion
+    fault would make a gradient from a corner, not an even, hard-edged patch. Kept (it is what the hardware does).
+  - The 24-bit output position (0.8.9): probe replay at a bush pixel identical with MSR_F24POS 0 and 1.
+- Probe (capture at the W1-1 start, MSR_PIXWATCH): the bushes are part of one lit draw (the distant landscape,
+  479 triangles). A stencil shadow volume passes behind them (faces at depth 0.931 and 0.933 against the
+  bush's 0.885, depth test GREATER, +1 and -1: no shadow). The patches' shape fits such a volume whose two
+  faces stop cancelling on the Switch; not shown.
+- Console (runs 538-550): no scripted run reproduced the patches (start view, camera turned, walking, 4
+  bursts; the opening pan). burst.txt takes a fifth number now, the first row (0 to 240), so a burst can
+  hold the top of the picture. (A right-stick click in single screen brings up the pointer: the later bursts
+  of run 550 show its panel.)
+- Single screen is the default layout for a new settings file (port_menu.c); existing settings files keep theirs.
+
 ## 2026-12-07 (night): HenrikoMagnifico's HD pack in the installer
 
 - User: permission from HenrikoMagnifico to use the HD textures; add them to the installer, with credit.
