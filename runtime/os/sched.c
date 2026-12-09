@@ -276,7 +276,7 @@ static void quit_here(void) { pthread_mutex_unlock(&g_baton); pthread_exit(0); }
 volatile u32 msr_frame_limit_ms = 33;
 volatile int msr_fps60;
 static void pause_point(void) {
-    if (!sched_pause_request || !sched_realtime) return;
+    if (!sched_pause_request) return;
     u64 t0 = wall_ns();
     sched_parked = 1;
     while (sched_pause_request) {
@@ -285,7 +285,7 @@ static void pause_point(void) {
         nanosleep(&ts, 0);
     }
     sched_parked = 0;
-    g_rt_start += wall_ns() - t0;
+    if (sched_realtime) g_rt_start += wall_ns() - t0;
 }
 
 volatile u64 msr_sched_idle_ns;   // time every game thread was waiting (slept here), for the report

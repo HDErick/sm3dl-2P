@@ -205,6 +205,21 @@ game. From the folder that holds `extract/` (and a Python venv with capstone and
 `rig/` drives a console on the LAN (sys-botbase, FTP, nxlink) for tests; its settings go in
 `rig/rig.env`, which is never committed.
 
+### Native Windows x64 debug build
+
+The Windows build uses Vulkan for PICA vertex shading, fragment shading, and rasterization. Its resizable Win32 window defaults to a single screen, with the course HUD over gameplay. File selection, dialogs, and the pause menu show the touch screen automatically. It runs directly on Windows without WSL or virtualization.
+
+Install native Windows Python, Capstone 5.0.3 (`python -m pip install capstone==5.0.3`), the MSYS2 UCRT64 GCC toolchain, and the Vulkan SDK with shaderc. Set `VULKAN_SDK` or pass `--vulkan-sdk` to the builder. Supply an existing Switch install directory containing `code.bin`, `exheader.bin`, and `romfs.bin` from the supported USA Rev 1 game. You can also produce those files with `tools/extract_3ds.py` from your own decrypted dump. The builder reads the game files in place and generates the native code locally.
+
+```powershell
+python tools/build_windows.py --data 'D:\sm3dl-files' --cc 'C:\msys64\ucrt64\bin\gcc.exe'
+.\build\windows\sm3dl.exe 'D:\sm3dl-files' '.\build\windows\play'
+```
+
+Use **WASD** for the Circle Pad, the arrows for the D-pad, **J** to jump, **K** for 3DS A, **U** to run, **I** for 3DS X, **Q/E** for L/R, **Enter** for Start, and **Backspace** for Select. Press **F2** to toggle the stacked two-screen layout. Hold **Tab** or hold the right stick clicked on an XInput controller to reveal the touch screen, then click it with the mouse. On XInput controllers, buttons follow their positions on the 3DS.
+
+The second argument is a separate output folder for Windows saves and `receipt.txt`. The receipt identifies the Vulkan device and records hardware draws and software fallbacks. Set `MSR_VULKAN_DEVICE` to part of the adapter name to select it explicitly, or set `MSR_RENDERER=cpu` to use the reference software renderer. Set `MSR_LOG=1` for detailed logging. To use the PC probe’s scripted input and frame captures, pass `--headless` before the two paths and set `MSR_RENDERER=vulkan` to keep hardware rendering enabled.
+
 ## Credits and license
 
 MIT (see [LICENSE](LICENSE)); third-party parts are listed in [NOTICE.md](NOTICE.md). MSR-nx by

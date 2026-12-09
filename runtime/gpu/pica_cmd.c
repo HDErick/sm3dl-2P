@@ -15,6 +15,10 @@
 #include "eye_reuse.h"
 #include <stdio.h>
 #include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 Pica g_pica;
 
@@ -194,8 +198,14 @@ Vec4 pica_fetch_attr(const PicaAttrSrc* s, const u8* data, u32 vid) {
 static PicaVertex g_verts[MAX_DRAW];
 static PicaVertex g_tris[MAX_DRAW * 3];
 
-// Vertex cache: indexed draws reuse shaded vertices.
+// Indexed draws reuse shaded vertices. The Windows software renderer can keep every u16 index
+// for this draw without collisions, even when a triangle list revisits widely separated vertices.
+#ifdef MSR_WINDOWS_FRONTEND
+#define CACHE (1u << 16)
+static u32 g_cache_generation;
+#else
 #define CACHE 256
+#endif
 static u32 g_cache_tag[CACHE];
 static PicaVertex g_cache_v[CACHE];
 
@@ -825,8 +835,18 @@ static void draw_inner(int indexed) {
             if (i < nt) t[i].n++;
             if ((dim & 0x7FF) < 200) {   // a small target (the Mii icons): every draw, and the picture after it
                 static unsigned nd;
-                if (!nd) { void* bt[48]; extern int backtrace(void**, int); int nb = backtrace(bt, 48); extern int main(int, char**);
-                    for (int q = 0; q < nb; q++) msr_log("tgtlog: bt %d: main%+ld", q, (long)((char*)bt[q] - (char*)main)); }
+                if (!nd) {
+                    void* bt[48];
+#ifdef _WIN32
+                    int nb = CaptureStackBackTrace(0, 48, bt, NULL);
+#else
+                    extern int backtrace(void**, int);
+                    int nb = backtrace(bt, 48);
+#endif
+                    extern int main(int, char**);
+                    for (int q = 0; q < nb; q++)
+                        msr_log("tgtlog: bt %d: main%+lld", q, (long long)((intptr_t)bt[q] - (intptr_t)main));
+                }
                 if (nd < 60) { nd++;
                     msr_log("tgtlog: draw %u into %08X: %u verts prim %X idx %d, tex on %X: %08X %ux%u fmt %u | %08X %ux%u fmt %u | %08X fmt %u; blend %08X logic %X alphatest %08X depth %08X mask(0x107) %08X stencil %08X cull %X vp %g %g; fb fmt %08X; tev0 %08X %08X %08X %08X tev1 %08X %08X %08X tev5 %08X %08X %08X",
                         nd, a2, r[0x228], r[0x25E], indexed, r[0x80] & 7, r[0x85] << 3, r[0x82] >> 16, r[0x82] & 0x7FF, r[0x8E] & 15, r[0x95] << 3, r[0x92] >> 16, r[0x92] & 0x7FF, r[0x96] & 15, r[0x9D] << 3, r[0x9E] & 15,
@@ -914,7 +934,14 @@ static void draw_inner(int indexed) {
     u32 ib = r[0x227];
     u8* idx = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : 0;
     int wide = (ib >> 31) & 1;
-    memset(g_cache_tag, 0xFF, sizeof g_cache_tag);
+#ifdef MSR_WINDOWS_FRONTEND
+    if (indexed && ++g_cache_generation == 0) {
+        memset(g_cache_tag, 0, sizeof g_cache_tag);
+        g_cache_generation = 1;
+    }
+#else
+    if (indexed) memset(g_cache_tag, 0xFF, sizeof g_cache_tag);
+#endif
     for (u32 i = 0; i < n; i++) {
         u32 index;
         if (indexed) {
@@ -923,7 +950,12 @@ static void draw_inner(int indexed) {
             else index = idx[i];
         } else index = first + i;
         u32 slot = index % CACHE;
-        if (indexed && g_cache_tag[slot] == index) { g_verts[i] = g_cache_v[slot]; continue; }
+#ifdef MSR_WINDOWS_FRONTEND
+        u32 tag = g_cache_generation;
+#else
+        u32 tag = index;
+#endif
+        if (indexed && g_cache_tag[slot] == tag) { g_verts[i] = g_cache_v[slot]; continue; }
         { extern int pica_shader_trace; pica_shader_trace = g_pica.draws == 1 && i == 0;
           // MSR_TRACEDRAW=seconds,vertices: the shader of vertex 1 of the first such draw after then
           static int td = -1; static unsigned td_s, td_n;
@@ -944,7 +976,7 @@ static void draw_inner(int indexed) {
             for (int k = 0; k < 96; k++) msr_log("  c%d = %g %g %g %g", k, g_pica.vs.f[k].x, g_pica.vs.f[k].y, g_pica.vs.f[k].z, g_pica.vs.f[k].w);
             msr_log("  ints %08X %08X %08X %08X bools %X entry %X", g_pica.reg[0x2B1], g_pica.reg[0x2B2], g_pica.reg[0x2B3], g_pica.reg[0x2B4], g_pica.reg[0x2B0], g_pica.reg[0x2BA]);
             pica_shader_trace = 0; } }
-        if (indexed) { g_cache_tag[slot] = index; g_cache_v[slot] = g_verts[i]; }
+        if (indexed) { g_cache_tag[slot] = tag; g_cache_v[slot] = g_verts[i]; }
     }
 #ifndef __SWITCH__
     {   // probe (MSR_FULLLOG): top-screen draws outside the world camera, how much of the screen they cover
@@ -1134,6 +1166,9 @@ void pica_summary(void) {
                 g_pica.gs_draws, g_pica.vertices, g_pica.immediate_vertices, msr_sw_triangles);
     pica_rt_summary();
     msr_perf_report(0);
+#ifdef MSR_WINDOWS_FRONTEND
+    { void msr_vk_report(void); msr_vk_report(); }
+#endif
     { extern void (*pica_vs_check_hook)(void); void vs_check_summary(void) __attribute__((weak));
       if (pica_vs_check_hook && vs_check_summary) vs_check_summary(); }
 }

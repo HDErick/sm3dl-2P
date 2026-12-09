@@ -482,7 +482,14 @@ static void probe_script(void) {
     msr_buttons = b;
 }
 
+#ifdef MSR_WINDOWS_FRONTEND
+void (*msr_hid_poll_hook)(void);
+#endif
+
 static void hid_frame(void) {
+#ifdef MSR_WINDOWS_FRONTEND
+    if (msr_hid_poll_hook) msr_hid_poll_hook();
+#endif
     probe_script();
     hid_update();
 }
@@ -927,7 +934,14 @@ u64 msr_next_vblank_ns(void) {
     extern u64 sched_now_ns(void);
     return msr_now_ns() + (t > sched_now_ns() ? t - sched_now_ns() : 0);
 }
+#ifdef MSR_WINDOWS_FRONTEND
+void (*msr_vblank_wait_hook)(void);
+#endif
+
 static void gsp_vblank(void) {
+#ifdef MSR_WINDOWS_FRONTEND
+    if (msr_vblank_wait_hook) msr_vblank_wait_hook();
+#endif
     static unsigned n;
     {
         static unsigned long long prev;

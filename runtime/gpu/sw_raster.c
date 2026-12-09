@@ -9,6 +9,11 @@
 #include <string.h>
 #include "msr_log.h"
 #include "pica.h"
+#ifdef MSR_WINDOWS_FRONTEND
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include "msr_mem.h"
+#endif
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -53,6 +58,31 @@ static void encode_color(u8* p, u32 fmt, Color c) {
     case 3: h = (u16)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)); memcpy(p, &h, 2); break;
     case 4: h = (u16)(((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4)); memcpy(p, &h, 2); break;
     }
+}
+
+static Color logic_color(u32 op, Color color, const u8* pixel, u32 fmt) {
+    u32 src = 0, dst = 0, result;
+    encode_color((u8*)&src, fmt, color);
+    memcpy(&dst, pixel, k_fb_bpp[fmt]);
+    switch (op) {
+    case 0: result = 0; break;
+    case 1: result = src & dst; break;
+    case 2: result = src & ~dst; break;
+    case 4: result = ~0u; break;
+    case 5: result = ~src; break;
+    case 6: result = dst; break;
+    case 7: result = ~dst; break;
+    case 8: result = ~(src & dst); break;
+    case 9: result = src | dst; break;
+    case 10: result = ~(src | dst); break;
+    case 11: result = src ^ dst; break;
+    case 12: result = ~(src ^ dst); break;
+    case 13: result = ~src & dst; break;
+    case 14: result = src | ~dst; break;
+    case 15: result = ~src | dst; break;
+    default: return color;
+    }
+    return decode_color((const u8*)&result, fmt);
 }
 
 // ---- textures -------------------------------------------------------------------------------------
@@ -151,13 +181,11 @@ static Color sample(int unit, float s, float t) {
 
 // ---- texture combiners ----------------------------------------------------------------------------
 
-static Color g_frag_prim, g_frag_sec;
-
-static Color tev_source(u32 s, const Color* prim, const Color* tex, const Color* prev, const Color* buf, Color cst) {
+static Color tev_source(u32 s, const Color* prim, const Color* tex, const Color* prev, const Color* buf, Color cst, const Color* lighting) {
     switch (s) {
     case 0: return *prim;
-    case 1: return g_frag_prim;
-    case 2: return g_frag_sec;
+    case 1: return lighting[0];
+    case 2: return lighting[1];
     case 3: return tex[0];
     case 4: return tex[1];
     case 5: return tex[2];
@@ -214,7 +242,7 @@ static float combine(u32 mode, float a, float b, float c) {
 
 static const u32 k_tev_base[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
 
-static Color run_tev(Color prim, const Color* tex) {
+static Color run_tev(Color prim, const Color* tex, const Color* lighting) {
     const u32* r = g_pica.reg;
     Color prev = prim, buf;
     u32 bc = r[0xFD];
@@ -224,23 +252,31 @@ static Color run_tev(Color prim, const Color* tex) {
         const u32* t = r + k_tev_base[s];
         u32 src = t[0], op = t[1], cmb = t[2], cc = t[3], sc = t[4];
         Color cst = {(cc & 0xFF) / 255.f, ((cc >> 8) & 0xFF) / 255.f, ((cc >> 16) & 0xFF) / 255.f, (cc >> 24) / 255.f};
-        float in[3][3], ia[3];
-        for (int k = 0; k < 3; k++) {
-            Color cs = tev_source((src >> (4 * k)) & 0xF, &prim, tex, &prev, &buf, cst);
-            Color as = tev_source((src >> (16 + 4 * k)) & 0xF, &prim, tex, &prev, &buf, cst);
-            tev_rgb_op((op >> (4 * k)) & 0xF, cs, in[k]);
-            ia[k] = tev_a_op((op >> (12 + 4 * k)) & 7, as);
+        Color res;
+        // REPLACE with identity operands and unit scale only reads the first color and alpha sources.
+        if (!(cmb & 0x000F000F) && !(op & 0x700F) && !(sc & 0x00030003)) {
+            res = tev_source(src & 15, &prim, tex, &prev, &buf, cst, lighting);
+            res.a = tev_source((src >> 16) & 15, &prim, tex, &prev, &buf, cst, lighting).a;
+            res = (Color){clampf(res.r, 0, 1), clampf(res.g, 0, 1), clampf(res.b, 0, 1), clampf(res.a, 0, 1)};
+        } else {
+            float in[3][3], ia[3];
+            for (int k = 0; k < 3; k++) {
+                Color cs = tev_source((src >> (4 * k)) & 0xF, &prim, tex, &prev, &buf, cst, lighting);
+                Color as = tev_source((src >> (16 + 4 * k)) & 0xF, &prim, tex, &prev, &buf, cst, lighting);
+                tev_rgb_op((op >> (4 * k)) & 0xF, cs, in[k]);
+                ia[k] = tev_a_op((op >> (12 + 4 * k)) & 7, as);
+            }
+            u32 mr = cmb & 0xF, ma = (cmb >> 16) & 0xF;
+            float out[3], oa;
+            if (mr == 6 || mr == 7) {
+                float d = 4 * ((in[0][0] - 0.5f) * (in[1][0] - 0.5f) + (in[0][1] - 0.5f) * (in[1][1] - 0.5f) + (in[0][2] - 0.5f) * (in[1][2] - 0.5f));
+                out[0] = out[1] = out[2] = d;
+            } else for (int k = 0; k < 3; k++) out[k] = combine(mr, in[0][k], in[1][k], in[2][k]);
+            if (mr == 7) oa = out[0];
+            else oa = combine(ma, ia[0], ia[1], ia[2]);
+            float rs = (float)(1u << (sc & 3)), as = (float)(1u << ((sc >> 16) & 3));
+            res = (Color){clampf(out[0] * rs, 0, 1), clampf(out[1] * rs, 0, 1), clampf(out[2] * rs, 0, 1), clampf(oa * as, 0, 1)};
         }
-        u32 mr = cmb & 0xF, ma = (cmb >> 16) & 0xF;
-        float out[3], oa;
-        if (mr == 6 || mr == 7) {
-            float d = 4 * ((in[0][0] - 0.5f) * (in[1][0] - 0.5f) + (in[0][1] - 0.5f) * (in[1][1] - 0.5f) + (in[0][2] - 0.5f) * (in[1][2] - 0.5f));
-            out[0] = out[1] = out[2] = d;
-        } else for (int k = 0; k < 3; k++) out[k] = combine(mr, in[0][k], in[1][k], in[2][k]);
-        if (mr == 7) oa = out[0];
-        else oa = combine(ma, ia[0], ia[1], ia[2]);
-        float rs = (float)(1u << (sc & 3)), as = (float)(1u << ((sc >> 16) & 3));
-        Color res = {clampf(out[0] * rs, 0, 1), clampf(out[1] * rs, 0, 1), clampf(out[2] * rs, 0, 1), clampf(oa * as, 0, 1)};
         // the combiner buffer takes the previous stage's result for stages 1..4 when asked
         buf = next_buf;
         if (s < 4) {
@@ -321,14 +357,17 @@ typedef struct {
     u32 w, h, cfmt, dfmt, cbpp;
 } Target;
 
-static unsigned g_st_frag, g_st_alpha, g_st_depth, g_st_written;
-static unsigned g_ve[3];   // stencil draws with depth test GREATER (shadow volumes): fragments within 2, 16, 256 steps of the stored depth (drawlog)
+typedef struct {
+    unsigned fragments, alpha_failed, depth_failed, written;
+    unsigned near_depth[3];    // shadow volume fragments within 2, 16 or 256 depth steps
+} RasterStats;
+static RasterStats raster_stats;
 static int g_pixhit;
-static void fragment(Target* T, int x, int y, float depth, Color c) {
-    g_st_frag++;
+static void fragment(Target* T, int x, int y, float depth, Color c, RasterStats* stats, int watch) {
+    stats->fragments++;
     const u32* r = g_pica.reg;
     int pw = 0;   // this fragment is the watched pixel's (MSR_PIXWATCH): its outcome logged too
-    {   // probe: MSR_PIXWATCH="x,y,t0,t1": every fragment at render-target pixel x,y between game times t0 and t1 (s)
+    if (watch) {   // probe: MSR_PIXWATCH="x,y,t0,t1": every fragment at render-target pixel x,y between game times t0 and t1 (s)
         static int on = -1; static int wx, wy; static double t0, t1;
         if (on < 0) { const char* e = getenv("MSR_PIXWATCH"); on = e && sscanf(e, "%d,%d,%lf,%lf", &wx, &wy, &t0, &t1) == 4; }
         extern u64 sched_now_ns(void);
@@ -342,7 +381,7 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
     // alpha test
     u32 at = r[0x104];
     u32 a8 = (u32)(clampf(c.a, 0, 1) * 255 + 0.5f);
-    if ((at & 1) && !compare((at >> 4) & 7, a8, (at >> 8) & 0xFF)) { g_st_alpha++; if (pw) msr_log("pixwatch:   -> alpha test fails"); return; }
+    if ((at & 1) && !compare((at >> 4) & 7, a8, (at >> 8) & 0xFF)) { stats->alpha_failed++; if (pw) msr_log("pixwatch:   -> alpha test fails"); return; }
     { int pica_fog(float, float*); float fr[3] = {c.r, c.g, c.b}; if (pica_fog(depth, fr)) { c.r = fr[0]; c.g = fr[1]; c.b = fr[2]; } }
     u32 my = T->h - 1 - (u32)y;   // memory rows run top to bottom
     u32 off = tiled_offset((u32)x, my, T->w);
@@ -359,7 +398,8 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
         u32 st = r[0x105];
         u8 sv = dbytes == 4 ? dp[3] : 0;
         if ((st & 1) && T->dfmt == 3) {
-            u8 ref = (st >> 16) & 0xFF, im = (st >> 24) & 0xFF, wm = (st >> 8) & 0xFF;
+            u8 ref = (st >> 16) & 0xFF, im = (st >> 24) & 0xFF;
+            u8 wm = r[0x115] ? (st >> 8) & 0xFF : 0;
             u32 so = r[0x106];
             if (!compare((st >> 4) & 7, ref & im, sv & im)) {
                 dp[3] = (u8)((sv & ~wm) | (stencil_op(so & 7, sv, ref) & wm));
@@ -367,20 +407,21 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
                 return;
             }
             int zp = !(dm & 1) || compare((dm >> 4) & 7, z, old);
-            if (((dm >> 4) & 7) == 6) { u32 dd = z > old ? z - old : old - z; g_ve[0] += dd <= 2; g_ve[1] += dd <= 16; g_ve[2] += dd <= 256; }
+            if (((dm >> 4) & 7) == 6) { u32 dd = z > old ? z - old : old - z; stats->near_depth[0] += dd <= 2; stats->near_depth[1] += dd <= 16; stats->near_depth[2] += dd <= 256; }
             u8 nv = stencil_op(zp ? (so >> 8) & 7 : (so >> 4) & 7, sv, ref);
             dp[3] = (u8)((sv & ~wm) | (nv & wm));
             if (pw) msr_log("pixwatch:   -> stencil %08X ops %08X passes, depth %s (z %06X old %06X), value %u -> %u", st, so, zp ? "passes" : "fails", z, old, sv, dp[3]);
             if (!zp) return;
         } else if ((dm & 1) && !compare((dm >> 4) & 7, z, old)) depth_ok = 0;
-        if (!depth_ok) { g_st_depth++; if (pw) msr_log("pixwatch:   -> depth fails (z %06X old %06X)", z, old); return; }
+        if (!depth_ok) { stats->depth_failed++; if (pw) msr_log("pixwatch:   -> depth fails (z %06X old %06X)", z, old); return; }
         if ((dm >> 12) & 1 && r[0x115]) {
             dp[0] = (u8)z; dp[1] = (u8)(z >> 8);
             if (dbytes >= 3) dp[2] = (u8)(z >> 16);
         }
     }
-    if (!T->color || !r[0x113]) return;
-    g_st_written++;
+    u32 wm = (dm >> 8) & 0xF;
+    if (!T->color || !r[0x113] || !wm) return;
+    stats->written++;
     u8* cp = T->color + off * T->cbpp;
     Color d = decode_color(cp, T->cfmt);
     Color o = c;
@@ -396,8 +437,7 @@ static void fragment(Target* T, int x, int y, float depth, Color c) {
             oc[ch] = (eq == 3 || eq == 4) ? blend_eq(eq, sc[ch], dc[ch]) : blend_eq(eq, s, dd);
         }
         o = (Color){oc[0], oc[1], oc[2], oc[3]};
-    }
-    u32 wm = (dm >> 8) & 0xF;
+    } else if ((r[0x102] & 15) != 3) o = logic_color(r[0x102] & 15, c, cp, T->cfmt);
     if (wm != 0xF) {
         if (!(wm & 1)) o.r = d.r;
         if (!(wm & 2)) o.g = d.g;
@@ -432,6 +472,163 @@ static int clip_poly(PicaVertex* in, int n, PicaVertex* out, float a, float b, f
 
 typedef struct { float x, y, z, iw; PicaVertex v; } Screen;
 
+typedef struct {
+    Target* target;
+    const Screen *a, *b, *c;
+    int x0, x1, y0, y1;
+    float inv;
+} RasterSpan;
+
+static void raster_rows(const RasterSpan* span, RasterStats* stats, int watch) {
+    const Screen *a = span->a, *b = span->b, *c = span->c;
+    const u32* r = g_pica.reg;
+    float inv = span->inv;
+    int wbuf = !(r[0x6D] & 1);
+    u32 tex_on = r[0x80] & 7;
+    int pica_lighting_on(void);
+    void pica_lighting(const float* q, const float* view, const float (*tex)[4], float* prim, float* sec);
+    int light_on = pica_lighting_on();
+    int uv2_from_uv1 = (r[0x80] >> 13) & 1;
+    int shade_fragment = (r[0x104] & 1) || (span->target->color && r[0x113] && (r[0x107] & 0xF00)) ||
+                         (watch && getenv("MSR_PIXWATCH"));
+    for (int y = span->y0; y <= span->y1; y++) {
+        for (int x = span->x0; x <= span->x1; x++) {
+            float px = x + 0.5f, py = y + 0.5f;
+            float w0 = ((b->x - px) * (c->y - py) - (c->x - px) * (b->y - py)) * inv;
+            float w1 = ((c->x - px) * (a->y - py) - (a->x - px) * (c->y - py)) * inv;
+            float w2 = 1 - w0 - w1;
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            float z = w0 * a->z + w1 * b->z + w2 * c->z;
+            float iw = w0 * a->iw + w1 * b->iw + w2 * c->iw;
+            if (wbuf && iw != 0) z /= iw;
+            if (!shade_fragment) {
+                fragment(span->target, x, y, z, (Color){0}, stats, watch);
+                continue;
+            }
+            float p0 = w0 * a->iw / iw, p1 = w1 * b->iw / iw, p2 = w2 * c->iw / iw;
+            #define I(f) (p0 * a->v.f + p1 * b->v.f + p2 * c->v.f)
+            Color prim = {clampf(I(color.x), 0, 1), clampf(I(color.y), 0, 1), clampf(I(color.z), 0, 1), clampf(I(color.w), 0, 1)};
+            Color tex[4] = {{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}};
+            if (tex_on & 1) {
+                float s = I(uv0[0]), t = I(uv0[1]);
+                if (((r[0x83] >> 28) & 7) == 3) { float q = I(uv0w); if (q) { s /= q; t /= q; } }
+                tex[0] = sample(0, s, t);
+            }
+            if (tex_on & 2) tex[1] = sample(1, I(uv1[0]), I(uv1[1]));
+            if (tex_on & 4) tex[2] = uv2_from_uv1 ? sample(2, I(uv1[0]), I(uv1[1])) : sample(2, I(uv2[0]), I(uv2[1]));
+            Color lighting[2] = {{0}};
+            if (light_on) {
+                float qv[4] = {I(quat.x), I(quat.y), I(quat.z), I(quat.w)}, vv[3] = {I(view[0]), I(view[1]), I(view[2])};
+                float tx[4][4], fp[4], fs[4];
+                for (int k = 0; k < 4; k++) { tx[k][0] = tex[k].r; tx[k][1] = tex[k].g; tx[k][2] = tex[k].b; tx[k][3] = tex[k].a; }
+                pica_lighting(qv, vv, (const float(*)[4])tx, fp, fs);
+                lighting[0] = (Color){fp[0], fp[1], fp[2], fp[3]};
+                lighting[1] = (Color){fs[0], fs[1], fs[2], fs[3]};
+            }
+            #undef I
+            Color out = run_tev(prim, tex, lighting);
+            fragment(span->target, x, y, z, out, stats, watch);
+        }
+    }
+}
+
+#ifdef MSR_WINDOWS_FRONTEND
+enum { MAX_RASTER_WORKERS = 7 };
+typedef struct {
+    PTP_WORK handle;
+    RasterSpan span;
+    RasterStats stats;
+} RasterWork;
+static RasterWork raster_work[MAX_RASTER_WORKERS];
+static unsigned raster_workers;
+
+static VOID CALLBACK raster_worker(PTP_CALLBACK_INSTANCE instance, PVOID context, PTP_WORK handle) {
+    (void)instance;
+    (void)handle;
+    RasterWork* work = context;
+    raster_rows(&work->span, &work->stats, 0);
+}
+
+void pica_raster_start(void) {
+    if (getenv("MSR_PIXWATCH")) return;   // this diagnostic reads the guest clock per pixel
+    const char* option = getenv("MSR_RASTER_THREADS");
+    int total = option ? atoi(option) : 6;
+    if (total > MAX_RASTER_WORKERS + 1) total = MAX_RASTER_WORKERS + 1;
+    for (int i = 1; i < total; i++) {
+        RasterWork* work = &raster_work[raster_workers];
+        work->handle = CreateThreadpoolWork(raster_worker, work, NULL);
+        if (!work->handle) break;
+        raster_workers++;
+    }
+}
+
+void pica_raster_stop(void) {
+    while (raster_workers) CloseThreadpoolWork(raster_work[--raster_workers].handle);
+}
+
+static int buffers_overlap(const u8* a, size_t an, const u8* b, size_t bn) {
+    uintptr_t x = (uintptr_t)a, y = (uintptr_t)b;
+    return x && y && x < y + bn && y < x + an;
+}
+
+// An ordinary draw can use separate rows without touching the same pixels. Keep feedback draws
+// serial, since a texture may read from the color or depth target as it is being written.
+static int raster_buffers_independent(const Target* target) {
+    const u32* r = g_pica.reg;
+    size_t pixels = (size_t)target->w * target->h;
+    size_t color_bytes = pixels * target->cbpp;
+    size_t depth_bytes = pixels * (target->dfmt == 0 ? 2 : target->dfmt == 3 ? 4 : 3);
+    if (buffers_overlap(target->color, color_bytes, target->depth, depth_bytes)) return 0;
+    static const unsigned address_regs[] = {0x85, 0x95, 0x9D};
+    static const unsigned size_regs[] = {0x82, 0x92, 0x9A};
+    for (unsigned i = 0; i < 3; i++) {
+        if (!(r[0x80] & (1u << i))) continue;
+        u8* tex = pica_ptr(r[address_regs[i]] << 3);
+        u32 dim = r[size_regs[i]], width = (dim >> 16) & 0x7FF, height = dim & 0x7FF;
+        size_t bytes = (size_t)((width + 7) & ~7u) * ((height + 7) & ~7u) * 4;
+        if (buffers_overlap(tex, bytes, target->color, color_bytes) ||
+            buffers_overlap(tex, bytes, target->depth, depth_bytes)) return 0;
+    }
+    return 1;
+}
+
+static int raster_parallel(const RasterSpan* span) {
+    Target* target = span->target;
+    if (!raster_workers || span->x0 < 0 || span->y0 < 0 || span->x1 >= (int)target->w ||
+        span->y1 >= (int)target->h || ((target->w | target->h) & 7)) return 0;
+    int width = span->x1 - span->x0 + 1, height = span->y1 - span->y0 + 1;
+    if (width < 1 || height < 16 || width * height < 4096 || !raster_buffers_independent(target)) return 0;
+    // Spread this triangle across whole PICA tile rows, with one stripe on the game thread.
+    int first = span->y0 / 8, end = span->y1 / 8 + 1;
+    unsigned count = raster_workers + 1;
+    if (count > (unsigned)(end - first)) count = (unsigned)(end - first);
+    int row = span->y0;
+    for (unsigned i = 0; i + 1 < count; i++) {
+        RasterWork* work = &raster_work[i];
+        int limit = 8 * (first + (end - first) * (int)(i + 1) / (int)count);
+        work->span = *span;
+        work->span.y0 = row;
+        work->span.y1 = limit - 1;
+        work->stats = (RasterStats){0};
+        SubmitThreadpoolWork(work->handle);
+        row = limit;
+    }
+    RasterSpan last = *span;
+    last.y0 = row;
+    raster_rows(&last, &raster_stats, 0);
+    for (unsigned i = 0; i + 1 < count; i++) {
+        RasterWork* work = &raster_work[i];
+        WaitForThreadpoolWorkCallbacks(work->handle, FALSE);
+        raster_stats.fragments += work->stats.fragments;
+        raster_stats.alpha_failed += work->stats.alpha_failed;
+        raster_stats.depth_failed += work->stats.depth_failed;
+        raster_stats.written += work->stats.written;
+        for (unsigned j = 0; j < 3; j++) raster_stats.near_depth[j] += work->stats.near_depth[j];
+    }
+    return 1;
+}
+#endif
+
 static void raster_tri(Target* T, const Screen* a, const Screen* b, const Screen* c) {
     const u32* r = g_pica.reg;
     float area = (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y);
@@ -459,47 +656,11 @@ static void raster_tri(Target* T, const Screen* a, const Screen* b, const Screen
     if (y0 < sy0) y0 = sy0;
     if (x1 > sx1) x1 = sx1;
     if (y1 > sy1) y1 = sy1;
-    float inv = 1.0f / area;
-    int wbuf = !(r[0x6D] & 1);
-    u32 tex_on = r[0x80] & 7;
-    int pica_lighting_on(void);
-    void pica_lighting(const float* q, const float* view, const float (*tex)[4], float* prim, float* sec);
-    int light_on = pica_lighting_on();
-    int uv2_from_uv1 = (r[0x80] >> 13) & 1;
-    for (int y = y0; y <= y1; y++) {
-        for (int x = x0; x <= x1; x++) {
-            float px = x + 0.5f, py = y + 0.5f;
-            float w0 = ((b->x - px) * (c->y - py) - (c->x - px) * (b->y - py)) * inv;
-            float w1 = ((c->x - px) * (a->y - py) - (a->x - px) * (c->y - py)) * inv;
-            float w2 = 1 - w0 - w1;
-            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
-            float z = w0 * a->z + w1 * b->z + w2 * c->z;
-            float iw = w0 * a->iw + w1 * b->iw + w2 * c->iw;
-            if (wbuf && iw != 0) z /= iw;
-            float p0 = w0 * a->iw / iw, p1 = w1 * b->iw / iw, p2 = w2 * c->iw / iw;
-            #define I(f) (p0 * a->v.f + p1 * b->v.f + p2 * c->v.f)
-            Color prim = {clampf(I(color.x), 0, 1), clampf(I(color.y), 0, 1), clampf(I(color.z), 0, 1), clampf(I(color.w), 0, 1)};
-            Color tex[4] = {{0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}};
-            if (tex_on & 1) {
-                float s = I(uv0[0]), t = I(uv0[1]);
-                if (((r[0x83] >> 28) & 7) == 3) { float q = I(uv0w); if (q) { s /= q; t /= q; } }
-                tex[0] = sample(0, s, t);
-            }
-            if (tex_on & 2) tex[1] = sample(1, I(uv1[0]), I(uv1[1]));
-            if (tex_on & 4) tex[2] = uv2_from_uv1 ? sample(2, I(uv1[0]), I(uv1[1])) : sample(2, I(uv2[0]), I(uv2[1]));
-            if (light_on) {
-                float qv[4] = {I(quat.x), I(quat.y), I(quat.z), I(quat.w)}, vv[3] = {I(view[0]), I(view[1]), I(view[2])};
-                float tx[4][4], fp[4], fs[4];
-                for (int k = 0; k < 4; k++) { tx[k][0] = tex[k].r; tx[k][1] = tex[k].g; tx[k][2] = tex[k].b; tx[k][3] = tex[k].a; }
-                pica_lighting(qv, vv, (const float(*)[4])tx, fp, fs);
-                g_frag_prim = (Color){fp[0], fp[1], fp[2], fp[3]};
-                g_frag_sec = (Color){fs[0], fs[1], fs[2], fs[3]};
-            } else g_frag_prim = g_frag_sec = (Color){0, 0, 0, 0};
-            #undef I
-            Color out = run_tev(prim, tex);
-            fragment(T, x, y, z, out);
-        }
-    }
+    RasterSpan span = {T, a, b, c, x0, x1, y0, y1, 1.0f / area};
+#ifdef MSR_WINDOWS_FRONTEND
+    if (raster_parallel(&span)) return;
+#endif
+    raster_rows(&span, &raster_stats, 1);
 }
 
 unsigned msr_sw_triangles;
@@ -511,9 +672,13 @@ unsigned msr_skipped_triangles;
 
 void pica_draw_triangles(const PicaVertex* v, unsigned count) {
     if (!msr_draw_this_frame && (g_pica.reg[0x11E] & 0x7FF) == 240) { msr_skipped_triangles += count / 3; return; }   // (a picture drawn once into a texture, the Mii icons, is drawn in any frame)
+#ifdef MSR_WINDOWS_FRONTEND
+    int msr_vk_draw(const PicaVertex*, unsigned);
+    if (msr_vk_draw(v, count)) return;
+#endif
     static unsigned logged;
-    unsigned f0 = g_st_frag, a0 = g_st_alpha, d0 = g_st_depth, w0 = g_st_written;
-    unsigned ve0 = g_ve[0], ve1 = g_ve[1], ve2 = g_ve[2];
+    unsigned f0 = raster_stats.fragments, a0 = raster_stats.alpha_failed, d0 = raster_stats.depth_failed, w0 = raster_stats.written;
+    unsigned ve0 = raster_stats.near_depth[0], ve1 = raster_stats.near_depth[1], ve2 = raster_stats.near_depth[2];
     void draw_body(const PicaVertex* v, unsigned count);
     draw_body(v, count);
     if (g_pixhit) {
@@ -531,7 +696,7 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
         const u32* r = g_pica.reg;
         msr_log("raster: target %08X %ux%u fmt %u, %u tris, frags %u alpha-fail %u depth-fail %u written %u, tex %X fmts %X/%X/%X, light %u",
                 r[0x11D] << 3, r[0x11E] & 0x7FF, ((r[0x11E] >> 12) & 0x3FF) + 1, (r[0x117] >> 16) & 7, count / 3,
-                g_st_frag - f0, g_st_alpha - a0, g_st_depth - d0, g_st_written - w0, r[0x80] & 7, r[0x8E] & 15, r[0x96] & 15, r[0x9E] & 15,
+                raster_stats.fragments - f0, raster_stats.alpha_failed - a0, raster_stats.depth_failed - d0, raster_stats.written - w0, r[0x80] & 7, r[0x8E] & 15, r[0x96] & 15, r[0x9E] & 15,
                 r[0x8F] & 1);
         msr_log("raster:   tex0 %08X %ux%u tex1 %08X %ux%u tex2 %08X %ux%u blend %08X logic %08X alpha %08X colormask %08X", r[0x85] << 3, (r[0x82] >> 16) & 0x7FF, r[0x82] & 0x7FF,
                 r[0x95] << 3, (r[0x92] >> 16) & 0x7FF, r[0x92] & 0x7FF, r[0x9D] << 3, (r[0x9A] >> 16) & 0x7FF, r[0x9A] & 0x7FF, r[0x101], r[0x100], r[0x104], r[0x107]);
@@ -540,7 +705,7 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
         msr_log("raster:   draw %u vbuf %08X+%08X index %08X vs entry %04X", g_pica.draws, r[0x200] << 3, r[0x203], r[0x227], r[0x2BA] & 0xFFFF);
         if ((r[0x105] & 1) && getenv("MSR_STSEQ"))   // every stencil draw: depth test, stencil test and ops, culling, colour mask
             msr_log("raster:   stseq draw %u: %u tris entry %04X depth %08X stencil %08X ops %08X cull %u frags %u depth-fail %u written %u", g_pica.draws, count / 3, r[0x2BA] & 0xFFFF,
-                    r[0x107], r[0x105], r[0x106], r[0x40] & 3, g_st_frag - f0, g_st_depth - d0, g_st_written - w0);
+                    r[0x107], r[0x105], r[0x106], r[0x40] & 3, raster_stats.fragments - f0, raster_stats.depth_failed - d0, raster_stats.written - w0);
         if (((r[0x107] >> 4) & 7) == 6 && count) {   // depth test GREATER (stencil shadow volumes): where the vertices lie against the far plane (z/w -1)
             float lo = 1e9f, hi = -1e9f; unsigned on = 0, past = 0, near0 = 0;
             for (unsigned k = 0; k < count; k++) {
@@ -550,11 +715,11 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
                 if (fabsf(zw + 1.f) < 1e-5f) near0++;
             }
             msr_log("raster:   volume: %u vertices, z/w %.9g .. %.9g; z == -w exactly %u, beyond %u, within 1e-5 of -1 %u", count, lo, hi, on, past, near0);
-            msr_log("raster:   volume: stencil ops %08X cull %u; fragments within 2/16/256 depth steps of the stored depth: %u/%u/%u", r[0x106], r[0x40] & 3, g_ve[0] - ve0, g_ve[1] - ve1, g_ve[2] - ve2);
+            msr_log("raster:   volume: stencil ops %08X cull %u; fragments within 2/16/256 depth steps of the stored depth: %u/%u/%u", r[0x106], r[0x40] & 3, raster_stats.near_depth[0] - ve0, raster_stats.near_depth[1] - ve1, raster_stats.near_depth[2] - ve2);
             static int vd = -1; if (vd < 0) vd = getenv("MSR_VOLDUMP") ? atoi(getenv("MSR_VOLDUMP")) : 0;
             if (vd > 0) { vd--; for (unsigned k = 0; k < count; k++) msr_log("raster:   volv %u %.9g %.9g %.9g %.9g", k, v[k].pos.x, v[k].pos.y, v[k].pos.z, v[k].pos.w); }
         }
-        if (getenv("MSR_DRAWVS") && count / 3 >= 200 && (r[0x8F] & 1) && r[0x11D] == 0x18000080u >> 3 && g_st_frag - f0 > 200000) {
+        if (getenv("MSR_DRAWVS") && count / 3 >= 200 && (r[0x8F] & 1) && r[0x11D] == 0x18000080u >> 3 && raster_stats.fragments - f0 > 200000) {
             // a lit model covering far more than the screen: its vertices and the shader's constants
             for (unsigned k = 0; k < count && k < 12; k++)
                 msr_log("raster:   v%u pos %g %g %g %g", k, v[k].pos.x, v[k].pos.y, v[k].pos.z, v[k].pos.w);
@@ -585,7 +750,7 @@ void pica_draw_triangles(const PicaVertex* v, unsigned count) {
             for (u32 k = 0; k < 240 * 400 * 4; k++) nz2 += rt[k] != 0;
             msr_log("raster:   tex0 nonzero bytes %u, 1F0EA600 nonzero bytes %u", nz, nz2);
         }
-        if (g_st_frag == f0) msr_log("raster:   v0 %g %g %g %g  v1 %g %g %g %g cull %u", v[0].pos.x, v[0].pos.y, v[0].pos.z, v[0].pos.w,
+        if (raster_stats.fragments == f0) msr_log("raster:   v0 %g %g %g %g  v1 %g %g %g %g cull %u", v[0].pos.x, v[0].pos.y, v[0].pos.z, v[0].pos.w,
                                      v[1].pos.x, v[1].pos.y, v[1].pos.z, v[1].pos.w, r[0x40] & 3);
     }
 }
@@ -761,6 +926,45 @@ void pica_texture_copy(u32 in_v, u32 out_v, u32 size, u32 in_gap, u32 out_gap, u
     }
 }
 
+#ifdef MSR_WINDOWS_FRONTEND
+// A Vulkan image has the same top-down row order as the PICA tile memory, with linear RGBA rows.
+void pica_unpack_color_image(u8* out, const u8* tiled, u32 w, u32 h, u32 format) {
+    transfer_tables();
+    for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) {
+        u32 rgba[4];
+        px_read(tiled + tiled_fast(x, y, w) * k_fb_bpp[format], format, rgba);
+        for (unsigned i = 0; i < 4; i++) *out++ = (u8)rgba[i];
+    }
+}
+
+void pica_pack_color_image(u8* out, const u8* rgba, u32 w, u32 h, u32 format) {
+    transfer_tables();
+    for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) {
+        u32 pixel[4] = {rgba[0], rgba[1], rgba[2], rgba[3]};
+        px_write(out + tiled_fast(x, y, w) * k_fb_bpp[format], format, pixel);
+        rgba += 4;
+    }
+}
+
+void pica_unpack_texture_image(u8* out, const u8* tiled, u32 w, u32 h, u32 format) {
+    for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) {
+        Color c = fetch_texel(tiled, format, w, x, y);
+        *out++ = (u8)(clampf(c.r, 0, 1) * 255 + 0.5f);
+        *out++ = (u8)(clampf(c.g, 0, 1) * 255 + 0.5f);
+        *out++ = (u8)(clampf(c.b, 0, 1) * 255 + 0.5f);
+        *out++ = (u8)(clampf(c.a, 0, 1) * 255 + 0.5f);
+    }
+}
+
+void pica_pack_screen_rgb5a1(u8* out, const u8* rgba, u32 pixels) {
+    for (u32 i = 0; i < pixels; i++, out += 2, rgba += 4) {
+        u16 value = (u16)(((rgba[0] >> 3) << 11) | ((rgba[1] >> 3) << 6) |
+                          ((rgba[2] >> 3) << 1) | (rgba[3] >> 7));
+        memcpy(out, &value, sizeof value);
+    }
+}
+#endif
+
 // ---- PNG output ------------------------------------------------------------------------------
 
 static u32 crc_table[256];
@@ -842,7 +1046,48 @@ void pica_write_screen_png(const char* path, u32 left_v, u32 stride, u32 format,
     msr_write_png(path, rgb, W, H);
     free(rgb);
 }
+#ifdef MSR_WINDOWS_FRONTEND
+void (*msr_lcd_hook)(int, u32, u32, u32);
+
+// Use the reference renderer's packed-color decoder for the Windows GDI bitmap.
+int pica_copy_screen_bgrx(u32* dst, int screen, u32 address, u32 stride, u32 format) {
+    u32 width = screen ? 320 : 400, height = 240;
+    u32 fmt = format & 7, bpp = k_fb_bpp[fmt];
+    if (!address || fmt > 4) return 0;
+    if (!stride) stride = height * bpp;
+    MsrRegion region = msr_mem_query(address);
+    if (region.state == MSR_STATE_FREE) {
+        address = pica_vaddr(address);
+        if (!address) return 0;
+        region = msr_mem_query(address);
+    }
+    if (!(region.perm & MSR_PERM_R) || stride < height * bpp ||
+        (u64)(width - 1) * stride + height * bpp > region.size - (address - region.base)) return 0;
+    transfer_tables();
+    for (u32 y = 0; y < height; y++) {
+        const u8* column = g_mem + address + (height - 1 - y) * bpp;
+        for (u32 x = 0; x < width; x++) {
+            u32 rgb[4];
+            px_read(column + (size_t)x * stride, fmt, rgb);
+            *dst++ = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+        }
+    }
+    return 1;
+}
+#endif
+
 void pica_frame_shown(int screen, u32 left_v, u32 stride, u32 format) {
+#ifdef MSR_WINDOWS_FRONTEND
+    if (left_v && pica_sync_hook) {
+        u32 pitch = stride ? stride : 240 * k_fb_bpp[format & 7];
+        pica_sync_hook(left_v, (screen ? 320 : 400) * pitch);
+    }
+    if (msr_lcd_hook) {
+        msr_lcd_hook(screen, left_v, stride, format);
+        return;
+    }
+#endif
+    if (!msr_frame_every) return;   // draw every frame without writing PNGs
     static unsigned shown[2];
     unsigned n = shown[screen]++;
     {   // MSR_FRAMES_AFTER=seconds: no pictures (and no pixel work) before then

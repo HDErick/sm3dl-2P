@@ -93,4 +93,7 @@ void pica_map_outputs(const Vec4* out, PicaVertex* v);
 void pica_draw_triangles(const PicaVertex* v, unsigned count);   // count is a multiple of 3
 void pica_display_transfer(u32 in_v, u32 out_v, u32 in_dim, u32 out_dim, u32 flags);
 void pica_texture_copy(u32 in_v, u32 out_v, u32 size, u32 in_gap, u32 out_gap, u32 flags);
+#ifdef MSR_WINDOWS_FRONTEND
+int pica_copy_screen_bgrx(u32* dst, int screen, u32 address, u32 stride, u32 format);
+#endif
 void pica_frame_shown(int screen, u32 left_vaddr, u32 stride, u32 format);

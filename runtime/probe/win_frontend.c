@@ -1,0 +1,350 @@
+// Native Windows display, controller, touchscreen and audio for the shared PC runtime.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+#include <xinput.h>
+#include <stdio.h>
+#include "msr_cpu.h"
+#include "msr_log.h"
+#include "audio_stretch.h"
+#include "bottom_screen.h"
+#include "pica.h"
+
+extern u32 msr_buttons;
+extern s16 msr_circle_x, msr_circle_y, msr_accel[3];
+extern int msr_touch_down;
+extern u16 msr_touch_x, msr_touch_y;
+extern void (*msr_hid_poll_hook)(void);
+extern void (*msr_vblank_wait_hook)(void);
+extern void (*msr_lcd_hook)(int, u32, u32, u32);
+extern volatile int sched_pause_request, sched_parked;
+extern volatile unsigned msr_scene_changes;
+void sched_shutdown(void);
+void pica_raster_stop(void);
+void msr_vk_finish_scanout(void);
+
+enum { LCD_HEIGHT = 240, TOP_WIDTH = 400, BOTTOM_WIDTH = 320 };
+static HWND window;
+static SRWLOCK lcd_lock = SRWLOCK_INIT;
+static u32 lcd_pixels[2][TOP_WIDTH * LCD_HEIGHT];
+static const int lcd_widths[] = {TOP_WIDTH, BOTTOM_WIDTH};
+static int stacked, manual_touch, menu_visible, pause_visible, bottom_kind;
+
+static LONGLONG qpc_hz, next_vblank;
+
+// Keep the probe's guest timers deterministic and pace their VBlanks against Windows time.
+static void pace_vblank(void) {
+    // Finish the queued LCD transfer before sleeping so GPU work counts toward this frame's budget.
+    msr_vk_finish_scanout();
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    LONGLONG period = qpc_hz * 16715 / 1000000;
+    if (!next_vblank || now.QuadPart - next_vblank >= period) next_vblank = now.QuadPart;
+    while (now.QuadPart < next_vblank) {
+        DWORD ms = (DWORD)((next_vblank - now.QuadPart) * 1000 / qpc_hz);
+        Sleep(ms > 1 ? ms - 1 : 1);
+        QueryPerformanceCounter(&now);
+    }
+    next_vblank += period;
+}
+
+// The caller holds lcd_lock so the paint and touch coordinates use the same layout.
+static void display_rects(HWND hwnd, RECT lcd[2]) {
+    RECT client;
+    GetClientRect(hwnd, &client);
+    int width = client.right, height = client.bottom;
+    int rows = stacked ? 2 : 1;
+    int visible = menu_visible || pause_visible || manual_touch ? 1 : 0;
+    int aspect_width = stacked ? TOP_WIDTH : lcd_widths[visible];
+    if (width * rows * LCD_HEIGHT > height * aspect_width)
+        width = height * aspect_width / (rows * LCD_HEIGHT);
+    height = width * LCD_HEIGHT / aspect_width;
+    for (int screen = 0; screen < 2; screen++) {
+        SetRectEmpty(&lcd[screen]);
+        if (!stacked && screen != visible) continue;
+        int w = width * lcd_widths[screen] / aspect_width;
+        int x = (client.right - w) / 2;
+        int y = (client.bottom - height * rows) / 2 + (stacked ? screen * height : 0);
+        SetRect(&lcd[screen], x, y, x + w, y + height);
+    }
+}
+
+static void update_bottom_view(void) {
+    static unsigned scene_seen;
+    static int menu_count, pause_count, files_rule;
+    const BottomScreen screen = {lcd_pixels[1], BOTTOM_WIDTH, 1};
+    bottom_kind = msr_bottom_kind(&screen, &files_rule);
+    int menu = bottom_kind == BK_FILES || bottom_kind == BK_INFO || bottom_kind == BK_DIALOG;
+    if (menu) menu_count = 30;
+    else if (bottom_kind == BK_HUD || scene_seen != msr_scene_changes) menu_count = 0;
+    else if (menu_count) menu_count--;
+    scene_seen = msr_scene_changes;
+    if (bottom_kind == BK_PAUSE) pause_count = 3;
+    else if (pause_count) pause_count--;
+    menu_visible = menu_count != 0;
+    pause_visible = pause_count != 0;
+}
+
+static void show_lcd(int screen, u32 address, u32 stride, u32 format) {
+    AcquireSRWLockExclusive(&lcd_lock);
+    int copied = pica_copy_screen_bgrx(lcd_pixels[screen], screen, address, stride, format);
+    if (copied && screen == 1) update_bottom_view();
+    ReleaseSRWLockExclusive(&lcd_lock);
+    if (copied) InvalidateRect(window, NULL, FALSE);
+}
+
+static void draw_lcd(HDC dc, const RECT* dest, int screen, int x, int y, int width, int height) {
+    if (IsRectEmpty(dest)) return;
+    int stride = lcd_widths[screen];
+    const BITMAPINFO info = {.bmiHeader = {
+        .biSize = sizeof(BITMAPINFOHEADER), .biWidth = stride, .biHeight = -height,
+        .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB,
+    }};
+    StretchDIBits(dc, dest->left, dest->top, dest->right - dest->left, dest->bottom - dest->top,
+                  x, 0, width, height, lcd_pixels[screen] + y * stride, &info, DIB_RGB_COLORS, SRCCOPY);
+}
+
+static void draw_course_hud(HDC dc, const RECT* top) {
+    int scale = top->right - top->left;
+    int bar_width = scale * 2 / 5;
+    int bar_height = bar_width * 35 / BOTTOM_WIDTH;
+    int x = top->left + (scale - bar_width) / 2, y = top->top + scale / 200;
+    RECT bar = {x, y, x + bar_width, y + bar_height};
+    draw_lcd(dc, &bar, 1, 0, 0, BOTTOM_WIDTH, 35);
+
+    int size = scale / 10;
+    x = top->right - size - scale / 100;
+    y = top->top + scale * 7 / 100;
+    RECT item = {x, y, x + size, y + size};
+    int saved = SaveDC(dc);
+    HRGN clip = CreateEllipticRgn(item.left, item.top, item.right, item.bottom);
+    if (saved && clip) {
+        ExtSelectClipRgn(dc, clip, RGN_AND);
+        draw_lcd(dc, &item, 1, 86, 54, 148, 148);
+    }
+    if (clip) DeleteObject(clip);
+    if (saved) RestoreDC(dc, saved);
+}
+
+static void draw_client(HWND hwnd, HDC dc) {
+    RECT client;
+    GetClientRect(hwnd, &client);
+    FillRect(dc, &client, GetStockObject(BLACK_BRUSH));
+    SetStretchBltMode(dc, COLORONCOLOR);
+    RECT lcd[2];
+    AcquireSRWLockShared(&lcd_lock);
+    display_rects(hwnd, lcd);
+    for (int i = 0; i < 2; i++) draw_lcd(dc, &lcd[i], i, 0, 0, lcd_widths[i], LCD_HEIGHT);
+    if (!stacked && bottom_kind == BK_HUD && !IsRectEmpty(&lcd[0])) draw_course_hud(dc, &lcd[0]);
+    ReleaseSRWLockShared(&lcd_lock);
+}
+
+static int key_down(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
+
+static void set_manual_touch(int active) {
+    AcquireSRWLockExclusive(&lcd_lock);
+    int changed = manual_touch != active;
+    manual_touch = active;
+    ReleaseSRWLockExclusive(&lcd_lock);
+    if (changed) InvalidateRect(window, NULL, FALSE);
+}
+
+static void poll_input(void) {
+    static const int keys[] = {'K', 'J', VK_BACK, VK_RETURN, VK_RIGHT, VK_LEFT, VK_UP, VK_DOWN,
+                               'E', 'Q', 'I', 'U'};
+    static const WORD pad_buttons[] = {
+        XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_START,
+        XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_UP,
+        XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_LEFT_SHOULDER,
+        XINPUT_GAMEPAD_Y, XINPUT_GAMEPAD_X,
+    };
+    msr_buttons = 0;
+    msr_circle_x = msr_circle_y = 0;
+    msr_touch_down = 0;
+    if (GetForegroundWindow() != window) { set_manual_touch(0); return; }
+
+    XINPUT_STATE pad = {0};
+    for (DWORD i = 0; i < XUSER_MAX_COUNT; i++)
+        if (XInputGetState(i, &pad) == ERROR_SUCCESS) break;
+    set_manual_touch(key_down(VK_TAB) || (pad.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB));
+    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        if (key_down(keys[i]) || (pad.Gamepad.wButtons & pad_buttons[i])) msr_buttons |= 1u << i;
+
+    int x = key_down('D') - key_down('A'), y = key_down('W') - key_down('S');
+    if (x || y) {
+        int length = x && y ? 110 : 156;
+        msr_circle_x = (s16)(x * length);
+        msr_circle_y = (s16)(y * length);
+    } else {
+        x = pad.Gamepad.sThumbLX;
+        y = pad.Gamepad.sThumbLY;
+        if ((s64)x * x + (s64)y * y > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE * XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) {
+            msr_circle_x = (s16)(x * 156 / 32768);
+            msr_circle_y = (s16)(y * 156 / 32768);
+        }
+    }
+
+    POINT point;
+    if (!key_down(VK_LBUTTON) || !GetCursorPos(&point) || !ScreenToClient(window, &point)) return;
+    RECT lcd[2];
+    AcquireSRWLockShared(&lcd_lock);
+    display_rects(window, lcd);
+    ReleaseSRWLockShared(&lcd_lock);
+    const RECT* touch = &lcd[1];
+    if (!PtInRect(touch, point)) return;
+    msr_touch_x = (u16)((point.x - touch->left) * BOTTOM_WIDTH / (touch->right - touch->left));
+    msr_touch_y = (u16)((point.y - touch->top) * LCD_HEIGHT / (touch->bottom - touch->top));
+    msr_touch_down = 1;
+}
+
+enum { AUDIO_RATE = 48000, AUDIO_FRAMES = 960, AUDIO_BUFFERS = 3, AUDIO_RING = 65536 };
+extern s16 msr_audio_ring[];
+extern volatile u32 msr_audio_write;
+static HWAVEOUT audio;
+static WAVEHDR packets[AUDIO_BUFFERS];
+static s16 samples[AUDIO_BUFFERS][AUDIO_FRAMES * 2];
+
+static void close_audio(void) {
+    if (!audio) return;
+    waveOutReset(audio);
+    for (unsigned i = 0; i < AUDIO_BUFFERS; i++)
+        if (packets[i].dwFlags & WHDR_PREPARED) waveOutUnprepareHeader(audio, &packets[i], sizeof(WAVEHDR));
+    waveOutClose(audio);
+    audio = NULL;
+}
+
+static void open_audio(void) {
+    stretch_reset();
+    WAVEFORMATEX format = {
+        .wFormatTag = WAVE_FORMAT_PCM, .nChannels = 2, .nSamplesPerSec = AUDIO_RATE,
+        .nAvgBytesPerSec = AUDIO_RATE * 4, .nBlockAlign = 4, .wBitsPerSample = 16,
+    };
+    if (waveOutOpen(&audio, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+        audio = NULL;
+        fputs("Windows audio output could not be opened.\n", stderr);
+        return;
+    }
+    for (unsigned i = 0; i < AUDIO_BUFFERS; i++) {
+        packets[i].lpData = (char*)samples[i];
+        packets[i].dwBufferLength = sizeof samples[i];
+        if (waveOutPrepareHeader(audio, &packets[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+            close_audio();
+            return;
+        }
+    }
+}
+
+static void fill_audio(void) {
+    if (!audio || !msr_audio_write) return;
+    for (unsigned i = 0; i < AUDIO_BUFFERS; i++) {
+        if (packets[i].dwFlags & WHDR_INQUEUE) continue;
+        stretch_fill(samples[i], AUDIO_FRAMES, AUDIO_RATE, msr_audio_ring, AUDIO_RING, msr_audio_write);
+        if (waveOutWrite(audio, &packets[i], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+            close_audio();
+            return;
+        }
+    }
+}
+
+static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        draw_client(hwnd, dc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_PRINTCLIENT: draw_client(hwnd, (HDC)wparam); return 0;
+    case WM_SIZE: InvalidateRect(hwnd, NULL, FALSE); return 0;
+    case WM_KEYDOWN:
+        if (wparam == VK_F2 && !(lparam & (1L << 30))) {
+            AcquireSRWLockExclusive(&lcd_lock);
+            stacked = !stacked;
+            ReleaseSRWLockExclusive(&lcd_lock);
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    case WM_TIMER: fill_audio(); return 0;
+    case WM_CLOSE: PostQuitMessage(0); return 0;
+    default: return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+}
+
+typedef struct {
+    const char *data, *output;
+    int (*run)(const char*, const char*, int);
+} Game;
+
+static DWORD WINAPI game_thread(void* ptr) {
+    const Game* game = ptr;
+    return (DWORD)game->run(game->data, game->output, 1);
+}
+
+int msr_win_run(const char* data, const char* output, int (*run)(const char*, const char*, int)) {
+    SetProcessDPIAware();
+    HINSTANCE instance = GetModuleHandleW(NULL);
+    WNDCLASSW cls = {.lpfnWndProc = window_proc, .hInstance = instance,
+                     .hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512)), .lpszClassName = L"SM3DL"};
+    if (!RegisterClassW(&cls)) return 1;
+    RECT size = {0, 0, TOP_WIDTH * 2, LCD_HEIGHT * 2};
+    AdjustWindowRect(&size, WS_OVERLAPPEDWINDOW, FALSE);
+    window = CreateWindowW(cls.lpszClassName, L"SM3DL-nx | Windows", WS_OVERLAPPEDWINDOW,
+                           CW_USEDEFAULT, CW_USEDEFAULT, size.right - size.left, size.bottom - size.top,
+                           NULL, NULL, instance, NULL);
+    if (!window) return 1;
+    // The scheduler waits for events inside a 16.7 ms VBlank period.
+    int precise_timer = timeBeginPeriod(1) == TIMERR_NOERROR;
+    LARGE_INTEGER frequency;
+    if (QueryPerformanceFrequency(&frequency)) {
+        qpc_hz = frequency.QuadPart;
+        msr_vblank_wait_hook = pace_vblank;
+    }
+    open_audio();
+    if (audio) SetTimer(window, 1, 10, NULL);
+    msr_accel[1] = 512;
+    msr_hid_poll_hook = poll_input;
+    msr_lcd_hook = show_lcd;
+    ShowWindow(window, SW_SHOW);
+
+    Game game = {data, output, run};
+    HANDLE worker = CreateThread(NULL, 32u << 20, game_thread, &game, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    DWORD result = 1;
+    int stopped = worker == NULL;
+    if (worker) {
+        int closing = 0;
+        while (!closing && MsgWaitForMultipleObjects(1, &worker, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
+            MSG msg;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) { closing = 1; break; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if (closing) {
+            sched_pause_request = 1;
+            for (int i = 0; i < 200 && !sched_parked && WaitForSingleObject(worker, 10) == WAIT_TIMEOUT; i++) {}
+            if (sched_parked) {
+                sched_shutdown();
+                WaitForSingleObject(worker, INFINITE);
+                void msr_vk_report(void);
+                msr_vk_report();
+                msr_receipt("Windows: game threads stopped");
+                msr_log_close();
+            }
+            result = 0;
+        } else GetExitCodeThread(worker, &result);
+        stopped = WaitForSingleObject(worker, 0) == WAIT_OBJECT_0;
+        CloseHandle(worker);
+    } else fprintf(stderr, "Could not start the Windows game thread (%lu).\n", (unsigned long)GetLastError());
+    close_audio();
+    if (stopped) {
+        void msr_vk_stop(void);
+        msr_vk_stop();
+        pica_raster_stop();
+    }
+    if (precise_timer) timeEndPeriod(1);
+    DestroyWindow(window);
+    return (int)result;
+}

@@ -61,6 +61,16 @@ def blz_decompress(data):
     return bytes(out)
 
 
+def get_layout(exheader):
+    layout = {}
+    for key, offset in (('text', 0x10), ('rodata', 0x20), ('data', 0x30)):
+        addr, pages, size = struct.unpack_from('<III', exheader, offset)
+        layout[key] = {'addr': addr, 'pages': pages, 'size': size}
+    layout['bss'] = {'size': struct.unpack_from('<I', exheader, 0x3C)[0]}
+    layout['stack'] = struct.unpack_from('<I', exheader, 0x1C)[0]
+    return layout
+
+
 def main():
     if len(sys.argv) != 3:
         print(__doc__)
@@ -111,14 +121,8 @@ def main():
         files = {'code.bin': code, 'exheader.bin': exh}
         if icon:
             files['icon.bin'] = icon
-        lay = {}
-        for key, o in (('text', 0x10), ('rodata', 0x20), ('data', 0x30)):
-            addr, pages, size = struct.unpack_from('<III', exh, o)
-            lay[key] = {'addr': addr, 'pages': pages, 'size': size}
-        lay['bss'] = {'size': struct.unpack_from('<I', exh, 0x3C)[0]}
-        lay['stack'] = struct.unpack_from('<I', exh, 0x1C)[0]
         with open(os.path.join(out_dir, 'layout.json'), 'w') as o:
-            json.dump(lay, o, indent=1)
+            json.dump(get_layout(exh), o, indent=1)
         for name, data in files.items():
             with open(os.path.join(out_dir, name), 'wb') as o:
                 o.write(data)
