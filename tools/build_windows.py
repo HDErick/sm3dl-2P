@@ -97,7 +97,8 @@ def compile_game(cc, generated, work, jobs, sdk):
     objects_dir.mkdir(exist_ok=True)
     includes = ['-I' + str(RUNTIME / folder) for folder in ('cpu', 'os', 'gpu')]
     runtime = (ROOT / 'tools' / 'probe_sources.txt').read_text().split()
-    runtime += ['os/audio_stretch.c', 'probe/win_frontend.c', 'gpu/vsgen.c', 'gpu/vk/win_vulkan.c', 'gpu/vk/specialize.c']
+    runtime += ['os/audio_stretch.c', 'probe/win_frontend.c', 'probe/coop_test.c',
+                'gpu/vsgen.c', 'gpu/vk/win_vulkan.c', 'gpu/vk/specialize.c']
     shader_header = compile_shaders(sdk, work)
     includes += ['-I' + str(sdk / 'Include'), '-I' + str(work)]
     inputs = [(src, 'gen_' + src.stem, ['-O1', '-w']) for src in sorted(generated.glob('*.c'))]

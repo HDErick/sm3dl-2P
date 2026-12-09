@@ -216,9 +216,13 @@ python tools/build_windows.py --data 'D:\sm3dl-files' --cc 'C:\msys64\ucrt64\bin
 .\build\windows\sm3dl.exe 'D:\sm3dl-files' '.\build\windows\play'
 ```
 
-Use **WASD** for the Circle Pad, the arrows for the D-pad, **J** to jump, **K** for 3DS A, **U** to run, **I** for 3DS X, **Q/E** for L/R, **Enter** for Start, and **Backspace** for Select. Press **F2** to toggle the stacked two-screen layout. Hold **Tab** or hold the right stick clicked on an XInput controller to reveal the touch screen, then click it with the mouse. On XInput controllers, buttons follow their positions on the 3DS.
+Use **WASD** for the Circle Pad, the arrows for the D-pad in solo play, **M** to jump, **K** for 3DS A, **N** to run, **I** for 3DS X, **Q/E** for L/R, **Enter** for Start, and **Backspace** for Select. Press **F2** to toggle the stacked two-screen layout. Hold **Tab** or hold the right stick clicked on an XInput controller to reveal the touch screen, then click it with the mouse. On XInput controllers, buttons follow their positions on the 3DS.
 
 The second argument is a separate output folder for Windows saves and `receipt.txt`. The receipt identifies the Vulkan device and records hardware draws and software fallbacks. Set `MSR_VULKAN_DEVICE` to part of the adapter name to select it explicitly, or set `MSR_RENDERER=cpu` to use the reference software renderer. Set `MSR_LOG=1` for detailed logging. To use the PC probe’s scripted input and frame captures, pass `--headless` before the two paths and set `MSR_RENDERER=vulkan` to keep hardware rendering enabled.
+
+#### World 1-1 two-player test on Windows
+
+Run `Play-W1-1-2P.cmd "D:\sm3dl-files"` from the checkout. The launcher advances through startup and enters World 1-1 with a new test profile under `build\windows\coop-w1-1`. Move Mario with **WASD** and Luigi with the **arrow keys**. Both players share **M** for jump, **N** for run, and the remaining buttons. They use Mario’s course camera and can climb the same tree independently.
 
 ## Credits and license
 

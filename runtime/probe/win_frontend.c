@@ -12,6 +12,7 @@
 
 extern u32 msr_buttons;
 extern s16 msr_circle_x, msr_circle_y, msr_accel[3];
+extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
 extern int msr_touch_down;
 extern u16 msr_touch_x, msr_touch_y;
 extern void (*msr_hid_poll_hook)(void);
@@ -22,6 +23,10 @@ extern volatile unsigned msr_scene_changes;
 void sched_shutdown(void);
 void pica_raster_stop(void);
 void msr_vk_finish_scanout(void);
+int msr_coop_fast_boot(void);
+int msr_coop_boot_pending(void);
+int msr_coop_has_players(void);
+void msr_coop_note_world_map(const u32* pixels);
 
 enum { LCD_HEIGHT = 240, TOP_WIDTH = 400, BOTTOM_WIDTH = 320 };
 static HWND window;
@@ -29,6 +34,7 @@ static SRWLOCK lcd_lock = SRWLOCK_INIT;
 static u32 lcd_pixels[2][TOP_WIDTH * LCD_HEIGHT];
 static const int lcd_widths[] = {TOP_WIDTH, BOTTOM_WIDTH};
 static int stacked, manual_touch, menu_visible, pause_visible, bottom_kind;
+static int boot_display;
 
 static LONGLONG qpc_hz, next_vblank;
 
@@ -36,6 +42,7 @@ static LONGLONG qpc_hz, next_vblank;
 static void pace_vblank(void) {
     // Finish the queued LCD transfer before sleeping so GPU work counts toward this frame's budget.
     msr_vk_finish_scanout();
+    if (msr_coop_fast_boot()) return;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     LONGLONG period = qpc_hz * 16715 / 1000000;
@@ -86,11 +93,28 @@ static void update_bottom_view(void) {
 }
 
 static void show_lcd(int screen, u32 address, u32 stride, u32 format) {
+    // Fast-forward still scans out the clear color on frames where the game skipped its draws.
+    // Keep those frames out of GDI and switch only after normal rendering has resumed.
+    if (msr_coop_boot_pending()) {
+        if (screen == 1) {
+            AcquireSRWLockExclusive(&lcd_lock);
+            if (pica_copy_screen_bgrx(lcd_pixels[1], 1, address, stride, format))
+                msr_coop_note_world_map(lcd_pixels[1]);
+            ReleaseSRWLockExclusive(&lcd_lock);
+        }
+        return;
+    }
+    static unsigned boot_frames;
     AcquireSRWLockExclusive(&lcd_lock);
     int copied = pica_copy_screen_bgrx(lcd_pixels[screen], screen, address, stride, format);
     if (copied && screen == 1) update_bottom_view();
+    if (boot_display && copied) {
+        if (screen == 0) boot_frames++;
+        if (bottom_kind == BK_HUD || menu_visible || pause_visible || boot_frames >= 120) boot_display = 0;
+    }
+    int show = copied && !boot_display;
     ReleaseSRWLockExclusive(&lcd_lock);
-    if (copied) InvalidateRect(window, NULL, FALSE);
+    if (show) InvalidateRect(window, NULL, FALSE);
 }
 
 static void draw_lcd(HDC dc, const RECT* dest, int screen, int x, int y, int width, int height) {
@@ -133,9 +157,16 @@ static void draw_client(HWND hwnd, HDC dc) {
     SetStretchBltMode(dc, COLORONCOLOR);
     RECT lcd[2];
     AcquireSRWLockShared(&lcd_lock);
-    display_rects(hwnd, lcd);
-    for (int i = 0; i < 2; i++) draw_lcd(dc, &lcd[i], i, 0, 0, lcd_widths[i], LCD_HEIGHT);
-    if (!stacked && bottom_kind == BK_HUD && !IsRectEmpty(&lcd[0])) draw_course_hud(dc, &lcd[0]);
+    if (boot_display) {
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(230, 230, 230));
+        SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+        DrawTextW(dc, L"Loading World 1-1…", -1, &client, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    } else {
+        display_rects(hwnd, lcd);
+        for (int i = 0; i < 2; i++) draw_lcd(dc, &lcd[i], i, 0, 0, lcd_widths[i], LCD_HEIGHT);
+        if (!stacked && bottom_kind == BK_HUD && !IsRectEmpty(&lcd[0])) draw_course_hud(dc, &lcd[0]);
+    }
     ReleaseSRWLockShared(&lcd_lock);
 }
 
@@ -150,8 +181,8 @@ static void set_manual_touch(int active) {
 }
 
 static void poll_input(void) {
-    static const int keys[] = {'K', 'J', VK_BACK, VK_RETURN, VK_RIGHT, VK_LEFT, VK_UP, VK_DOWN,
-                               'E', 'Q', 'I', 'U'};
+    static const int keys[] = {'K', 'M', VK_BACK, VK_RETURN, VK_RIGHT, VK_LEFT, VK_UP, VK_DOWN,
+                               'E', 'Q', 'I', 'N'};
     static const WORD pad_buttons[] = {
         XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_START,
         XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_UP,
@@ -160,6 +191,7 @@ static void poll_input(void) {
     };
     msr_buttons = 0;
     msr_circle_x = msr_circle_y = 0;
+    msr_luigi_circle_x = msr_luigi_circle_y = 0;
     msr_touch_down = 0;
     if (GetForegroundWindow() != window) { set_manual_touch(0); return; }
 
@@ -167,8 +199,19 @@ static void poll_input(void) {
     for (DWORD i = 0; i < XUSER_MAX_COUNT; i++)
         if (XInputGetState(i, &pad) == ERROR_SUCCESS) break;
     set_manual_touch(key_down(VK_TAB) || (pad.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB));
-    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++)
-        if (key_down(keys[i]) || (pad.Gamepad.wButtons & pad_buttons[i])) msr_buttons |= 1u << i;
+    int coop = msr_coop_has_players();
+    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        int luigi_key = coop && i >= 4 && i <= 7;
+        if ((!luigi_key && key_down(keys[i])) || (pad.Gamepad.wButtons & pad_buttons[i])) msr_buttons |= 1u << i;
+    }
+
+    if (coop) {
+        int x = key_down(VK_RIGHT) - key_down(VK_LEFT);
+        int y = key_down(VK_UP) - key_down(VK_DOWN);
+        int length = x && y ? 110 : 156;
+        msr_luigi_circle_x = (s16)(x * length);
+        msr_luigi_circle_y = (s16)(y * length);
+    }
 
     int x = key_down('D') - key_down('A'), y = key_down('W') - key_down('S');
     if (x || y) {
@@ -306,6 +349,7 @@ int msr_win_run(const char* data, const char* output, int (*run)(const char*, co
     msr_accel[1] = 512;
     msr_hid_poll_hook = poll_input;
     msr_lcd_hook = show_lcd;
+    boot_display = msr_coop_boot_pending();
     ShowWindow(window, SW_SHOW);
 
     Game game = {data, output, run};

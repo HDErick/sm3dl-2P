@@ -409,6 +409,10 @@ static void probe_script(void) {
     double now = sched_now_ns() / 1e9;
     u32 b = 0;
     s16 cx = 0, cy = 0;
+#ifdef _WIN32
+    extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
+    s16 lx = 0, ly = 0;
+#endif
     float rsx = 0, rsy = 0;
     int touch = 0;
     char buf[2048];
@@ -427,6 +431,12 @@ static void probe_script(void) {
             if (!strcmp(name, "CLEFT")) cx = -150;
             if (!strcmp(name, "CUP")) cy = 150;
             if (!strcmp(name, "CDOWN")) cy = -150;
+#ifdef _WIN32
+            if (!strcmp(name, "LRIGHT")) lx = 156;
+            if (!strcmp(name, "LLEFT")) lx = -156;
+            if (!strcmp(name, "LUP")) ly = 156;
+            if (!strcmp(name, "LDOWN")) ly = -156;
+#endif
             if (!strcmp(name, "TOUCHITEM")) { msr_touch_down = 1; msr_touch_x = 160; msr_touch_y = 125; touch = 1; }   // the item box
             if (!strcmp(name, "RSLEFT")) rsx = -1.f;   // the right stick camera (Switch only otherwise)
             if (!strcmp(name, "RSRIGHT")) rsx = 1.f;
@@ -436,6 +446,10 @@ static void probe_script(void) {
     }
     msr_circle_x = cx;
     msr_circle_y = cy;
+#ifdef _WIN32
+    msr_luigi_circle_x = lx && ly ? lx * 110 / 156 : lx;
+    msr_luigi_circle_y = lx && ly ? ly * 110 / 156 : ly;
+#endif
     msr_cam_stick = rsx;
     { extern volatile float msr_cam_stick_y; msr_cam_stick_y = rsy; }
     if (getenv("MSR_CAM")) msr_cam_mode = atoi(getenv("MSR_CAM"));
@@ -491,6 +505,9 @@ static void hid_frame(void) {
     if (msr_hid_poll_hook) msr_hid_poll_hook();
 #endif
     probe_script();
+#ifdef MSR_WINDOWS_FRONTEND
+    { extern void msr_coop_poll_input(void); msr_coop_poll_input(); }
+#endif
     hid_update();
 }
 

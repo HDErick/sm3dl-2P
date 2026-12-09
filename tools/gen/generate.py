@@ -184,6 +184,35 @@ PATCH_EXPECT = {0x101D48: 'ldr'}
 # Lines run before an instruction (which is still translated after them): address -> (expected
 # mnemonic, C lines).
 PRE_PATCHES = {
+    # 2P debug build: after the normal course creates and registers its player. r4 is the actor,
+    # r8 is the course allocator and sp+0x38 / sp+0x5c hold the player spawn and resource parameters.
+    0x12355C: ('nop', ['#ifdef _WIN32', '{ extern void msr_coop_create(Cpu*, u32, u32, u32, u32, u32);',
+                         '  SYNC_OUT; msr_coop_create(c, r4, rd32(r4 + 0x84u), r8, r13 + 0x38u, r13 + 0x5cu); }', '#endif']),
+    0x270B00: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_spawn_position(u32); msr_coop_spawn_position(r13); }', '#endif']),
+    0x1E7530: ('stm', ['#ifdef _WIN32', '{ extern u32 msr_coop_model_capacity(u32); r5 = msr_coop_model_capacity(r5); }', '#endif']),
+    # r4 is the player's input object. Substitute Luigi's Circle Pad before it is transformed.
+    0x13381C: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_player_stick(u32, u32*, u32*); msr_coop_player_stick(r4, &r0, &r1); }', '#endif']),
+    # TreeA owns two adjacent climb states in co-op. Construct, start and step the second one
+    # alongside the original, then run its transform update in TreeA's movement callback.
+    0x2F9F64: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_size(u32); r0 = msr_coop_tree_size(r0); }', '#endif']),
+    0x2F9F78: ('str', ['#ifdef _WIN32', '{ extern void msr_coop_tree_construct(Cpu*, u32, u32); SYNC_OUT; msr_coop_tree_construct(c, r0, r4); }', '#endif']),
+    0x2F9DC4: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_tree_start(Cpu*, u32); SYNC_OUT; msr_coop_tree_start(c, rd32(r4 + 0x60u)); }', '#endif']),
+    0x2F9E90: ('blx', ['#ifdef _WIN32', '{ extern void msr_coop_tree_update(Cpu*, u32); SYNC_OUT; msr_coop_tree_update(c, r0); }', '#endif']),
+    0x177B64: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_tree_position(Cpu*, u32); SYNC_OUT; msr_coop_tree_position(c, r4); }', '#endif']),
+    0x250F20: ('ands', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_directions(Cpu*, u32); r0 = msr_coop_tree_directions(c, r0); }', '#endif']),
+    # TreeA forwards sensor messages to its climb state. r2 is the sender's hit sensor.
+    0x2F95C0: ('bl', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_slot(u32, u32); r0 = msr_coop_tree_slot(r0, r7); }', '#endif']),
+    0x2F9668: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_slot(u32, u32); r0 = msr_coop_tree_slot(r0, r7); }', '#endif']),
+    0x177238: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_tree_reject(u32, u32, u32);',
+                         '  if (msr_coop_tree_reject(r0, r1, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    # TreeA's contact-speed check gets the active player. Use the sender saved in r7 instead.
+    0x2F95A4: ('vldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32); r0 = msr_coop_tree_player(r0, r7); }', '#endif']),
+    # The general climb helpers get player one. Only substitute the contact actor for the
+    # calls from TreeA: the grab uses the sensor in r6 and the readiness check keeps it in r5.
+    0x2786B4: ('ldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32);',
+                        '  if (rd32(r13 + 12u) == 0x1772a0u) r0 = msr_coop_tree_player(r0, r6); }', '#endif']),
+    0x2786F4: ('ldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32);',
+                        '  if (rd32(r13 + 4u) == 0x177274u) r0 = msr_coop_tree_player(r0, r5); }', '#endif']),
     # The game's Mii setup: without the system Mii Data archive (sys_0004009B00010202.romfs, from
     # the user's own 3DS) its resource parser reads an unfilled buffer and crashes. Returning 2 (the
     # function's own "cannot" result, as for null arguments) makes the caller at 0x1EBF60 carry on

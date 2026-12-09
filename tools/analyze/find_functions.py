@@ -311,6 +311,8 @@ class Finder:
 
     def run(self):
         self.add(TEXT, False, 'entry')
+        # TreeA's movement routine falls through to this climb-state position update.
+        self.add(0x177B70, False, 'entry')
         self.descend(self.ctor_words())
         self.descend(self.data_words())
         print('descent done: %d functions' % len(self.prog.entries), flush=True)
