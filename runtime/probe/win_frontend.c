@@ -25,6 +25,7 @@ void pica_raster_stop(void);
 void msr_vk_finish_scanout(void);
 int msr_coop_fast_boot(void);
 int msr_coop_boot_pending(void);
+void msr_coop_top_frame(const u32* bgrx, int screen);
 int msr_coop_has_players(void);
 void msr_coop_note_world_map(const u32* pixels);
 
@@ -163,6 +164,7 @@ static void show_lcd(int screen, u32 address, u32 stride, u32 format) {
     AcquireSRWLockExclusive(&lcd_lock);
     int copied = pica_copy_screen_bgrx(lcd_pixels[screen], screen, address, stride, format);
     if (copied && screen == 1) update_bottom_view();
+    if (copied) msr_coop_top_frame(lcd_pixels[screen], screen);
     if (boot_display && copied) {
         if (screen == 0) boot_frames++;
         if (bottom_kind == BK_HUD || menu_visible || pause_visible || boot_frames >= 120) boot_display = 0;

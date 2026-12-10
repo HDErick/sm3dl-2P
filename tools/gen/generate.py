@@ -232,6 +232,14 @@ PRE_PATCHES = {
     # 2P: the scene resource heap (0x24F33C) takes its size from the scene's settings, 8 MB by
     # default. Some scenes (world maps) ask for less and have no room left for Luigi's models.
     0x24F438: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_scene_heap(u32); r1 = msr_coop_scene_heap(r1); }', '#endif']),
+    # 2P: the scene's player one (getter 0x189158 returns [0x28E680()]+0x5C), as each caller gets
+    # it ([sp+4] is the caller's return address; through 0x27A5C4, player one's position, [sp+12]
+    # is who asked for it): the camera's reads get the player in the lead.
+    0x189168: ('pop', ['#ifdef _WIN32', '{ extern u32 msr_coop_player_one(Cpu*, u32, u32); r0 = msr_coop_player_one(c, r0, r13); }', '#endif']),
+    # diag: a position found inside a DeathArea (0x26D264 returning, r4 the position)
+    0x26D28C: ('pop', ['#ifdef _WIN32', '{ extern void msr_coop_death_area(u32, u32, u32); msr_coop_death_area(r0, r4, rd32(r13 + 12u)); }', '#endif']),
+    # diag: the player placement call (0x2698A4, r0 the action controller), with its callers
+    0x2698A4: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_note_place(u32, u32, u32); msr_coop_note_place(r0, r14, r13); }', '#endif']),
     # A frame heap allocation that does not fit (0x2F3194, before calling the heap's failure
     # handler, which Breaks): name the heap, the size and the room left in the receipt.
     0x2F32C0: ('cmp', ['#ifdef _WIN32', '{ extern void msr_heap_full(u32, u32); msr_heap_full(r6, r7); }', '#endif']),
@@ -308,7 +316,8 @@ PRE_PATCHES = {
     # (F_002776xx): s0 the angle it turns toward, from the D-pad, +-30 degrees; the camera eases to it
     # and is turned about the player by it) gets the port's own angle added (os/hle_hid_gsp.c
     # msr_cam_target); the camera's reset (F_00140558) starts it over.
-    0x140408: ('push', ['{ extern void msr_course_frame(Cpu*); extern void msr_cam_pitch(u32); SYNC_OUT; msr_course_frame(c); msr_cam_pitch(r1); }']),
+    0x140408: ('push', ['{ extern void msr_course_frame(Cpu*); extern void msr_cam_pitch(u32); SYNC_OUT; msr_course_frame(c); msr_cam_pitch(r1); }',
+                        '#ifdef _WIN32', '{ extern void msr_coop_camera_frame(u32); msr_coop_camera_frame(r1); }', '#endif']),
     # the item box HUD just made (F_00158A00: r5, its vtable stored): the item box cheat refills it
     0x158A38: ('str', ['{ extern u32 msr_item_hud; msr_item_hud = r5; }']),
     0x140460: ('vcmp.f32', ['{ extern u32 msr_cam_target(u32); c->vfp.s[0] = msr_cam_target(c->vfp.s[0]); }']),

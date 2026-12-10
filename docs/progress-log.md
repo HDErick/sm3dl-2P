@@ -5,6 +5,135 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-10 (night): Windows co-op: shared lives, revival, restart
+
+- Asked (user): shared lives; a player who dies while the other is alive comes back beside them
+  after 10 s with no "Too Bad"; both dead plays the usual sequence; the camera goes to the living
+  player. Lives are the counter on the bottom screen.
+- Death test: the scene decides "player one died" through the player's +0x98 interface: slot 0x04
+  (0x32B6AC, a count past 90) or slot 0x10 (0x26EAD0, whose code runs on into 0x26EAE4: is the
+  current state a kind of type 0x3F3798 or of the pit death type 0x3F3700). The scene state that
+  starts the miss is 0x3F1050 (set at 0x12413C, in the play state 0x123FEC). Pit deaths are state
+  vtable 0x3CD8C8 and Goomba deaths 0x3CFBC4; the query covers both, for both players. It is asked
+  only when a player's state object changes (the getter is hot); the getter hook now gets the CPU.
+- Down, not out: while one player is dead and the other is not, the player-one getter hands every
+  caller the living player, checked in the getter itself because the scene looks in the very frame
+  of the death (the first try, per frame from the stick hook, was too late: the miss started).
+- Revival: the player's state machine is [+0x98]+8; its +0 points at the current state's own part
+  (state object +0xC), +4 at the next one. Writing the standing state (vtable 0x3CC450, recorded
+  per player) +0xC to +4 makes the player change over on its next step; then the player is put
+  beside the other one (0x2698A4). Seen: fall, land, stand. The nerve keeper setter 0x1BEE5C is a
+  different machine (the player's states have no end method at slot 1: the first try crashed).
+- Lives: the bottom screen showed x4 and x3 after a miss. Byte scans (4 to 3, two death runs
+  against a run without one) and pokes in groups, read back from the bottom screen, found the
+  counter; a debug-build watch on it found the game's own "lose a life", 0x138C38 (game data
+  0x25BB48(0x2913C4()) +0x3E, s16, 0 to 1110; 0x138C7C adds). The display rereads it when its
+  layout (scene layout 9, +0x14) is set to state 0x3F17EC, which 0x136810 does after a 1-up. A
+  death with the partner up calls both; with both down the miss sequence takes the life.
+- Restart: after the miss the course is made again, the player constructor hook (0x12355C) runs
+  again with the same player address, and Luigi's old memory is reused by other objects (the
+  camera then read garbage through him: crash at 0x2CFBB4). A repeat of the hook is now a new
+  course run (COURSE_ID: scene changes and runs), so Luigi is made again and the co-op state
+  (camera, deaths, note blocks, moves) starts over. Deaths count only once both players have
+  been seen standing in the run.
+- Test switches: MSR_COOP_SHOT also saves the bottom screen (coop_NNN_bottom.png).
+- Evidence (World 1-1, test save, MSR_COOP_GOTO into the pit's DeathArea at 7400 -1500 -3575):
+  Mario down at 82.04 s, camera on Luigi, no "Too Bad", Mario back beside Luigi at 92.07 s; Luigi
+  down then Mario down: miss, course made again at 87.75 s with both, Luigi down again at 95.04 s
+  and back at 105.07 s; both hit by the Goomba near 50 -900 -6600 (state 0x3CFBC4): miss and
+  restart. Bottom screen: x4, x3 (one down), x2 (the other down); x4, x3, x2 with a miss after.
+- Revived as Super Mario (user: a player revived after an enemy death came back dying again).
+  Seen: revived at 94.67 s, back in state 0x3CFBC4 at 94.71 s, a second life lost. A debug watch
+  on the state machine's next state found the transition list 0x18144C: its condition 0x2D2ACC
+  asks 0x32B6E8, the byte +0x10 of an object of vtable 0x3CD9A8 at the player data block
+  ([actor+0x74]) +0x1B4, which 0x182358 sets when a hit finds the form 1 (small); nothing clears
+  it. The form is the block's +0x194 (0 big, 1 small), with +0x198, in the object of vtable
+  0x3D0940 at +0x188 (a watch and dumps: 0 at the start, 1 after the death). The model holder
+  (vtable 0x3CD9BC, Mario +0x538, Luigi +0x524) shows it; its slot 0, 0x182704, changes over to
+  the form r1 points at. The revival now sets both form words to 0, clears the byte, and calls
+  0x182704 if the model is not the big one. Evidence: Goomba death at 84.61 s, back at 94.67 s,
+  fall, land, stand, big on the top screen at 97 s and 103 s, no second death; the pit revival
+  unchanged (back at 92.07 s, standing at 93.40 s).
+- Not yet tested: lava and crush deaths (the query should cover them), game over at 0 lives,
+  Luigi as player one, a hit on a revived player (he should only shrink).
+
+## 2026-12-10 (evening): Windows co-op: player two is the other brother; death research
+
+- Asked (user): player two should be Mario when Luigi is player one (picked on the world map);
+  shared lives, with a dead player brought back beside the living one after 10 s and the usual
+  "Too Bad" only when both are down, and the camera on the living player.
+- Found: the course player's config comes from "the player is Luigi" (0x277CE4: [holder]+0x3A
+  clear and 0x326E48): 0x2605F8 picks the model table (Luigi 0x3B9534, Mario 0x3B94C4) and
+  0x260618 the voice object (Luigi 0x42F2C0, Mario 0x3F1C80, both made by the static
+  constructor at 0x38698C). The animation table (config word 1) is shared.
+- Changed: player two gets the other brother's model table and voice, by player one's config
+  word 0. Receipt lines name the players by character. Not run with Luigi as player one: the
+  test save has not unlocked him, and forcing the choice (at 0x277CE4, or only at the two config
+  choices) crashed at boot, on the world map, or while the course loaded (read of 0000008C),
+  as the game had not prepared Luigi's files.
+- Found (death, World 1-1 death area at 7400,-1550,-3575; trace-only logs added for positive
+  DeathArea checks (0x26D28C), placements (0x2698A4) and each player's state, the nerve read
+  as 0x173F34 reads it through the player's +0x98 interface):
+  - Both players' death-area check succeeds (0x18144C, from the per-player sensor update
+    0x309008), but only player one dies: the scene polls player one's state (the +0x98
+    interface, slots 0x00, 0x0C and 0x30; 0x212B24 and the miss sequence at 0x12295C) and
+    plays "Too Bad" itself. A player two dropped there falls forever.
+  - Player one's own state does not change for the death (it stays in the state it fell in,
+    vtable 0x3CD8C8) until the course restarts (vtable 0x3CC450 at 86.68 s); the restart does
+    not go through the placement call 0x2698A4.
+  - At that restart player two's state becomes null, and player two is gone from the course
+    (msr_coop_create is not called again: same player one, same scene).
+- Not done: shared lives, the 10 s revival, the "Too Bad" only for both, player two's deaths
+  (pits, enemies, lava), and player two after a restart.
+
+## 2026-12-10 (later): Windows co-op: the camera follows the player in the lead
+
+- Asked (user): build the camera that follows the player furthest along.
+- Found (a census of the player-one getter's callers at its return, 0x189168, and swapping them
+  one group at a time, judged from top-screen PNGs with Luigi placed at the far pipe): three
+  reads drive the course camera. 0x2CFBB4 is the camera's target update (player one's position
+  through 0x27A5C4, then the player directly three times). 0x180A08 looks up the "CameraArea" at
+  that position, and 0x159CB4 the "CameraWaveArea". With only the area lookups swapped, the
+  camera took the pipe's top-down shot but still aimed at Mario. With only 0x2CFBB4 swapped, it
+  aimed at Luigi from the wrong area. With both, it was framed on Luigi as with the whole
+  player-one swap.
+- Changed: those reads get the leader; every other system still gets Mario. The lead is taken
+  along the camera's horizontal view direction, from its position and look-at at the course
+  camera step (0x140408), with a 400-unit margin before it changes hands, and it is held during
+  pipe rides. A player more than 1500 units from the leader, or 1200 below, for 0.75 s is put
+  beside the leader on the leader's last still spot (same height for 10 frames), at most once
+  every 3 s. MSR_COOP_CAMERA=mario keeps the old camera.
+- Checked (World 1-1, test save, scripted entry): Luigi placed at the far pipe exit at 82 s.
+  "The camera follows Luigi at 82.04s", then "Mario brought beside Luigi at 818 850 -8575"; the
+  86 s screen shows both at the pipe. Luigi sent back to the start at 98 s: "the camera follows
+  Mario at 98.05s", then "Luigi brought beside Mario at 888 850 -8574"; the 100 s screen shows
+  both. No Break or crash through 108 s.
+- Not checked: a real two-player run through a whole course, Rail, Tower and side-view areas,
+  and other courses.
+
+## 2026-12-10: Windows co-op: what the course camera follows
+
+- Asked (user): does the camera follow a linear path, and could it follow the player furthest
+  along instead of always Mario?
+- Found (a scratch RomFS/NARC/BYML reader over each StageMap archive's CameraParam.byml): course
+  cameras are camera areas, not one path. Across all stages there are 2058 Parallel areas (a
+  fixed angle and distance, following the target inside an optional limit box), 83 FixAllSpot,
+  56 FixAll, 35 Rail, 30 Tower, 24 Follow, 12 ParallelTarget, 11 FixPos, 10 ParallelVersus
+  (the Bowser stages only), 9 Anim, 5 FixPosSpot and 4 DemoTarget. World 1-1 (FirstStage) has
+  30 Parallel areas and one FixAllSpot.
+- Found: the camera follows the scene's player one (the getter 0x189158 reads
+  [0x28E680()]+0x5C) and picks its area from that player's position each frame. Test: World 1-1
+  with the test save, Luigi placed at the far pipe exit (818,850,-8575) at 82 s, and player one
+  set to Luigi at 88 s (new test switch MSR_COOP_CAMTEST). The top screen at 85 s shows Mario at
+  the start; at 95 s it shows Luigi at the pipe, framed by that area's camera.
+- Not done: following the lead player for real. That needs only the camera's read of player one
+  redirected (35 functions call the getter, among them trees, pipes and note blocks), a "furthest"
+  rule (distance along the camera's view direction, with a margin so the camera does not
+  flip-flop), and a catch-up for the player left off-screen.
+- Test tooling (trace only): MSR_COOP_ENTER_W1_1 brings back the scripted World 1-1 entry; its A
+  press is now 0.4 s, wider than a fast-boot frame (12 VBlanks), so it is no longer missed by
+  timing. MSR_COOP_SHOT and MSR_COOP_SHOT_DIR save the top screen as PNGs.
+
 ## 2026-12-09 (late night): Windows co-op: 100% save crash; start on the world map
 
 - Seen (user): Play-W1-1-2P.cmd stopped right after boot once it used their solo save (100%
