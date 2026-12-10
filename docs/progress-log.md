@@ -5,6 +5,44 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-10 (evening): Windows co-op: power-ups split from one block; both brothers in castle and airship intros
+
+- Asked (user): power-ups from a block should come from the same place and split in the air;
+  castle and airship intros should show both players (Luigi beside Mario in castles, behind him
+  on airships, following Mario's scripted movement).
+- Power-ups: the second power-up is no longer moved beside the first when it appears. Every
+  item's appear goes through 0x2805B0 (pre-patch: r0 the item), which tells which items the block
+  gave. From 0.15 s after the second one appears, the two are moved apart over 0.35 s (eased), 80
+  units each, across the camera's horizontal view, from where the game puts them.
+- Intros: a castle's or airship's start event plays a demo stage whose player is a model of its
+  own, DemoPlayer (0x94 bytes, vtable 0x3CA050, built by 0x15ADEC from the demo setup 0x194C84),
+  not the course's player. Its init 0x15A9D0 reads the action names into +4 (count +8), sets the
+  placement matrix at +0xC and builds the model (+0x3C, 0x161C2C) from the brother's resource
+  tables (0x2605F8, 0x260618, both asking 0x277CE4). The demo then calls slot 0 (0x15AD34: the
+  model to the matrix), slot 2 (0x15A86C: an action) and slot 1 (0x15AD00: appear, as the course
+  starts). In co-op, for the actions DemoCourseStartFortress and DemoCourseStartCastleBig (castles)
+  and DemoCourseStartShip (every airship, from the demo stages' StageData), a second DemoPlayer is
+  made: a copy of the first taken before its init (allocated with 0x2932A8), inited with 0x277CE4
+  answering the other brother (pre-patch at 0x277CE4), and given every call the first gets, its
+  matrix moved 85 units along the first player's x axis (castles) or 130 back along his facing
+  (airships). The walk, the jump into the airship's cannon and the hiding all come from the
+  actions, so player two follows player one's movement.
+- The co-op camera framed both players during the airship intro too and pulled its camera into
+  the ground (the shots were brown). It now leaves the camera alone while a start intro plays
+  (DemoCourseStart..., from the init to slot 1, at most 30 s). A course also makes a
+  DemoGameOver demo player that waits unused; it does not count.
+- Evidence: the block on World 1-1 (both players placed by it, A at 86 s): "second power-up from
+  the block at 86.25s", shots at 87 s (one leaf rising from the block, the second moving off) and
+  88 s (the two landing apart). World swaps "1 7" (KoopaFirstStage) and "5 7" ("castle intro with
+  both brothers"): Luigi beside Mario at the gate, both run through it before the doors close.
+  "2 7" (BattleShipKillerStage) and "6 7" ("airship intro with both brothers"): Luigi behind Mario
+  by the cannon, Mario jumps in with Luigi right behind, the course starts with both on the deck;
+  with the co-op camera the intro had been ground until 82 s, now it shows the cannon, Toad and
+  the airship. World 1-1 runs as before (its only demo player is DemoGameOver; camera framing
+  both at 88 s). World swaps "8 7" and "9 7" stop with a Break (lr 0x2F17BC) at 72 s, during
+  the course load and before any demo player is made; a World 8 course ("8 0") loads. Not looked
+  into.
+
 ## 2026-12-10 (afternoon): Windows co-op: tightropes for player two; a downed player's star
 
 - Asked (user): with a Super Star, Luigi falling into a pit kept the star music playing; player

@@ -292,8 +292,10 @@ static int all_down(void);
 
 static int leader_frame(u32 cam);
 
+static int demo_playing(void);
+
 void msr_coop_camera_frame(u32 cam) {
-    if (!test_enabled() || !camera_follows_leader()) return;
+    if (!test_enabled() || !camera_follows_leader() || demo_playing()) return;   // an intro has its own
     int both = leader_frame(cam);
     if (camera_mode() == 2) frame_both(cam, both);
 }
@@ -706,29 +708,36 @@ u32 msr_coop_lives_icon(u32 head) {
     return test_enabled() && (head == 'S' || head == 'T') ? ' ' : head;
 }
 
-// Power-up blocks: in co-op a block's power-up comes out twice, the second a moment later and
-// to the side (across the camera's view), so the brothers get one each. Two paths make a block's
-// item appear, both from the block's position plus a small vector on the stack:
+// Power-up blocks: in co-op a block's power-up comes out twice, the second a moment later from
+// the same place, and once it is rising the two move apart across the camera's view, so the
+// brothers get one each. Two paths make a block's item appear:
 // - the question block's item part (0x146B68, r0 the part: +0xC the block, +0x10 the item type,
-//   0x2D0578 the item by type; the vector at the stack's +0x20 when 0x146BB8 runs);
-// - the item holder of item bricks and roulette blocks (0x186D68, vtable 0x3CDF2C; the vector at
-//   the stack's +0x18 when 0x186DDC runs).
+//   0x2D0578 the item by type);
+// - the item holder of item bricks and roulette blocks (0x186D68, vtable 0x3CDF2C).
 // The game's own call is noted; on the game thread, after the delay, the same function runs again
-// with the same arguments, the vector moved. Coins, 1-Ups and poison mushrooms come out once.
+// with the same arguments. Every item's appear (0x2805B0) tells the two items apart for the split.
+// Coins, 1-Ups and poison mushrooms come out once.
 enum { ITEM_PART_APPEAR = 0x146B68, ITEM_HOLDER_VT = 0x3CDF2C, ITEM_HOLDER_APPEAR = 0x186D68,
        ITEM_FIRST_POWER = 0x0D, ITEM_LAST_POWER = 0x17 };   // KinokoSuper .. SuperStar (0x277F00's names)
-#define SECOND_ITEM_DELAY_NS 350000000ull
-#define SECOND_ITEM_SIDE 160.0f
+#define SECOND_ITEM_DELAY_NS 200000000ull
+#define SPLIT_START_NS 150000000ull       // after the second item appears
+#define SPLIT_LENGTH_NS 350000000ull
+#define SPLIT_SIDE 80.0f                  // each item, across the camera's view
 static u32 second_fn, second_a0, second_a1, second_type;
 static u64 second_due;
 static unsigned second_scene;
-static int second_running;
+static int second_running, first_pending;
+static u32 split_item[2];                 // the block's item, then the second one
+static float split_done[2], split_dir[2];
+static u64 split_from;
 
 static void second_item_note(u32 fn, u32 a0, u32 a1, u32 type) {
     if (second_running || !test_enabled() || !msr_coop_has_players()) return;
     second_fn = fn; second_a0 = a0; second_a1 = a1; second_type = type;
     second_due = sched_now_ns() + SECOND_ITEM_DELAY_NS;
     second_scene = COURSE_ID;
+    first_pending = 1;
+    split_item[0] = split_item[1] = 0;
 }
 
 void msr_coop_item_part(u32 part, u32 arg) {   // 0x146B68
@@ -741,16 +750,46 @@ void msr_coop_item_appear(u32 holder) {   // 0x186D68
     if (in_heap(holder) && rd32(holder) == ITEM_HOLDER_VT) second_item_note(ITEM_HOLDER_APPEAR, holder, 0, ~0u);
 }
 
-void msr_coop_item_offset(u32 vector) {   // 0x146BB8, 0x186DDC: during the second appear only
-    if (!second_running) return;
-    float v[3];
-    memcpy(v, g_mem + vector, 12);
-    v[0] -= view_z * SECOND_ITEM_SIDE;   // the camera's right, on the ground
-    v[2] += view_x * SECOND_ITEM_SIDE;
-    memcpy(g_mem + vector, v, 12);
+void msr_coop_item_spawned(u32 item) {   // 0x2805B0, every item's appear
+    if (!in_heap(item)) return;
+    if (second_running) {
+        split_item[1] = item;
+        split_done[0] = split_done[1] = 0;
+        split_from = sched_now_ns() + SPLIT_START_NS;
+        split_dir[0] = -view_z;   // the camera's right, on the ground
+        split_dir[1] = view_x;
+    } else if (first_pending) {
+        split_item[0] = item;
+        first_pending = 0;
+    }
+}
+
+// Moves the two items apart: each by its share of SPLIT_SIDE so far (eased), less what it has
+// been moved already, so it does not matter how often this runs in a frame.
+static void items_split(void) {
+    if (!split_item[1]) return;
+    u64 now = sched_now_ns();
+    if (now < split_from) return;
+    float t = (float)(now - split_from) / SPLIT_LENGTH_NS;
+    if (t > 1) t = 1;
+    float eased = t * t * (3 - 2 * t);
+    for (int i = 0; i < 2; i++) {
+        u32 item = split_item[i], pose = in_heap(item) ? rd32(item + 0x14) : 0;
+        if (!in_heap(pose)) continue;
+        float target = (i ? SPLIT_SIDE : -SPLIT_SIDE) * eased, step = target - split_done[i], p[3];
+        memcpy(p, g_mem + pose + 4, 12);
+        p[0] += split_dir[0] * step;
+        p[2] += split_dir[1] * step;
+        memcpy(g_mem + pose + 4, p, 12);
+        split_done[i] = target;
+    }
+    if (t >= 1) split_item[0] = split_item[1] = 0;
 }
 
 static void items_frame(Cpu* cpu) {
+    if (second_scene != COURSE_ID) split_item[0] = split_item[1] = 0;
+    items_split();
+    first_pending = 0;   // the block's own item appears in the call that noted it
     if (!second_fn) return;
     int still = second_scene == COURSE_ID && in_heap(second_a0) &&
                 (second_fn == ITEM_HOLDER_APPEAR ? rd32(second_a0) == ITEM_HOLDER_VT : rd32(second_a0 + 0x10) == second_type);
@@ -767,7 +806,7 @@ static void items_frame(Cpu* cpu) {
     msr_call_indirect(cpu, fn);
     second_running = 0;
     *cpu = saved;
-    msr_receipt("2P: second power-up from the block at %.2fs", sched_now_ns() / 1e9);
+    msr_receipt("2P: second power-up from the block at %.2fs (items %08X %08X)", sched_now_ns() / 1e9, split_item[0], split_item[1]);
 }
 
 static int camera_read(u32 caller) {
@@ -931,6 +970,111 @@ u32 msr_coop_rope_toucher(u32 player_one, u32 caller, u32 r7, u32 r4) {
     u32 sender = caller == ROPE_LANDING_CHECK_RETURN ? r7 : caller == ROPE_BIND_RETURN && in_heap(r4) ? rd32(r4 + ROPE_SENDER) : 0;
     u32 actor = sender && test_enabled() ? tree_contact_player(sender) : 0;
     return actor ? actor : player_one;
+}
+
+// Course intros. A castle's or airship's start event plays a demo stage whose player is a model
+// of its own: DemoPlayer (0x94 bytes, vtable 0x3CA050). Its init (0x15A9D0, r1/r2 the demo's
+// placement) reads the five action names into +4 (count +8), sets the placement matrix at +0xC
+// (3x4, rows) and builds the model (+0x3C) from the brother's resource tables (0x2605F8 and
+// 0x260618 ask 0x277CE4). The demo then calls slot 0 (0x15AD34: the model to the matrix) each
+// frame, slot 2 (0x15A86C, r1 the action) for each action and slot 1 (0x15AD00: appear).
+// In co-op, a castle intro (DemoCourseStartFortress, DemoCourseStartCastleBig) or an airship intro
+// (DemoCourseStartShip, every airship's) gets a second DemoPlayer, a copy of the first made before
+// its init and inited with 0x277CE4 answering for the other brother. It gets every call the first one gets, its matrix moved
+// beside the first player (castles) or behind him (airships). While a course's start intro plays
+// (a demo player whose first action is DemoCourseStart..., from its init to its appear call, slot
+// 1, as the course starts; at most INTRO_MAX_NS) the co-op camera leaves the demo's camera alone:
+// framing both players pulled the airship intro's camera into the ground. A course makes other
+// demo players as it loads (DemoGameOver) that wait unused.
+enum { DEMO_PLAYER_VT = 0x3CA050, DEMO_PLAYER_SIZE = 0x94, DEMO_INIT = 0x15A9D0, GAME_NEW = 0x2932A8 };
+#define DEMO_BESIDE 85.0f
+#define DEMO_BEHIND 130.0f
+int msr_coop_brother_override = -1;
+static u32 demo_one, demo_two;
+static unsigned demo_scene;
+static int demo_kind, demo_busy;   // 1 a castle, 2 an airship
+#define INTRO_MAX_NS 30000000000ull
+static u32 demo_active;
+static unsigned demo_active_scene;
+static u64 demo_active_since;
+
+static int demo_playing(void) {
+    return demo_active && demo_active_scene == msr_scene_changes && sched_now_ns() - demo_active_since < INTRO_MAX_NS;
+}
+
+static u32 demo_guest_call(Cpu* cpu, u32 fn, u32 self, u32 arg1, int set_arg1) {
+    Cpu saved = *cpu;
+    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+    cpu->r[14] = 0;
+    cpu->r[0] = self;
+    if (set_arg1) cpu->r[1] = arg1;
+    demo_busy = 1;
+    msr_call_indirect(cpu, fn);
+    demo_busy = 0;
+    u32 result = cpu->r[0];
+    *cpu = saved;
+    return result;
+}
+
+static int demo_first_action(u32 dp, const char* name) {
+    u32 list = rd32(dp + 4);
+    if (!in_heap(list) || (int)rd32(dp + 8) < 1) return 0;
+    u32 text = rd32(list);
+    if (text < 0x100000u || text > 0x17fffe00u) return 0;
+    return !strncmp((const char*)(g_mem + text), name, strlen(name));
+}
+
+int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
+    if (!test_enabled() || demo_busy || rd32(dp) != DEMO_PLAYER_VT) return 0;
+    u8 fresh[DEMO_PLAYER_SIZE];
+    memcpy(fresh, g_mem + dp, DEMO_PLAYER_SIZE);
+    demo_guest_call(cpu, DEMO_INIT, dp, 0, 0);
+    if (demo_first_action(dp, "DemoCourseStart")) {
+        demo_active = dp;
+        demo_active_scene = msr_scene_changes;
+        demo_active_since = sched_now_ns();
+    }
+    if (trace_positions) {
+        u32 list = rd32(dp + 4), text = in_heap(list) ? rd32(list) : 0;
+        msr_receipt("2P test: demo player %08X (%.40s) at %.2fs", dp, text >= 0x100000u && text < 0x17fffe00u ? (const char*)(g_mem + text) : "-", sched_now_ns() / 1e9);
+    }
+    int kind = demo_first_action(dp, "DemoCourseStartShip") ? 2 :
+               demo_first_action(dp, "DemoCourseStartFortress") || demo_first_action(dp, "DemoCourseStartCastleBig") ? 1 : 0;
+    if (!kind) return 1;
+    u32 two = demo_guest_call(cpu, GAME_NEW, DEMO_PLAYER_SIZE, 0, 0);
+    if (!in_heap(two)) return 1;
+    memcpy(g_mem + two, fresh, DEMO_PLAYER_SIZE);
+    msr_coop_brother_override = !p1_is_luigi;
+    demo_guest_call(cpu, DEMO_INIT, two, 0, 0);
+    msr_coop_brother_override = -1;
+    demo_one = dp;
+    demo_two = two;
+    demo_kind = kind;
+    demo_scene = msr_scene_changes;
+    msr_receipt("2P: %s intro with both brothers (demo players %08X %08X, models %08X %08X)",
+                kind == 2 ? "airship" : "castle", dp, two, rd32(dp + 0x3C), rd32(two + 0x3C));
+    return 1;
+}
+
+void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
+    if (demo_busy) return;
+    if (dp == demo_active && fn == 0x15AD00u) {
+        demo_active = 0;
+        if (trace_positions) msr_receipt("2P test: demo player %08X appears at %.2fs", dp, sched_now_ns() / 1e9);
+    }
+    if (!demo_two || dp != demo_one) return;
+    if (demo_scene != msr_scene_changes || rd32(demo_two) != DEMO_PLAYER_VT) { demo_two = 0; return; }
+    if (fn == 0x15AD34u) {
+        float m[12];
+        memcpy(m, g_mem + dp + 0xC, sizeof m);
+        if (demo_kind == 1) {          // beside: along the first player's own x axis
+            m[3] += m[0] * DEMO_BESIDE; m[7] += m[4] * DEMO_BESIDE; m[11] += m[8] * DEMO_BESIDE;
+        } else {                       // behind: back along his z axis (the way he faces)
+            m[3] -= m[2] * DEMO_BEHIND; m[7] -= m[6] * DEMO_BEHIND; m[11] -= m[10] * DEMO_BEHIND;
+        }
+        memcpy(g_mem + demo_two + 0xC, m, sizeof m);
+    }
+    demo_guest_call(cpu, fn, demo_two, 0, 0);
 }
 
 void msr_coop_item_collector(u32 sender) {   // 0: the question answered

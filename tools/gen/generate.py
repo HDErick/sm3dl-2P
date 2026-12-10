@@ -245,11 +245,12 @@ PRE_PATCHES = {
     0x323508: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
     0x176FD8: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
     0x176FDC: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
-    # 2P: power-up blocks give a second power-up a moment later, to the side (coop_test.c items_frame).
+    # 2P: power-up blocks give a second power-up a moment later from the same place; the two then
+    # move apart in the air (coop_test.c items_frame). Every item's appear goes through 0x2805B0
+    # (r0 the item), which tells which items those are.
     0x186D68: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_appear(u32); msr_coop_item_appear(r0); }', '#endif']),
-    0x186DDC: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_item_offset(u32); msr_coop_item_offset(r13 + 0x18u); }', '#endif']),
     0x146B68: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_part(u32, u32); msr_coop_item_part(r0, r1); }', '#endif']),
-    0x146BB8: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_item_offset(u32); msr_coop_item_offset(r13 + 0x20u); }', '#endif']),
+    0x2805B0: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_spawned(u32); msr_coop_item_spawned(r0); }', '#endif']),
     # 2P: tightropes (Rope). Every frame the rope's movement (0x26DF00, its vtable +0x1C) puts the
     # point its sensors follow (+0x90; the bind sensor, type 0xC) at the place on the rope nearest
     # player one (0x27A5C4, into 0x2778A8 with the rope's start in r5 and end at +0x6C). A player's
@@ -259,6 +260,15 @@ PRE_PATCHES = {
     # the touching player's instead (the sender's sensor in r7 there, at the rope's +0x110 here).
     0x26DF14: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_rope_player_pos(u32, u32, u32); r0 = msr_coop_rope_player_pos(r0, r5, r4 + 0x6Cu); }', '#endif']),
     0x2D1954: ('bl', ['#ifdef _WIN32', '{ extern u32 msr_coop_rope_toucher(u32, u32, u32, u32); r0 = msr_coop_rope_toucher(r0, rd32(r13 + 4u), r7, r4); }', '#endif']),
+    # 2P: castle and airship intros show both brothers. The demo stage's player is a model of its own
+    # (DemoPlayer, vtable 0x3CA050); a second one for player two is made at its init and given the
+    # same calls (coop_test.c "Course intros"). 0x277CE4 (the brother) answers for the second one
+    # while it loads its model.
+    0x15A9D0: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_demo_init(Cpu*, u32); SYNC_OUT; if (msr_coop_demo_init(c, r0)) { c->pc = r14; return; } }', '#endif']),
+    0x15AD34: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15AD34u); }', '#endif']),
+    0x15A86C: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15A86Cu); }', '#endif']),
+    0x15AD00: ('ldrb', ['#ifdef _WIN32', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15AD00u); }', '#endif']),
+    0x277CE4: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_brother_override; if (msr_coop_brother_override >= 0) { r0 = (u32)msr_coop_brother_override; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     # 2P: separate voices. The sound start-info object for Luigi (0x41E270, vtable 0x3D1894; Mario's
     # is 0x3E2700, which does nothing) sends a player voice to Luigi's bank as it starts (0x3448C8,
     # r1 the sound's request). With it installed for both (coop_test.c voice_frame), it acts only for
