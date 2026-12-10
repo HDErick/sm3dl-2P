@@ -1,4 +1,4 @@
-"""Build a native Windows x64 debug executable from extracted USA Rev 1 game files."""
+"""Build a native Windows x64 executable from extracted USA Rev 1 game files."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -15,7 +15,14 @@ from make_sd import sha256, translate
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = ROOT / 'runtime'
-FLAGS = ['-std=gnu17', '-g1', '-fno-strict-aliasing', '-ffp-contract=off', '-DMSR_TRACE']
+FLAGS = ['-std=gnu17', '-g1', '-fno-strict-aliasing', '-ffp-contract=off']
+# Each profile: (flags for all sources, extra flags for generated game code, for runtime code).
+# The fast profile is for play testing. The debug profile keeps the function-entry trace ring
+# that crash reports print, and compiles game code at -O1 the way the earlier builds did.
+PROFILES = {
+    'fast': (['-march=x86-64-v2', '-mtune=generic'], ['-O2'], ['-O2']),
+    'debug': (['-DMSR_TRACE'], ['-O1'], ['-O2']),
+}
 
 
 def prepare_game(data, work):
@@ -92,18 +99,28 @@ void main() {
     return header
 
 
-def compile_game(cc, generated, work, jobs, sdk):
-    objects_dir = work / 'obj'
+def compile_game(cc, generated, work, jobs, sdk, profile):
+    common, game_flags, runtime_flags = PROFILES[profile]
+    objects_dir = work / ('obj' if profile == 'debug' else 'obj-' + profile)
     objects_dir.mkdir(exist_ok=True)
+    # Rebuild every object when the flags of the profile change.
+    stamp = objects_dir / 'flags.txt'
+    flags_key = ' '.join(FLAGS + common + ['game'] + game_flags + ['runtime'] + runtime_flags)
+    if not stamp.is_file() or stamp.read_text(encoding='ascii') != flags_key:
+        for old in objects_dir.glob('*.o'):
+            old.unlink()
+        stamp.write_text(flags_key, encoding='ascii')
     includes = ['-I' + str(RUNTIME / folder) for folder in ('cpu', 'os', 'gpu')]
     runtime = (ROOT / 'tools' / 'probe_sources.txt').read_text().split()
     runtime += ['os/audio_stretch.c', 'probe/win_frontend.c', 'probe/coop_test.c',
                 'gpu/vsgen.c', 'gpu/vk/win_vulkan.c', 'gpu/vk/specialize.c']
     shader_header = compile_shaders(sdk, work)
     includes += ['-I' + str(sdk / 'Include'), '-I' + str(work)]
-    inputs = [(src, 'gen_' + src.stem, ['-O1', '-w']) for src in sorted(generated.glob('*.c'))]
+    inputs = [(src, 'gen_' + src.stem, [*common, *game_flags, '-w']) for src in sorted(generated.glob('*.c'))]
     inputs += [(RUNTIME / name, 'rt_' + name.replace('/', '_')[:-2],
-                ['-O2', '-DMSR_WINDOWS_FRONTEND']) for name in runtime]
+                [*common, *runtime_flags, '-DMSR_WINDOWS_FRONTEND']) for name in runtime]
+    # Compile the large game units first so they do not finish last on a single worker.
+    inputs.sort(key=lambda item: -item[0].stat().st_size)
     headers_time = max(header.stat().st_mtime_ns for header in RUNTIME.glob('*/*.h'))
     build_time = max(headers_time, Path(cc).stat().st_mtime_ns)
     vk_time = max([shader_header.stat().st_mtime_ns] +
@@ -142,6 +159,8 @@ def main():
     parser.add_argument('--cc', default='gcc', help='Path to x64 MinGW-w64 gcc.exe')
     parser.add_argument('--jobs', type=int, default=min(5, os.cpu_count() or 1))
     parser.add_argument('--vulkan-sdk', type=Path, default=os.getenv('VULKAN_SDK'), help='Vulkan SDK directory')
+    parser.add_argument('--debug', action='store_true',
+                        help='Build with the crash trace ring and -O1 game code instead of the faster default')
     args = parser.parse_args()
     if sys.platform != 'win32':
         parser.error('Run this script with native Windows Python.')
@@ -160,7 +179,8 @@ def main():
     data, work = args.data.resolve(), args.build_dir.resolve()
     try:
         generated = prepare_game(data, work)
-        exe = compile_game(cc, generated, work, args.jobs, args.vulkan_sdk.resolve())
+        exe = compile_game(cc, generated, work, args.jobs, args.vulkan_sdk.resolve(),
+                           'debug' if args.debug else 'fast')
     except subprocess.CalledProcessError as error:
         raise SystemExit(f'Windows build failed with exit code {error.returncode}.') from error
     print(f'Built {exe}\nRun: "{exe}" "{data}" "{work / "play"}"')

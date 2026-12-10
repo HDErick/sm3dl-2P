@@ -317,6 +317,15 @@ void msr_svc(Cpu* c, u32 imm) {
     case 0x39: case 0x3A: r[0] = 0; return;
     case 0x3C:
         msr_receipt("stopped: the game called Break (reason %X)", r[0]);
+        {   // the return addresses on the stack, nearest first: who called Break
+            char text[600];
+            int n = snprintf(text, sizeof text, "Break: lr %08X, stack", r[14]);
+            for (u32 a = r[13] & ~3u; a < r[13] + 0x400 && n < (int)sizeof text - 12; a += 4) {
+                u32 w = rd32(a);
+                if (w >= 0x100000u && w < 0x3A0000u && !(w & 3)) n += snprintf(text + n, sizeof text - n, " %08X", w);
+            }
+            msr_receipt("%s", text);
+        }
         // the memory the registers point at (heap objects and the like), for the log
         for (int k = 0; k < 13; k++) {
             u32 a = r[k] & ~3u;

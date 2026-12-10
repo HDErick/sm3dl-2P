@@ -191,7 +191,8 @@ PRE_PATCHES = {
     0x270B00: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_spawn_position(u32); msr_coop_spawn_position(r13); }', '#endif']),
     0x1E7530: ('stm', ['#ifdef _WIN32', '{ extern u32 msr_coop_model_capacity(u32); r5 = msr_coop_model_capacity(r5); }', '#endif']),
     # r4 is the player's input object. Substitute Luigi's Circle Pad before it is transformed.
-    0x13381C: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_player_stick(u32, u32*, u32*); msr_coop_player_stick(r4, &r0, &r1); }', '#endif']),
+    # It also runs pending 2P moves, which call the game with this thread's registers.
+    0x13381C: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_player_stick(Cpu*, u32, u32*, u32*); SYNC_OUT; msr_coop_player_stick(c, r4, &r0, &r1); }', '#endif']),
     # TreeA owns two adjacent climb states in co-op. Construct, start and step the second one
     # alongside the original, then run its transform update in TreeA's movement callback.
     0x2F9F64: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_size(u32); r0 = msr_coop_tree_size(r0); }', '#endif']),
@@ -207,10 +208,40 @@ PRE_PATCHES = {
                          '  if (msr_coop_tree_reject(r0, r1, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     # TreeA's contact-speed check gets the active player. Use the sender saved in r7 instead.
     0x2F95A4: ('vldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32); r0 = msr_coop_tree_player(r0, r7); }', '#endif']),
-    # The general climb helpers get player one. Only substitute the contact actor for the
-    # calls from TreeA: the grab uses the sensor in r6 and the readiness check keeps it in r5.
-    0x2786B4: ('ldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32);',
-                        '  if (rd32(r13 + 12u) == 0x1772a0u) r0 = msr_coop_tree_player(r0, r6); }', '#endif']),
+    # The general bind helper (0x2786A4) attaches player one's action controller to the object
+    # that sent the message. All 21 callers (trees, note blocks, pipes and others) pass the
+    # sender's hit sensor in r1 (r6 here), so bind the player who touched the object.
+    0x2786B4: ('ldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_bind_player(u32, u32, u32);',
+                        '  r0 = msr_coop_bind_player(r0, r6, rd32(r13 + 12u)); }', '#endif']),
+    # Note blocks (component made at 0x14891C) keep one bound player controller at +0x10.
+    # A second player bound during a bounce overwrote the first, who then stayed frozen. Keep the
+    # first one there and the newcomer in a second slot (coop_test.c), and repeat every call the
+    # bounce state (0x1486C4) makes on the slot for the second slot: launch on the first step and
+    # on a button press (0x1482D0), follow the block (0x2698A4), jump (0x265EDC), release.
+    0x147DDC: ('str', ['#ifdef _WIN32', '{ extern void msr_coop_note_bind_begin(u32); msr_coop_note_bind_begin(r4); }', '#endif']),
+    0x147E0C: ('b', ['#ifdef _WIN32', '{ extern void msr_coop_note_bind_end(u32); msr_coop_note_bind_end(r4); }', '#endif']),
+    0x1487B8: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 0); }', '#endif']),
+    0x14881C: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 1); }', '#endif']),
+    0x148884: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 0); }', '#endif']),
+    0x148898: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 2); }', '#endif']),
+    0x1488B4: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 3); }', '#endif']),
+    # Pipes check that the player asking to enter stands upright on them (0x2F571C) with the
+    # player-one helper 0x27863C. The pipe's message handler keeps the sender's sensor in r6.
+    0x278648: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32);',
+                        '  if (rd32(r13 + 4u) == 0x2f5720u) r0 = msr_coop_tree_player(r0, r6); }', '#endif']),
+    # 2P: the scene resource heap (0x24F33C) takes its size from the scene's settings, 8 MB by
+    # default. Some scenes (world maps) ask for less and have no room left for Luigi's models.
+    0x24F438: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_scene_heap(u32); r1 = msr_coop_scene_heap(r1); }', '#endif']),
+    # A frame heap allocation that does not fit (0x2F3194, before calling the heap's failure
+    # handler, which Breaks): name the heap, the size and the room left in the receipt.
+    0x2F32C0: ('cmp', ['#ifdef _WIN32', '{ extern void msr_heap_full(u32, u32); msr_heap_full(r6, r7); }', '#endif']),
+    # 2P trace: messages to pipes (r1 message, r2 sender's sensor).
+    0x2F5680: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_trace_message(u32, u32, u32); msr_coop_trace_message(r4, r1, r2); }', '#endif']),
+    # 2P trace (MSR_COOP_TRACE): the course's note blocks and pipes, r0 being the new actor
+    # before its constructor (BlockNote 0x31A818, Dokan 0x2F62F8) runs.
+    0x398A5C: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_note_actor(int, u32); msr_coop_note_actor(0, r0); }', '#endif']),
+    0x397FB4: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_note_actor(int, u32); msr_coop_note_actor(1, r0); }', '#endif']),
+    # The readiness check only knows the sender in TreeA's caller, which keeps it in r5.
     0x2786F4: ('ldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32);',
                         '  if (rd32(r13 + 4u) == 0x177274u) r0 = msr_coop_tree_player(r0, r5); }', '#endif']),
     # The game's Mii setup: without the system Mii Data archive (sys_0004009B00010202.romfs, from

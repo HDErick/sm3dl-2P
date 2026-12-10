@@ -5,6 +5,57 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-09 (late night): Windows co-op: 100% save crash; start on the world map
+
+- Seen (user): Play-W1-1-2P.cmd stopped right after boot once it used their solo save (100%
+  completion, Luigi unlocked); solo play with the same save ran fine.
+- Found: the receipt showed "the game called Break" just after Luigi's creation. A new receipt line
+  at the frame-heap allocator's failure path (0x2F32C0) read "heap 168D4BB4 full: 14720 bytes
+  wanted, 6448 free (size 7340032)". Logging large frame-heap creations traced that heap to
+  0x24F33C, which makes "SceneHeapResource" from a per-scene setting (8 MB by default). The world
+  map this save opens on asks for 7 MB, which leaves no room for Luigi's second set of models.
+  The test save boots into a scene with the 8 MB default, which is why the earlier tests passed.
+- Changed: with co-op on, 0x24F438 adds 2 MB to the scene resource heap. Break now also writes
+  the stack's return addresses to the receipt.
+- Changed (user request): co-op no longer presses through the menus into World 1-1. It boots
+  normally, with no fast-forward and no "Loading World 1-1" screen, and Luigi joins on the world
+  map and in each course. MSR_COOP_HOLD now takes several `;`-separated items and works in menus.
+- Checked: a copy of the user's save with scripted A presses reached the world map. Luigi was
+  created beside Mario (9.3 s), with no heap-full line and no Break, through the 30 s limit.
+
+## 2026-12-09 (night): Windows: steady 30 fps; co-op note blocks and pipes
+
+- Seen (user): the Windows build ran slowly in the W1-1 co-op test; a receipt of theirs showed 0.82 to
+  0.96 s of guest time per second in the course.
+- Found (MSR_UNPACED=1, new: no VBlank pacing): the same course runs 1.4 to 2.0 times real time, so
+  the game was not short of speed. Pacing receipt lines (new) showed the cause: the game does a 30 fps
+  frame's work inside one VBlank period (about 40 ms when paced), so every other VBlank came more than
+  a period late and win_frontend.c's pace_vblank reset its clock, dropping up to 2.9 s per 5 s; and
+  Sleep woke up to 16 ms late. Optimizing the code (-O2, no trace ring) changed nothing measurable.
+- Fix (win_frontend.c): late VBlanks are made up instead of dropped (the clock lets go only after 8
+  periods behind, a load); waits on a high-resolution waitable timer and spin the last millisecond;
+  the window paints from its own copy of the screens, not under lcd_lock. Title bar: the game's
+  pictures per second. build_windows.py: -O2 game code by default, --debug for the old flags.
+- Checked (W1-1 co-op, Vulkan, Arc B580): 1.00x in every 5 s line of the course (0.98 to 1.02),
+  "pacing: ... 0 hitches" in every line after the load; the title shows 30 fps.
+- Keys: jump Space (was M), run Shift (was N).
+- Note blocks: the bind helper 0x2786A4 (21 callers: trees, note blocks, pipes, ...) attached player
+  one's action controller (+0x94) whoever touched the object; it now takes the sender's player for
+  every caller. The note block's jump component (made at 0x14891C) keeps one bound controller at
+  +0x10, and a second player bound during a bounce replaced the first, who froze. The first now stays
+  there, the second goes to a slot in coop_test.c, and the bounce state's five calls on the slot
+  (0x1487B8, 0x14881C, 0x148884, 0x148898, 0x1488B4) are repeated for it. Checked (both players
+  placed on the note block at 1250,450,-8450): both bounce together for 20 s; before, Luigi stayed at
+  y 543 while Mario bounced.
+- Pipes: the pipe judged the player asking to enter by player one's orientation (0x27863C called at
+  0x2F571C); now by the sender's. When a pipe binds a player (0x2F5864), the other one is put down
+  beside them once they have come out of the exit pipe and landed (the move goes through the action
+  controller's placement call, vtable slot 2, the one note blocks use). Checked (W1-1 pipe at
+  -8300,100,-2750): Mario enters, Luigi is put down beside him at the exit (818,850,-8575 by
+  748,850,-8575); Luigi enters alone, Mario is put down beside him. A pipe asleep because player one
+  is far away gets no messages from Luigi (shared camera: not reachable in play).
+- Test switches (MSR_COOP_TRACE): MSR_COOP_GOTO and MSR_COOP_HOLD script positions and buttons.
+
 ## 2026-12-08 (end): version 1.0.1; test switches removed; the tested shaders kept
 
 - Version 1.0.1 (main_nx.c, installer): the 12-07/08 fixes (W1-1 bushes, 60 fps shadows, Single

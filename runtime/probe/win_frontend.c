@@ -37,22 +37,58 @@ static int stacked, manual_touch, menu_visible, pause_visible, bottom_kind;
 static int boot_display;
 
 static LONGLONG qpc_hz, next_vblank;
+static HANDLE pace_timer;
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+// Sleep on a high-resolution timer, then spin the last millisecond. Plain Sleep can wake a whole
+// 15.6 ms timer tick late when Windows does not honor timeBeginPeriod.
+static void wait_until(LONGLONG deadline) {
+    const LONGLONG spin = qpc_hz / 1000;
+    for (;;) {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        LONGLONG left = deadline - now.QuadPart;
+        if (left <= 0) return;
+        if (left <= spin) { YieldProcessor(); continue; }
+        LARGE_INTEGER due = {.QuadPart = -((left - spin) * 10000000 / qpc_hz)};
+        if (pace_timer && SetWaitableTimer(pace_timer, &due, 0, NULL, NULL, FALSE))
+            WaitForSingleObject(pace_timer, INFINITE);
+        else Sleep(left - spin > qpc_hz / 500 ? 1 : 0);
+    }
+}
 
 // Keep the probe's guest timers deterministic and pace their VBlanks against Windows time.
+// The game renders at 30 fps and does a frame's work inside one of the two VBlank periods, so a
+// late VBlank is normal: the next one comes at once and the average stays at 59.83 Hz.
+// Only a real hitch (loading) lets go of the lost time, so the game never runs ahead to catch up.
 static void pace_vblank(void) {
     // Finish the queued LCD transfer before sleeping so GPU work counts toward this frame's budget.
     msr_vk_finish_scanout();
     if (msr_coop_fast_boot()) return;
+    // MSR_UNPACED=1 runs as fast as the host allows, for measuring speed headroom.
+    static int unpaced = -1;
+    if (unpaced < 0) unpaced = getenv("MSR_UNPACED") != NULL;
+    if (unpaced) return;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    LONGLONG period = qpc_hz * 16715 / 1000000;
-    if (!next_vblank || now.QuadPart - next_vblank >= period) next_vblank = now.QuadPart;
-    while (now.QuadPart < next_vblank) {
-        DWORD ms = (DWORD)((next_vblank - now.QuadPart) * 1000 / qpc_hz);
-        Sleep(ms > 1 ? ms - 1 : 1);
-        QueryPerformanceCounter(&now);
+    const LONGLONG period = qpc_hz * 16715 / 1000000, max_behind = period * 8;
+    static unsigned frames, resets;
+    static LONGLONG behind_max, dropped;
+    if (next_vblank && now.QuadPart - next_vblank > behind_max) behind_max = now.QuadPart - next_vblank;
+    if (!next_vblank || now.QuadPart - next_vblank > max_behind) {
+        if (next_vblank) { resets++; dropped += now.QuadPart - next_vblank; }
+        next_vblank = now.QuadPart;
     }
+    wait_until(next_vblank);
     next_vblank += period;
+    if (++frames == 600) {
+        double ms = 1000.0 / qpc_hz;
+        msr_receipt("pacing: most behind %.1f ms, %u hitches dropped %.1f ms", behind_max * ms, resets, dropped * ms);
+        frames = resets = 0;
+        behind_max = dropped = 0;
+    }
 }
 
 // The caller holds lcd_lock so the paint and touch coordinates use the same layout.
@@ -92,6 +128,24 @@ static void update_bottom_view(void) {
     pause_visible = pause_count != 0;
 }
 
+enum { WM_APP_FPS = WM_APP + 1 };
+
+// Count the game's new top-screen pictures (it alternates two framebuffers) for the title bar.
+static void count_frame(u32 address) {
+    static u32 last_address;
+    static unsigned pictures;
+    static LONGLONG since;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (address != last_address) { last_address = address; pictures++; }
+    if (!since) since = now.QuadPart;
+    if (qpc_hz && now.QuadPart - since >= qpc_hz) {
+        PostMessageW(window, WM_APP_FPS, (WPARAM)((pictures * qpc_hz + (now.QuadPart - since) / 2) / (now.QuadPart - since)), 0);
+        pictures = 0;
+        since = now.QuadPart;
+    }
+}
+
 static void show_lcd(int screen, u32 address, u32 stride, u32 format) {
     // Fast-forward still scans out the clear color on frames where the game skipped its draws.
     // Keep those frames out of GDI and switch only after normal rendering has resumed.
@@ -104,6 +158,7 @@ static void show_lcd(int screen, u32 address, u32 stride, u32 format) {
         }
         return;
     }
+    if (screen == 0) count_frame(address);
     static unsigned boot_frames;
     AcquireSRWLockExclusive(&lcd_lock);
     int copied = pica_copy_screen_bgrx(lcd_pixels[screen], screen, address, stride, format);
@@ -117,6 +172,10 @@ static void show_lcd(int screen, u32 address, u32 stride, u32 format) {
     if (show) InvalidateRect(window, NULL, FALSE);
 }
 
+// The window thread paints from its own copy, so a slow GDI stretch to a large window never holds
+// lcd_lock while the game thread waits to hand over the next frame.
+static u32 paint_pixels[2][TOP_WIDTH * LCD_HEIGHT];
+
 static void draw_lcd(HDC dc, const RECT* dest, int screen, int x, int y, int width, int height) {
     if (IsRectEmpty(dest)) return;
     int stride = lcd_widths[screen];
@@ -125,7 +184,7 @@ static void draw_lcd(HDC dc, const RECT* dest, int screen, int x, int y, int wid
         .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB,
     }};
     StretchDIBits(dc, dest->left, dest->top, dest->right - dest->left, dest->bottom - dest->top,
-                  x, 0, width, height, lcd_pixels[screen] + y * stride, &info, DIB_RGB_COLORS, SRCCOPY);
+                  x, 0, width, height, paint_pixels[screen] + y * stride, &info, DIB_RGB_COLORS, SRCCOPY);
 }
 
 static void draw_course_hud(HDC dc, const RECT* top) {
@@ -153,21 +212,26 @@ static void draw_course_hud(HDC dc, const RECT* top) {
 static void draw_client(HWND hwnd, HDC dc) {
     RECT client;
     GetClientRect(hwnd, &client);
-    FillRect(dc, &client, GetStockObject(BLACK_BRUSH));
-    SetStretchBltMode(dc, COLORONCOLOR);
     RECT lcd[2];
     AcquireSRWLockShared(&lcd_lock);
-    if (boot_display) {
+    int loading = boot_display, course_hud = !stacked && bottom_kind == BK_HUD;
+    if (!loading) {
+        display_rects(hwnd, lcd);
+        for (int i = 0; i < 2; i++)
+            if (!IsRectEmpty(&lcd[i]) || (i == 1 && course_hud)) memcpy(paint_pixels[i], lcd_pixels[i], sizeof paint_pixels[i]);
+    }
+    ReleaseSRWLockShared(&lcd_lock);
+    FillRect(dc, &client, GetStockObject(BLACK_BRUSH));
+    SetStretchBltMode(dc, COLORONCOLOR);
+    if (loading) {
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(230, 230, 230));
         SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
         DrawTextW(dc, L"Loading World 1-1…", -1, &client, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    } else {
-        display_rects(hwnd, lcd);
-        for (int i = 0; i < 2; i++) draw_lcd(dc, &lcd[i], i, 0, 0, lcd_widths[i], LCD_HEIGHT);
-        if (!stacked && bottom_kind == BK_HUD && !IsRectEmpty(&lcd[0])) draw_course_hud(dc, &lcd[0]);
+        return;
     }
-    ReleaseSRWLockShared(&lcd_lock);
+    for (int i = 0; i < 2; i++) draw_lcd(dc, &lcd[i], i, 0, 0, lcd_widths[i], LCD_HEIGHT);
+    if (course_hud && !IsRectEmpty(&lcd[0])) draw_course_hud(dc, &lcd[0]);
 }
 
 static int key_down(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
@@ -181,8 +245,8 @@ static void set_manual_touch(int active) {
 }
 
 static void poll_input(void) {
-    static const int keys[] = {'K', 'M', VK_BACK, VK_RETURN, VK_RIGHT, VK_LEFT, VK_UP, VK_DOWN,
-                               'E', 'Q', 'I', 'N'};
+    static const int keys[] = {'K', VK_SPACE, VK_BACK, VK_RETURN, VK_RIGHT, VK_LEFT, VK_UP, VK_DOWN,
+                               'E', 'Q', 'I', VK_SHIFT};
     static const WORD pad_buttons[] = {
         XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_START,
         XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_UP,
@@ -310,6 +374,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         }
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     case WM_TIMER: fill_audio(); return 0;
+    case WM_APP_FPS: {
+        wchar_t title[64];
+        swprintf(title, 64, L"SM3DL-nx | Windows | %u fps", (unsigned)wparam);
+        SetWindowTextW(hwnd, title);
+        return 0;
+    }
     case WM_CLOSE: PostQuitMessage(0); return 0;
     default: return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
@@ -343,6 +413,8 @@ int msr_win_run(const char* data, const char* output, int (*run)(const char*, co
     if (QueryPerformanceFrequency(&frequency)) {
         qpc_hz = frequency.QuadPart;
         msr_vblank_wait_hook = pace_vblank;
+        pace_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        if (!pace_timer) pace_timer = CreateWaitableTimerW(NULL, TRUE, NULL);
     }
     open_audio();
     if (audio) SetTimer(window, 1, 10, NULL);
@@ -388,6 +460,7 @@ int msr_win_run(const char* data, const char* output, int (*run)(const char*, co
         msr_vk_stop();
         pica_raster_stop();
     }
+    if (pace_timer) CloseHandle(pace_timer);
     if (precise_timer) timeEndPeriod(1);
     DestroyWindow(window);
     return (int)result;
