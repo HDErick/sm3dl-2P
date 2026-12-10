@@ -229,6 +229,11 @@ PRE_PATCHES = {
     # player-one helper 0x27863C. The pipe's message handler keeps the sender's sensor in r6.
     0x278648: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32);',
                         '  if (rd32(r13 + 4u) == 0x2f5720u) r0 = msr_coop_tree_player(r0, r6); }', '#endif']),
+    # 2P: separate voices. The sound start-info object for Luigi (0x41E270, vtable 0x3D1894; Mario's
+    # is 0x3E2700, which does nothing) sends a player voice to Luigi's bank as it starts (0x3448C8,
+    # r1 the sound's request). With it installed for both (coop_test.c voice_frame), it acts only for
+    # the player who is Luigi; player two's voices get a start info of their own (another sound player).
+    0x3448C8: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_voice_start(Cpu*, u32); if (!msr_coop_voice_start(c, r1)) { SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     # 2P: the scene resource heap (0x24F33C) takes its size from the scene's settings, 8 MB by
     # default. Some scenes (world maps) ask for less and have no room left for Luigi's models.
     0x24F438: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_scene_heap(u32); r1 = msr_coop_scene_heap(r1); }', '#endif']),

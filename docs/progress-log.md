@@ -5,6 +5,56 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-10 (late night): Windows co-op: both players in frame; separate voices
+
+- Asked (user): a camera that keeps both brothers in frame up to a set distance; each player with
+  his own voice (both had player one's).
+- Camera: the course camera's frame data (0x140408 r1: +0x34 position, +0x40 look-at, rebuilt
+  each frame) is moved from the leader to the point halfway between the players and pulled back
+  along its line of sight until both fit (about 60 degrees across, 36 up, 220 units of edge;
+  the spread along the line of sight too), at most 1400 more. Full up to 900 apart, gone by 1300,
+  after which the leader camera works as before (the leader no longer changes while both are
+  framed: its change would swing the game's camera). Eased; reset on a course change; off while
+  a player is down or in a pipe. MSR_COOP_CAMERA=leader keeps the old camera, =mario the game's.
+  Evidence (top-screen shots, World 1-1, Luigi put 385 and 785 to the side and 800 ahead and
+  behind Mario): both in frame each time; the leader camera showed Mario alone at 785.
+- Voices: every player voice (SePv..., player PLAYER_VOICE; parsed from the sound archive's
+  INFO block) names Mario's bank BANK_PLAYER_VOICE_MR (0x3000000) only. Playing as Luigi, the
+  switch 0x25DCC0 (from the world map's character toggle 0x1A4D68 and 0x1637F0) loads
+  BANK_PLAYER_VOICE_LU (0x3000001) through the sound heaps ([0x268E5C() +0x14], vtable 0x3D0E78,
+  load 0x1DF520) and installs the start info 0x41E270 (vtable 0x3D1894; Mario's 0x3E2700 does
+  nothing) at the heaps' +0x18 and [manager +0x28] +0x14. Its method 0x3448C8, run on the sound
+  thread as each sound starts (r1 its request), finds the sound's bank in the table 0x3A88CC
+  (MR -> LU, DEMO -> DEMO_LU, ...) and gives the request a start info with the Luigi bank. The
+  game's brother: [[manager +4] +0x20] is 0x2F5470 for Luigi, 0x2D2A3C for Mario.
+- Now: in each course both banks are loaded (0x1DF520 for each; it skips one already in) and
+  Luigi's start info installed; a pre-patch at 0x3448C8 lets it act only for the player who is
+  Luigi. A request's +0x10 is its owner's sound keeper +0xD00 (the keeper: actor +0x5C0 for the
+  first player, +0x5AC for the one made second), so the owner is known on the sound thread.
+- Evidence: "both voice banks loaded" in each course run (and after a restart); jumping, the
+  requests for SePvJumpS (0x10003AC) were Luigi's bank for player two, Mario's for player one.
+- Heard by the user: one voice at a time, sometimes Mario's, sometimes Luigi's, never both when
+  both jumped. Not bank swapping (each request gets its bank as it starts): the sound archive's
+  player table gives PLAYER_VOICE room for one sound (PLAYER_GHOST_PLAYER_VOICE 1 too,
+  PLAYER_PLAYER 4, ...), so a brother's voice cut off the other's.
+- Fix: in co-op PLAYER_VOICE plays four sounds (two first; four at the user's request). The sound players are an array in the heap, 0x48
+  bytes each, the first word their limit (found by the archive's limits, 1, 6, 4, 12, 2, 10, ...;
+  at 0x15E666C4 in these runs); the limit is found once and set to 4 when a course loads.
+- Evidence: audio recorded with MSR_WAV (32728 Hz), both players jumping at 80 s, compared over
+  80.0-80.6 s with runs that gave both players Mario's or Luigi's bank: at limit 1 the split run
+  matched the Luigi-only run exactly (Mario's voice dropped); at limit 2 it matched background
+  plus both voices (RMS residual 366, against 4700 for Mario's voice and 6300 for Luigi's).
+- Tried and dropped: a start info of our own giving player two's voices the ghost voice player
+  (enable bit 1 with the player id at +8, +0xC, +0x10, +0x14, +0x18): never both voices, and one
+  placement crashed. With room for more than one, a brother's voices in quick succession can
+  overlap each other.
+- Still to check by ear with Luigi picked on the world map (player two then speaks with Mario's
+  bank).
+- Probes used and removed: a sound-name log by keeper, a caller log of the is-Luigi check
+  0x277CE4 (none at voice time; 0x26360C is Luigi's animation names), the voice loader at
+  0x2D2A3C (a data loader, at boot), the requests reaching 0x3448C8, a heap scan and pokes of
+  the voice limit, and the start-info experiments.
+
 ## 2026-12-10 (night): Windows co-op: shared lives, revival, restart
 
 - Asked (user): shared lives; a player who dies while the other is alive comes back beside them

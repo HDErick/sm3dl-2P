@@ -215,24 +215,97 @@ static float safe_spot[3], safe_last_y;
 static int safe_valid, safe_frames;
 static u64 lost_since, caught_up_at;
 
-static int camera_follows_leader(void) {
-    static int on = -1;
-    if (on < 0) { const char* e = getenv("MSR_COOP_CAMERA"); on = !(e && !strcmp(e, "mario")); }
-    return on;
+// MSR_COOP_CAMERA: "both" (the default) frames both players, "leader" follows the leader alone,
+// "mario" leaves the game's camera on Mario.
+static int camera_mode(void) {   // 0 mario, 1 leader, 2 both
+    static int mode = -1;
+    if (mode < 0) {
+        const char* e = getenv("MSR_COOP_CAMERA");
+        mode = e && !strcmp(e, "mario") ? 0 : e && !strcmp(e, "leader") ? 1 : 2;
+    }
+    return mode;
+}
+static int camera_follows_leader(void) { return camera_mode() != 0; }
+
+// Both players in frame, as in Super Mario 3D World: the camera's frame data (0x140408 r1, rebuilt
+// by the game every frame: +0x34 the position, +0x40 the look-at point) is moved from the leader to
+// the point halfway between the players, and pulled back along its own line of sight far enough
+// for both to fit. Past FRAME_FULL apart it gives way, by FRAME_MAX, to the leader alone (the
+// leader then changes hands as before, and a player left far behind is brought to the leader).
+// Both eased, so changes never jump.
+enum { FRAME_FULL = 900, FRAME_MAX = 1300, FRAME_EDGE = 220, FRAME_BACK_MAX = 1400 };
+static float frame_shift[3], frame_back;
+static unsigned frame_scene = ~0u;
+
+static float frame_weight(const float a[3], const float b[3]) {
+    float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2], d = sqrtf(dx * dx + dy * dy + dz * dz);
+    if (d <= FRAME_FULL) return 1.0f;
+    if (d >= FRAME_MAX) return 0.0f;
+    return (FRAME_MAX - d) / (float)(FRAME_MAX - FRAME_FULL);
+}
+
+static void frame_both(u32 cam, int on) {
+    if (frame_scene != COURSE_ID) { frame_scene = COURSE_ID; memset(frame_shift, 0, sizeof frame_shift); frame_back = 0; }
+    if (cam < 0x08000000u || cam >= 0x18000000u - 0x60u) return;
+    float p[3], t[3];
+    memcpy(p, g_mem + cam + 0x34, 12);
+    memcpy(t, g_mem + cam + 0x40, 12);
+    float vx = t[0] - p[0], vy = t[1] - p[1], vz = t[2] - p[2], dist = sqrtf(vx * vx + vy * vy + vz * vz);
+    if (!(dist > 1.0f)) return;
+    vx /= dist; vy /= dist; vz /= dist;
+    float want[3] = {0, 0, 0}, want_back = 0;
+    float mp[3], lp[3];
+    if (on && player_position(mario, mp) && player_position(luigi, lp)) {
+        float* lead = camera_leader == luigi ? lp : mp;
+        float w = frame_weight(mp, lp);
+        for (int k = 0; k < 3; k++) want[k] = ((mp[k] + lp[k]) * 0.5f - lead[k]) * w;
+        // The players' spread across the screen (sideways and up) and along the line of sight.
+        float sx = lp[0] - mp[0], sy = lp[1] - mp[1], sz = lp[2] - mp[2];
+        float along = sx * vx + sy * vy + sz * vz;
+        float hx = -vz, hz = vx, hl = sqrtf(hx * hx + hz * hz);
+        float across = hl > 0.01f ? fabsf((sx * hx + sz * hz) / hl) : 0.0f;
+        float rest_x = sx - along * vx - (hl > 0.01f ? (sx * hx + sz * hz) / hl * hx / hl : 0.0f);
+        float rest_y = sy - along * vy, rest_z = sz - along * vz - (hl > 0.01f ? (sx * hx + sz * hz) / hl * hz / hl : 0.0f);
+        float up = sqrtf(rest_x * rest_x + rest_y * rest_y + rest_z * rest_z);
+        // About 60 degrees across the top screen (wider with widescreen) and 36 up.
+        float need = (across * 0.5f + FRAME_EDGE) / 0.58f;
+        float need_up = (up * 0.5f + FRAME_EDGE) / 0.33f;
+        float need_along = fabsf(along) * 0.5f + 2.0f * FRAME_EDGE;
+        if (need_up > need) need = need_up;
+        if (need_along > need) need = need_along;
+        want_back = need > dist ? (need - dist) * w : 0.0f;
+        if (want_back > FRAME_BACK_MAX) want_back = FRAME_BACK_MAX;
+    }
+    const float ease = 0.12f;
+    for (int k = 0; k < 3; k++) frame_shift[k] += (want[k] - frame_shift[k]) * ease;
+    frame_back += (want_back - frame_back) * ease;
+    if (fabsf(frame_shift[0]) + fabsf(frame_shift[1]) + fabsf(frame_shift[2]) < 0.5f && frame_back < 0.5f) return;
+    for (int k = 0; k < 3; k++) { t[k] += frame_shift[k]; p[k] += frame_shift[k]; }
+    p[0] -= vx * frame_back; p[1] -= vy * frame_back; p[2] -= vz * frame_back;
+    memcpy(g_mem + cam + 0x34, p, 12);
+    memcpy(g_mem + cam + 0x40, t, 12);
 }
 
 
 static u32 standing_player(Cpu* cpu, u32 player);
 static int all_down(void);
 
+static int leader_frame(u32 cam);
+
 void msr_coop_camera_frame(u32 cam) {
     if (!test_enabled() || !camera_follows_leader()) return;
+    int both = leader_frame(cam);
+    if (camera_mode() == 2) frame_both(cam, both);
+}
+
+// Returns whether both players are up and may be framed together.
+static int leader_frame(u32 cam) {
     if (!msr_coop_has_players() || leader_scene != COURSE_ID) {
         camera_leader = 0;
         leader_scene = COURSE_ID;
         safe_valid = 0;
         lost_since = 0;
-        if (!msr_coop_has_players()) return;
+        if (!msr_coop_has_players()) return 0;
     }
     if (cam >= 0x08000000u && cam < 0x18000000u - 0x60u) {
         float p[3], t[3];
@@ -242,22 +315,24 @@ void msr_coop_camera_frame(u32 cam) {
         if (h > 1.0f) { view_x = dx / h; view_z = dz / h; }   // top-down shots keep the last one
     }
     float mp[3], lp[3];
-    if (!player_position(mario, mp) || !player_position(luigi, lp)) return;
+    if (!player_position(mario, mp) || !player_position(luigi, lp)) return 0;
     if (!camera_leader) camera_leader = mario;
     if (all_down()) {   // the miss sequence and the restart: the game's own camera on player one
         camera_leader = mario;
         lost_since = 0;
-        return;
+        return 0;
     }
     if (standing_player(NULL, mario) != mario || standing_player(NULL, luigi) != luigi) {
         u32 up = standing_player(NULL, mario) != mario ? luigi : mario;
         if (camera_leader != up && trace_positions) msr_receipt("2P test: the camera follows %s (the other is down) at %.2fs", player_name(up), sched_now_ns() / 1e9);
         camera_leader = up;
         lost_since = 0;
-        return;
+        return 0;
     }
     float mario_ahead = mp[0] * view_x + mp[2] * view_z, luigi_ahead = lp[0] * view_x + lp[2] * view_z;
-    if (!pipe_rider) {   // a pipe ride settles the players first (pipe_follow)
+    // While both are framed together the leader stays (its change would swing the game's camera).
+    int framed = camera_mode() == 2 && frame_weight(mp, lp) > 0.0f;
+    if (!pipe_rider && !framed) {   // a pipe ride settles the players first (pipe_follow)
         u32 next = camera_leader;
         if (camera_leader == mario && luigi_ahead > mario_ahead + LEAD_MARGIN) next = luigi;
         if (camera_leader == luigi && mario_ahead > luigi_ahead + LEAD_MARGIN) next = mario;
@@ -281,15 +356,16 @@ void msr_coop_camera_frame(u32 cam) {
     u64 now = sched_now_ns();
     float dx = trail[0] - lead[0], dz = trail[2] - lead[2];
     int lost = !pipe_rider && (dx * dx + dz * dz > (float)LOST_DISTANCE * LOST_DISTANCE || lead[1] - trail[1] > LOST_DROP);
-    if (!lost) { lost_since = 0; return; }
+    if (!lost) { lost_since = 0; return !pipe_rider; }
     if (!lost_since) lost_since = now;
-    if (now - lost_since < 750000000ull || !safe_valid || now - caught_up_at < 3000000000ull) return;
+    if (now - lost_since < 750000000ull || !safe_valid || now - caught_up_at < 3000000000ull) return 0;
     u32 other = camera_leader == luigi ? mario : luigi;
     queue_move(other, safe_spot[0] + 70.0f, safe_spot[1] + 100.0f, safe_spot[2]);
     caught_up_at = now;
     lost_since = 0;
     msr_receipt("2P: %s brought beside %s at %.0f %.0f %.0f", player_name(other), player_name(camera_leader),
                 safe_spot[0], safe_spot[1], safe_spot[2]);
+    return 0;
 }
 
 // A player's current state (its state machine's nerve, as 0x173F34 reads it for the scene's
@@ -470,6 +546,123 @@ static void deaths_frame(Cpu* cpu) {
     }
 }
 
+// Separate voices. The player voices (SePv..., player PLAYER_VOICE) all name Mario's voice bank
+// (BANK_PLAYER_VOICE_MR, 0x3000000). Playing as Luigi, the game's switch 0x25DCC0 loads Luigi's bank
+// (0x3000001) instead, through the sound heaps at [manager +0x14] (vtable 0x3D0E78, its load
+// 0x1DF520: bank id, -1), and installs Luigi's start info (0x41E270) at the heaps' +0x18 and at
+// [manager +0x28] +0x14, where Mario's (0x3E2700) is otherwise; its method 0x3448C8 sends the
+// sounds of the banks in its table 0x3A88CC to Luigi's ones as they start. Its own voice function,
+// [[manager +4] +0x20], tells which brother the game plays as (0x2F5470 Luigi, 0x2D2A3C Mario).
+// In a course both banks are loaded and Luigi's start info installed; it then acts only for the
+// player who is Luigi: a sound's request (r1 of 0x3448C8) points 0xD00 past its owner's sound
+// keeper (the player actor's +0x5C0 or, for the actor made second, +0x5AC).
+enum { VOICE_BANK_MARIO = 0x3000000, VOICE_BANK_LUIGI = 0x3000001, LUIGI_START_INFO = 0x41E270,
+       MARIO_START_INFO = 0x3E2700, BANK_LOAD = 0x1DF520, LUIGI_VOICE_FN = 0x2F5470 };
+static u32 voice_manager;
+static unsigned voice_scene = ~0u;
+static int voice_ready;   // both banks loaded and Luigi's start info ours
+
+static int game_plays_luigi(void) {
+    u32 voice = voice_manager ? rd32(voice_manager + 4) : 0;
+    return in_heap(voice) && rd32(voice + 0x20) == LUIGI_VOICE_FN;
+}
+
+// The sound players' limits: PLAYER_VOICE (all the player voices) plays one sound at a time, so a
+// brother's voice cut off the other's ("only one of them" when both jumped). Four in co-op. The
+// players are an array in the heap, 0x48 bytes each, made at boot, whose limits are the archive's
+// (VOICE_LIMITS, player 0x4000000 on): found once by those limits, checked again each course.
+enum { PLAYER_ENTRY = 0x48, VOICE_SOUNDS = 4 };
+static const u32 VOICE_LIMITS[15] = {1, 6, 4, 12, 2, 10, 4, 4, 4, 4, 2, 1, 4, 8, 5};
+static u32 voice_limit_at;   // PLAYER_VOICE's limit
+
+static int voice_limits_at(u32 a) {
+    u32 first = rd32(a);
+    if (first != 1 && first != VOICE_SOUNDS) return 0;
+    for (int k = 1; k < 15; k++)
+        if (rd32(a + k * PLAYER_ENTRY) != VOICE_LIMITS[k]) return 0;
+    return 1;
+}
+
+static void voice_limit_raise(void) {
+    if (!voice_limit_at || !voice_limits_at(voice_limit_at)) {
+        voice_limit_at = 0;
+        for (u32 a = 0x14000000u; a < 0x18000000u - 15 * PLAYER_ENTRY; a += 4)
+            if (rd32(a) == 1 && voice_limits_at(a)) { voice_limit_at = a; break; }
+        if (!voice_limit_at) { msr_receipt("2P: voice player not found; one voice at a time"); return; }
+    }
+    if (rd32(voice_limit_at) != VOICE_SOUNDS) {
+        wr32(voice_limit_at, VOICE_SOUNDS);
+        msr_receipt("2P: voice player plays %d voices at a time (limit at %08X)", VOICE_SOUNDS, voice_limit_at);
+    }
+}
+
+static void voice_frame(Cpu* cpu) {
+    if (voice_scene == COURSE_ID) {
+        if (voice_ready) {   // the game may put its own back (a character switch)
+            u32 heaps = rd32(voice_manager + 0x14), player = rd32(voice_manager + 0x28);
+            if (rd32(heaps + 0x18) != LUIGI_START_INFO || rd32(player + 0x14) != LUIGI_START_INFO) voice_scene = ~0u;
+        }
+        return;
+    }
+    voice_scene = COURSE_ID;
+    voice_ready = 0;
+    void F_00268E5C(Cpu* c);
+    Cpu saved = *cpu;
+    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+    cpu->r[14] = 0;
+    F_00268E5C(cpu);
+    voice_manager = cpu->r[0];
+    *cpu = saved;
+    if (!in_heap(voice_manager)) { voice_manager = 0; return; }
+    u32 heaps = rd32(voice_manager + 0x14), player = rd32(voice_manager + 0x28);
+    if (!in_heap(heaps) || !in_heap(player) || rd32(heaps) != 0x3D0E78u) return;
+    u32 now_info = rd32(heaps + 0x18);
+    if (now_info != MARIO_START_INFO && now_info != LUIGI_START_INFO) return;
+    int loaded = 1;
+    for (int b = 0; b < 2; b++) {   // the game's own load: nothing if the bank is already in
+        cpu->r[13] = (saved.r[13] - 0x200u) & ~7u;
+        cpu->r[14] = 0;
+        cpu->r[0] = heaps;
+        cpu->r[1] = b ? VOICE_BANK_LUIGI : VOICE_BANK_MARIO;
+        cpu->r[2] = 0xFFFFFFFFu;
+        msr_call_indirect(cpu, BANK_LOAD);
+        loaded &= cpu->r[0] != 0;
+        *cpu = saved;
+    }
+    if (!loaded) { msr_receipt("2P: no room for both voice banks; both players keep one voice"); return; }
+    wr32(heaps + 0x18, LUIGI_START_INFO);
+    wr32(player + 0x14, LUIGI_START_INFO);
+    voice_ready = 1;
+    voice_limit_raise();
+    msr_receipt("2P: both voice banks loaded; %s speaks as Luigi", game_plays_luigi() ? "player one" : "player two");
+}
+
+static int owns_sound(u32 actor, u32 keeper_part) {
+    if (!in_heap(actor)) return 0;
+    return rd32(actor + 0x5C0) + 0xD00u == keeper_part || rd32(actor + 0x5AC) + 0xD00u == keeper_part;
+}
+
+// Called on the sound thread at 0x3448C8 (Luigi's start info, r1 the sound's request): whether
+// the start info goes on as the game's (sending the sound to Luigi's bank).
+int msr_coop_voice_start(Cpu* cpu, u32 request) {
+    (void)cpu;
+    if (!voice_ready || !test_enabled()) return 1;   // the start info the game installed itself
+    int luigi_game = game_plays_luigi();
+    u32 keeper_part = in_heap(request) ? rd32(request + 0x10) : 0;
+    int owner = 0, luigi_voice = luigi_game;
+    if (in_heap(keeper_part) && msr_coop_has_players()) {
+        if (owns_sound(mario, keeper_part)) owner = 1;        // player one: the game's brother
+        else if (owns_sound(luigi, keeper_part)) { owner = 2; luigi_voice = !luigi_game; }   // player two: the other one
+    }
+    static unsigned logged;
+    if (trace_positions && logged < 16) {
+        logged++;
+        msr_receipt("2P test: sound %08X of %s: %s voice", rd32(request + 0x18),
+                    owner ? (owner == 1 ? "player 1" : "player 2") : "no player", luigi_voice ? "Luigi's" : "Mario's");
+    }
+    return luigi_voice;
+}
+
 static int camera_read(u32 caller) {
     return (caller >= 0x2CFBB4u && caller < 0x2CFCA4u) || caller == (0x180A14u | 1) || caller == (0x159CC8u | 1);
 }
@@ -570,6 +763,7 @@ void msr_coop_player_stick(Cpu* cpu, u32 input, u32* x, u32* y) {
     if (!msr_coop_has_players()) return;
     trace_states();
     deaths_frame(cpu);
+    voice_frame(cpu);
     camera_test(cpu);
     pipe_follow();
     run_moves(cpu);
@@ -960,3 +1154,4 @@ void msr_coop_poll_input(void) {
                     rd32(second_pos + 4), rd32(second_pos + 8), rd32(second_pos + 12));
     }
 }
+
