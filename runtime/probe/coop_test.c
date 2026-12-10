@@ -207,7 +207,7 @@ static void pipe_follow(void) {
 // its position and look-at point each course frame (0x140408), and changes hands only past a
 // margin. A player left far behind (or falling far below) is put down beside the leader, on the
 // last spot where the leader stood still.
-enum { LEAD_MARGIN = 400, LOST_DISTANCE = 1500, LOST_DROP = 1200 };
+enum { LEAD_MARGIN = 400, LOST_DISTANCE = 1800, LOST_DROP = 1200 };   // lost: past FRAME_MAX
 static u32 camera_leader;               // the actor the camera follows (0: player one)
 static unsigned leader_scene;
 static float view_x, view_z = -1.0f;    // the camera's horizontal view direction
@@ -233,7 +233,7 @@ static int camera_follows_leader(void) { return camera_mode() != 0; }
 // for both to fit. Past FRAME_FULL apart it gives way, by FRAME_MAX, to the leader alone (the
 // leader then changes hands as before, and a player left far behind is brought to the leader).
 // Both eased, so changes never jump.
-enum { FRAME_FULL = 900, FRAME_MAX = 1300, FRAME_EDGE = 220, FRAME_BACK_MAX = 1400 };
+enum { FRAME_FULL = 1100, FRAME_MAX = 1550, FRAME_EDGE = 220, FRAME_BACK_MAX = 1800 };
 static float frame_shift[3], frame_back;
 static unsigned frame_scene = ~0u;
 
@@ -663,6 +663,78 @@ int msr_coop_voice_start(Cpu* cpu, u32 request) {
     return luigi_voice;
 }
 
+// The lives icon: the counters write their lives through 0x26C3CC (layout, pane, lives, head),
+// "%c@%d" in the picture font: the head ('S' Mario, 'T' Luigi), the cross, the count. Shared lives
+// belong to neither brother, and the picture font has no 1-Up mushroom: in co-op the head is a
+// space (blank, the layout unchanged). Pre-patch at 0x26C3F4, where r2 is the head.
+u32 msr_coop_lives_icon(u32 head) {
+    return test_enabled() && (head == 'S' || head == 'T') ? ' ' : head;
+}
+
+// Power-up blocks: in co-op a block's power-up comes out twice, the second a moment later and
+// to the side (across the camera's view), so the brothers get one each. Two paths make a block's
+// item appear, both from the block's position plus a small vector on the stack:
+// - the question block's item part (0x146B68, r0 the part: +0xC the block, +0x10 the item type,
+//   0x2D0578 the item by type; the vector at the stack's +0x20 when 0x146BB8 runs);
+// - the item holder of item bricks and roulette blocks (0x186D68, vtable 0x3CDF2C; the vector at
+//   the stack's +0x18 when 0x186DDC runs).
+// The game's own call is noted; on the game thread, after the delay, the same function runs again
+// with the same arguments, the vector moved. Coins, 1-Ups and poison mushrooms come out once.
+enum { ITEM_PART_APPEAR = 0x146B68, ITEM_HOLDER_VT = 0x3CDF2C, ITEM_HOLDER_APPEAR = 0x186D68,
+       ITEM_FIRST_POWER = 0x0D, ITEM_LAST_POWER = 0x17 };   // KinokoSuper .. SuperStar (0x277F00's names)
+#define SECOND_ITEM_DELAY_NS 350000000ull
+#define SECOND_ITEM_SIDE 160.0f
+static u32 second_fn, second_a0, second_a1, second_type;
+static u64 second_due;
+static unsigned second_scene;
+static int second_running;
+
+static void second_item_note(u32 fn, u32 a0, u32 a1, u32 type) {
+    if (second_running || !test_enabled() || !msr_coop_has_players()) return;
+    second_fn = fn; second_a0 = a0; second_a1 = a1; second_type = type;
+    second_due = sched_now_ns() + SECOND_ITEM_DELAY_NS;
+    second_scene = COURSE_ID;
+}
+
+void msr_coop_item_part(u32 part, u32 arg) {   // 0x146B68
+    if (!in_heap(part)) return;
+    u32 type = rd32(part + 0x10);
+    if (type >= ITEM_FIRST_POWER && type <= ITEM_LAST_POWER) second_item_note(ITEM_PART_APPEAR, part, arg, type);
+}
+
+void msr_coop_item_appear(u32 holder) {   // 0x186D68
+    if (in_heap(holder) && rd32(holder) == ITEM_HOLDER_VT) second_item_note(ITEM_HOLDER_APPEAR, holder, 0, ~0u);
+}
+
+void msr_coop_item_offset(u32 vector) {   // 0x146BB8, 0x186DDC: during the second appear only
+    if (!second_running) return;
+    float v[3];
+    memcpy(v, g_mem + vector, 12);
+    v[0] -= view_z * SECOND_ITEM_SIDE;   // the camera's right, on the ground
+    v[2] += view_x * SECOND_ITEM_SIDE;
+    memcpy(g_mem + vector, v, 12);
+}
+
+static void items_frame(Cpu* cpu) {
+    if (!second_fn) return;
+    int still = second_scene == COURSE_ID && in_heap(second_a0) &&
+                (second_fn == ITEM_HOLDER_APPEAR ? rd32(second_a0) == ITEM_HOLDER_VT : rd32(second_a0 + 0x10) == second_type);
+    if (!still) { second_fn = 0; return; }
+    if (sched_now_ns() < second_due) return;
+    u32 fn = second_fn;
+    second_fn = 0;
+    Cpu saved = *cpu;
+    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+    cpu->r[14] = 0;
+    cpu->r[0] = second_a0;
+    cpu->r[1] = second_a1;
+    second_running = 1;
+    msr_call_indirect(cpu, fn);
+    second_running = 0;
+    *cpu = saved;
+    msr_receipt("2P: second power-up from the block at %.2fs", sched_now_ns() / 1e9);
+}
+
 static int camera_read(u32 caller) {
     return (caller >= 0x2CFBB4u && caller < 0x2CFCA4u) || caller == (0x180A14u | 1) || caller == (0x159CC8u | 1);
 }
@@ -675,8 +747,15 @@ static unsigned p1_n;
 
 #define P1_POSITION_RETURN 0x27A5CCu   // in 0x27A5C4, player one's position
 
+// The item reserve: picking up a power-up, the item asks 0x2259C8 (through the wrappers
+// 0x2CEFA4, 0x2CF398, 0x2CFA0C, 0x2CFA40, 0x2CFD2C) whether it goes to the reserve, which compares
+// it with player one's power-up; the item itself then goes to the player who touched it
+// (the sender, r5 at each call). While that question runs, player one is the one picking it up.
+static u32 item_collector;
+
 u32 msr_coop_player_one(Cpu* cpu, u32 player, u32 sp) {
     if (!test_enabled()) return player;
+    if (item_collector && msr_coop_has_players()) return item_collector;
     u32 caller = rd32(sp + 4);
     if (caller == P1_POSITION_RETURN) caller = rd32(sp + 12) | 1;   // odd: who asked for the position
     u32 standing = standing_player(cpu, player);
@@ -764,6 +843,7 @@ void msr_coop_player_stick(Cpu* cpu, u32 input, u32* x, u32* y) {
     trace_states();
     deaths_frame(cpu);
     voice_frame(cpu);
+    items_frame(cpu);
     camera_test(cpu);
     pipe_follow();
     run_moves(cpu);
@@ -788,6 +868,50 @@ static u32 tree_contact_player(u32 sender) {
     u32 actor = rd32(sender + HIT_SENSOR_ACTOR);
     if (actor != mario && actor != luigi) return 0;
     return rd32(actor) == PLAYER_VTABLE ? actor : 0;
+}
+
+void msr_coop_item_collector(u32 sender) {   // 0: the question answered
+    u32 actor = sender && test_enabled() ? tree_contact_player(sender) : 0;
+    if (actor && actor != mario && trace_positions) msr_receipt("2P test: %s picks up a power-up", player_name(actor));
+    item_collector = actor;
+}
+
+// Checkpoint flags (RestartObj): the flag turns when a player comes near (its waiting state's
+// check, 0x3531B4), and its passed state 0x35308C sets the emblem (the FlagPattern frame) by the
+// game's brother (0x277CE4, pre-patch at 0x3530B4: r4 the flag). In co-op the emblem is the
+// brother of the player nearer the flag then. A flag already passed when the course restarts there
+// is made again (0x121DA4 sets its emblem the same way, pre-patch at 0x121DE8): its emblem is kept
+// by position for the scene.
+enum { FLAGS = 24 };
+static float flag_pos[FLAGS][3];
+static int flag_two[FLAGS], flag_known;
+static unsigned flag_known_scene = ~0u;
+
+static float distance_sq(const float a[3], const float b[3]) {
+    float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return dx * dx + dy * dy + dz * dz;
+}
+
+u32 msr_coop_checkpoint_luigi(u32 flag, u32 game_luigi, int passing) {
+    if (!test_enabled() || !msr_coop_has_players()) return game_luigi;
+    if (flag_known_scene != msr_scene_changes) { flag_known = 0; flag_known_scene = msr_scene_changes; }
+    float pos[3], one[3], two_pos[3];
+    if (!player_position(flag, pos)) return game_luigi;
+    int k;
+    for (k = 0; k < flag_known; k++)
+        if (distance_sq(flag_pos[k], pos) < 50.0f * 50.0f) break;
+    int two = -1;
+    if (passing && player_position(mario, one) && player_position(luigi, two_pos)) {
+        two = distance_sq(two_pos, pos) < distance_sq(one, pos);
+        if (k == flag_known && flag_known < FLAGS) flag_known++;
+        if (k < FLAGS) { memcpy(flag_pos[k], pos, 12); flag_two[k] = two; }
+    } else if (k < flag_known) {
+        two = flag_two[k];
+    }
+    if (two < 0) return game_luigi;
+    u32 luigi_flag = two ? !game_luigi : (game_luigi != 0);
+    msr_receipt("2P: checkpoint passed by player %d: %s's emblem", two ? 2 : 1, luigi_flag ? "Luigi" : "Mario");
+    return luigi_flag;
 }
 
 u32 msr_coop_tree_player(u32 fallback, u32 sender) {

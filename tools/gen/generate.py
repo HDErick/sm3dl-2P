@@ -229,6 +229,27 @@ PRE_PATCHES = {
     # player-one helper 0x27863C. The pipe's message handler keeps the sender's sensor in r6.
     0x278648: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_tree_player(u32, u32);',
                         '  if (rd32(r13 + 4u) == 0x2f5720u) r0 = msr_coop_tree_player(r0, r6); }', '#endif']),
+    # 2P: the lives icon, blank in co-op (coop_test.c msr_coop_lives_icon; r2 the head glyph of 0x26C3CC).
+    0x26C3F4: ('ldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_lives_icon(u32); r2 = msr_coop_lives_icon(r2); }', '#endif']),
+    # 2P: a checkpoint flag shows the emblem of the player who reached it (coop_test.c).
+    0x3530B4: ('cmp', ['#ifdef _WIN32', '{ extern u32 msr_coop_checkpoint_luigi(u32, u32, int); r0 = msr_coop_checkpoint_luigi(r4, r0, 1); }', '#endif']),
+    0x121DE8: ('cmp', ['#ifdef _WIN32', '{ extern u32 msr_coop_checkpoint_luigi(u32, u32, int); r0 = msr_coop_checkpoint_luigi(r4, r0, 0); }', '#endif']),
+    # 2P: the item reserve asks about the player picking the power-up up (r5 the sender), not player one.
+    0x11A134: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
+    0x11A138: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
+    0x12D69C: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
+    0x12D6A0: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
+    0x1579A8: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
+    0x1579AC: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
+    0x323504: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
+    0x323508: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
+    0x176FD8: ('bl', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
+    0x176FDC: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
+    # 2P: power-up blocks give a second power-up a moment later, to the side (coop_test.c items_frame).
+    0x186D68: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_appear(u32); msr_coop_item_appear(r0); }', '#endif']),
+    0x186DDC: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_item_offset(u32); msr_coop_item_offset(r13 + 0x18u); }', '#endif']),
+    0x146B68: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_part(u32, u32); msr_coop_item_part(r0, r1); }', '#endif']),
+    0x146BB8: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_item_offset(u32); msr_coop_item_offset(r13 + 0x20u); }', '#endif']),
     # 2P: separate voices. The sound start-info object for Luigi (0x41E270, vtable 0x3D1894; Mario's
     # is 0x3E2700, which does nothing) sends a player voice to Luigi's bank as it starts (0x3448C8,
     # r1 the sound's request). With it installed for both (coop_test.c voice_frame), it acts only for

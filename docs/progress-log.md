@@ -5,6 +5,43 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-10 (night, later): Windows co-op: reserve, double power-ups, checkpoint, lives icon
+
+- Asked (user): the camera a little further apart; player two's power-ups reach the item reserve;
+  power-up blocks give two power-ups in co-op, a moment apart and not on top of each other; the
+  checkpoint flag shows the brother who reached it; the lives icon a 1-Up mushroom, or nothing.
+- Camera: full framing to 1100 apart (was 900), gone by 1550 (1300), pulled back at most 1800
+  (1400); a player is "lost" past 1800 (1500), still beyond the framing.
+- Reserve: an item picked up asks 0x2259C8 (wrappers 0x2CEFA4, 0x2CF398, 0x2CFA0C, 0x2CFA40,
+  0x2CFD2C, from the items at 0x11A134, 0x12D69C, 0x1579A8, 0x323504, 0x176FD8) whether it goes to
+  the reserve, comparing it with player one's power-up (0x2708BC through 0x189158); the item then
+  goes to the toucher (0x277D34 and the like, r5 the sender). Pre-patches at those calls note the
+  sender's player; while the question runs the player-one getter answers that player. The reserve
+  itself is [0x25BB58() +8] (0x176B54 sets it, clamped 0..6).
+- Double power-ups: a question block's item part 0x146B68 (+0xC the block, +0x10 the item type,
+  0x2D0578 the item by type from the scene's pool) and the item holder 0x186D68 (vtable 0x3CDF2C;
+  item bricks, roulette blocks) make the item appear at the block plus a vector on the stack
+  (+0x20 at 0x146BB8, +0x18 at 0x186DDC). In co-op the call is noted and run again 0.35 s later on
+  the game thread, the vector moved 160 across the camera's view. Types 0x0D-0x17 only (KinokoSuper
+  to SuperStar, by the names 0x277F00 maps). Found with a log at the items' shared appear 0x2805B0
+  (the leaf of W1-1's block came from 0x146B68, not the holder).
+- Checkpoint (RestartObj): the flag turns by proximity (its waiting state 0x3531B4); the passed
+  state 0x35308C sets the FlagPattern frame by 0x277CE4. Pre-patch at 0x3530B4: the brother of the
+  player nearer the flag then; kept by position for the scene, for the flag made again on a restart
+  (0x121DA4, pre-patch at 0x121DE8). Its message handler (0x121E84) never sees the touch.
+- Lives icon: the counters write "%c@%d" through 0x26C3CC (head 'S' Mario or 'T' Luigi, by
+  0x1A5344 when -1). PictureFont20.bcfnt (Font.szs) has 25 glyphs: digits, +, x, crown, coin,
+  star medal, outline, the heads, timer, L medal, P-wing, leaf, fire flower; no 1-Up mushroom. In
+  co-op the head is a space (pre-patch at 0x26C3F4).
+- Evidence (W1-1, MSR_COOP_TRACE runs): player two jumping into the leaf block (-50, -700, -6525):
+  "second power-up from the block at 86.42s", two leaves side by side in the shot; player two
+  placed on both: "Luigi picks up a power-up" twice, the bottom screen's reserve then holds a leaf
+  and the lives read "x4" with no head. Checkpoint (2925, -170, -8100): reached by player two,
+  "player 2: Luigi's emblem" and the green L flag in the shot; by player one, Mario's. Players
+  1000 apart sideways: both positions framed (player two behind the block's bricks there).
+- Not checked: the emblem after a restart from the checkpoint; the world map's counters (same
+  setter); fire flowers, boomerangs and stars from blocks (same code paths).
+
 ## 2026-12-10 (late night): Windows co-op: both players in frame; separate voices
 
 - Asked (user): a camera that keeps both brothers in frame up to a set distance; each player with
