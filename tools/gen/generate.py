@@ -250,6 +250,15 @@ PRE_PATCHES = {
     0x186DDC: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_item_offset(u32); msr_coop_item_offset(r13 + 0x18u); }', '#endif']),
     0x146B68: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_part(u32, u32); msr_coop_item_part(r0, r1); }', '#endif']),
     0x146BB8: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_item_offset(u32); msr_coop_item_offset(r13 + 0x20u); }', '#endif']),
+    # 2P: tightropes (Rope). Every frame the rope's movement (0x26DF00, its vtable +0x1C) puts the
+    # point its sensors follow (+0x90; the bind sensor, type 0xC) at the place on the rope nearest
+    # player one (0x27A5C4, into 0x2778A8 with the rope's start in r5 and end at +0x6C). A player's
+    # foot meets that sensor to get on (0x130430 lists it, 0x376DAC sends 0x37 and 0x38), so player
+    # two fell through. The point now follows whichever player is nearer the rope. The rope's
+    # landing check (0x2D85C8) and its bind (0x2D9268) read player one's velocity through 0x2D1948:
+    # the touching player's instead (the sender's sensor in r7 there, at the rope's +0x110 here).
+    0x26DF14: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_rope_player_pos(u32, u32, u32); r0 = msr_coop_rope_player_pos(r0, r5, r4 + 0x6Cu); }', '#endif']),
+    0x2D1954: ('bl', ['#ifdef _WIN32', '{ extern u32 msr_coop_rope_toucher(u32, u32, u32, u32); r0 = msr_coop_rope_toucher(r0, rd32(r13 + 4u), r7, r4); }', '#endif']),
     # 2P: separate voices. The sound start-info object for Luigi (0x41E270, vtable 0x3D1894; Mario's
     # is 0x3E2700, which does nothing) sends a player voice to Luigi's bank as it starts (0x3448C8,
     # r1 the sound's request). With it installed for both (coop_test.c voice_frame), it acts only for
@@ -403,7 +412,7 @@ def gen_function(prog, fn, stats, problems):
     for k, a in enumerate(addrs):
         ins = fn.insns[a]
         out.append('L_%08X: // %s %s' % (a, ins.mnem, ins.op_str))
-        if a in PRE_PATCHES:
+        if a in PRE_PATCHES and not ins.thumb:   # ARM code; a Thumb function misfound over it is left alone
             want, lines = PRE_PATCHES[a]
             if ins.mnem != want:
                 raise SystemExit('pre-patch at %08X expects %s, found %s %s' % (a, want, ins.mnem, ins.op_str))

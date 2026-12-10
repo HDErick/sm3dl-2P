@@ -5,6 +5,43 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-10 (afternoon): Windows co-op: tightropes for player two; a downed player's star
+
+- Asked (user): with a Super Star, Luigi falling into a pit kept the star music playing; player
+  two could not walk on tightropes (World 1-1).
+- Tightropes (Rope, vtable 0x3D21D4): every frame the rope's movement 0x26DF00 (vtable +0x1C)
+  sets the point its two sensors follow (+0x90) to the place on the rope nearest player one
+  (0x27A5C4 into 0x2778A8, start r5, end +0x6C). A player gets on when the foot sensor ("Foot")
+  meets the bind sensor (type 0xC): the contact handler 0x130430 lists it (0x1B46A8), the binder
+  0x376DAC sends 0x37 then 0x38, and the rope's handler 0x2D8570 binds the sender (0x2D9244,
+  through the patched bind helper 0x2786A4). With player one away the sensors sat at his end of
+  the rope, so player two's foot never met them and he fell through. Pre-patch at 0x26DF14: the
+  point follows the player nearer the rope's span. The rope's landing check and bind also read
+  player one's velocity (0x2D1948; pre-patch at 0x2D1954 for the callers 0x2D85C8 and 0x2D9268):
+  the touching player's now.
+- Found by traces: messages to the rope (Mario 0x37 and 0x38 at the landing, Luigi only 0x1D and
+  0x13), the binder's candidates (none for Luigi), the Foot sensor's contacts and the sensor
+  positions (x following Mario's).
+- Star: each player has a star part (vtable 0x3CFCBC, created at 0x1AB594; its +8 is the player's
+  [data +0x18]); the player's update (0x309008, through 0x3092E8) runs its frame 0x19F674, which
+  counts +0x1C down while +0x19, stops the star music at 15 (if +0x18) and ends the star at 0; the
+  game cuts it short only for its own miss (state 6). A co-op player who is down never gets there.
+  Now when a player goes down (and each frame while down) the count is cut to 15: the music stops
+  on the next frame and the star ends as it would. The part is found once per scene by a heap
+  scan.
+- Generator: pre-patches are skipped in Thumb functions. One found over ARM code at 0x130092 runs
+  through 0x130430 and decoded it as Thumb, which made the patch check fail.
+- Test switch: MSR_COOP_STICK=from,to,x,y,who holds a player's circle pad.
+- Evidence (World 1-1, the rope from (550, -850, -5600) to (1650, -850, -5600)): each player
+  placed on the block before it, the other away, the stick held right and A at 87 s. Before: Mario
+  "bound by the object at 002D9260" and along the rope at y -850; Luigi at y -899 then in the
+  water (-1173). After: Luigi "bound", at y -850 from 89 s (x 895, 1087, 1387), the shot shows him
+  on the rope; Mario as before. A downed Luigi (pit at 89 s) keeps falling in the position log, so
+  his update (and the star frame in it) runs while he is down.
+- Not checked: the star itself. World 1-1 has no Super Star (no star block; its item pool has
+  none, and a block forced to give one crashed in 0x2D0578), and calling the star's start
+  (0x2CF81C, ending in 0x19F844) from a test hit a call through the part's +4 with a null target.
+
 ## 2026-12-10 (night, later): Windows co-op: reserve, double power-ups, checkpoint, lives icon
 
 - Asked (user): the camera a little further apart; player two's power-ups reach the item reserve;

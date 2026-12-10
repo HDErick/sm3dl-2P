@@ -499,6 +499,40 @@ static void lose_life(Cpu* cpu) {
     *cpu = saved;
 }
 
+// Star (Super Star) of a player who goes down: each player has a star part (vtable 0x3CFCBC; its
+// +8 is the player's [data +0x18]); its frame 0x19F674 counts the star down at +0x1C (on while
+// +0x19), stops the star music on the count 15 (0x19F698, if +0x18) and ends the star at 0. The
+// game stops it at once only for its own miss (the player's state 6); a co-op player who is down
+// never gets there, so the music went on. Down, the count is cut to 15: the music stops then, and
+// the star ends as it would.
+enum { STAR_VT = 0x3CFCBC, STAR_MUSIC_STOP_COUNT = 15 };
+static u32 star_part[2], star_missed[2];
+static unsigned star_scene = ~0u;
+
+static u32 star_of(int i) {
+    u32 actor = i ? luigi : mario, data = in_heap(actor) ? rd32(actor + 0x74) : 0;
+    if (!in_heap(data)) return 0;
+    u32 key = rd32(data + 0x18);
+    if (star_scene != COURSE_ID) { memset(star_part, 0, sizeof star_part); memset(star_missed, 0, sizeof star_missed); star_scene = COURSE_ID; }
+    u32 c = star_part[i];
+    if (c && rd32(c) == STAR_VT && rd32(c + 8) == key) return c;
+    star_part[i] = 0;
+    if (star_missed[i] == key) return 0;   // looked for in this scene: not again every frame
+    for (u32 a = 0x14000000u; a < 0x18000000u - 0x20u; a += 4)
+        if (rd32(a) == STAR_VT && rd32(a + 8) == key) { star_part[i] = a; break; }
+    if (!star_part[i]) star_missed[i] = key;
+    return star_part[i];
+}
+
+static void star_end(int i) {
+    u32 c = star_of(i);
+    if (!c || !g_mem[c + 0x19]) return;
+    s32 count = (s32)rd32(c + 0x1C);
+    if (count <= STAR_MUSIC_STOP_COUNT) return;
+    wr32(c + 0x1C, STAR_MUSIC_STOP_COUNT);
+    msr_receipt("2P: %s's star ends (down)", player_name(i ? luigi : mario));
+}
+
 static void deaths_frame(Cpu* cpu) {
     static u64 last;
     u64 now = sched_now_ns();
@@ -529,12 +563,13 @@ static void deaths_frame(Cpu* cpu) {
         down[i] = 1;
         down_at[i] = now;
         both_down = down[!i];
-        if (!both_down) lose_life(cpu);
+        if (!both_down) { lose_life(cpu); star_end(i); }
         msr_receipt("2P: %s is down at %.2fs%s", player_name(actor), now / 1e9, both_down ? " (both down)" : "");
     }
     if (both_down) return;
     for (int i = 0; i < 2; i++) {
         u32 actor = i ? luigi : mario, other = i ? mario : luigi;
+        if (down[i]) star_end(i);   // again while down (it does nothing once the star is past 15)
         if (!down[i] || now - down_at[i] < REVIVE_NS) continue;
         float p[3];
         if (!player_position(other, p)) continue;
@@ -868,6 +903,34 @@ static u32 tree_contact_player(u32 sender) {
     u32 actor = rd32(sender + HIT_SENSOR_ACTOR);
     if (actor != mario && actor != luigi) return 0;
     return rd32(actor) == PLAYER_VTABLE ? actor : 0;
+}
+
+// Tightropes (see generate.py at 0x26DF14): the position the free rope places its bind sensor by.
+static float segment_distance_sq(const float p[3], const float a[3], const float b[3]) {
+    float ab[3], ap[3], t = 0, len = 0;
+    for (int k = 0; k < 3; k++) { ab[k] = b[k] - a[k]; ap[k] = p[k] - a[k]; t += ab[k] * ap[k]; len += ab[k] * ab[k]; }
+    t = len > 0 ? t / len : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    float d = 0;
+    for (int k = 0; k < 3; k++) { float e = ap[k] - ab[k] * t; d += e * e; }
+    return d;
+}
+
+u32 msr_coop_rope_player_pos(u32 player_one_pos, u32 start, u32 end) {
+    if (!test_enabled() || !msr_coop_has_players()) return player_one_pos;
+    float a[3], b[3], p[2][3];
+    memcpy(a, g_mem + start, 12);
+    memcpy(b, g_mem + end, 12);
+    if (!player_position(mario, p[0]) || !player_position(luigi, p[1])) return player_one_pos;
+    int two = segment_distance_sq(p[1], a, b) < segment_distance_sq(p[0], a, b);
+    return two ? rd32(luigi + 0x14) + 4 : player_one_pos;
+}
+
+enum { ROPE_LANDING_CHECK_RETURN = 0x2D85CC, ROPE_BIND_RETURN = 0x2D926C, ROPE_SENDER = 0x110 };
+u32 msr_coop_rope_toucher(u32 player_one, u32 caller, u32 r7, u32 r4) {
+    u32 sender = caller == ROPE_LANDING_CHECK_RETURN ? r7 : caller == ROPE_BIND_RETURN && in_heap(r4) ? rd32(r4 + ROPE_SENDER) : 0;
+    u32 actor = sender && test_enabled() ? tree_contact_player(sender) : 0;
+    return actor ? actor : player_one;
 }
 
 void msr_coop_item_collector(u32 sender) {   // 0: the question answered
@@ -1234,6 +1297,20 @@ void msr_coop_poll_input(void) {
             msr_buttons |= buttons;
         hold = strchr(hold, ';');
         if (hold) hold++;
+    }
+    // MSR_COOP_STICK=from,to,x,y,who[;...] (with MSR_COOP_TRACE): a test that holds a player's
+    // circle pad (-156..156; who: 1 Mario, 2 Luigi, 3 both) from one second to another.
+    const char* stick = trace_positions ? getenv("MSR_COOP_STICK") : NULL;
+    for (unsigned item = 0; stick && *stick && item < 16; item++) {
+        extern s16 msr_circle_x, msr_circle_y;
+        unsigned from, to, who;
+        int sx, sy;
+        if (sscanf(stick, "%u,%u,%d,%d,%u", &from, &to, &sx, &sy, &who) == 5 && second >= from && second < to) {
+            if (who & 1) { msr_circle_x = (s16)sx; msr_circle_y = (s16)sy; }
+            if (who & 2) { msr_luigi_circle_x = (s16)sx; msr_luigi_circle_y = (s16)sy; }
+        }
+        stick = strchr(stick, ';');
+        if (stick) stick++;
     }
     static unsigned scene_seen;
     if (trace_positions && scene_seen != msr_scene_changes) {
