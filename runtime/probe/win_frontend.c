@@ -151,6 +151,14 @@ static void show_lcd(int screen, u32 address, u32 stride, u32 format) {
     // Fast-forward still scans out the clear color on frames where the game skipped its draws.
     // Keep those frames out of GDI and switch only after normal rendering has resumed.
     if (msr_coop_boot_pending()) {
+        if (screen == 0 && getenv("MSR_COOP_SHOT")) {
+            // Test shots (the world map) still come from the frames the game draws while it is fast
+            // forwarded; the skipped ones scan out the clear color alone.
+            static u32 boot_top[TOP_WIDTH * LCD_HEIGHT];
+            if (pica_copy_screen_bgrx(boot_top, 0, address, stride, format) &&
+                (boot_top[0] != boot_top[TOP_WIDTH * 120 + 200] || boot_top[0] != boot_top[TOP_WIDTH * 200 + 100]))
+                msr_coop_top_frame(boot_top, 0);
+        }
         if (screen == 1) {
             AcquireSRWLockExclusive(&lcd_lock);
             if (pica_copy_screen_bgrx(lcd_pixels[1], 1, address, stride, format))

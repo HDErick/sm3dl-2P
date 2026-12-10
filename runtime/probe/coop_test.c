@@ -972,6 +972,245 @@ u32 msr_coop_rope_toucher(u32 player_one, u32 caller, u32 r7, u32 r4) {
     return actor ? actor : player_one;
 }
 
+// Player two's power-up, kept like player one's. The game data (0x2913C4) has a 0x60-byte record
+// per save file (base +4, current file +8); its byte +6 is player one's form (0x25B390 sets it from
+// the course status, 0x25B5C8 resets it). The course status (0x25BB58) holds the form at +4: at a
+// course's end 0x257368 copies player one's form there ([[data +0x40]], 0x2708BC; 0x176BE8), a miss
+// resets it (0x176B90) and 0x25B608 clears the status (+0x20 then 0: the record counts). A player
+// starts with 0x25B784: the status's form while +0x20 is set, else the record's.
+// Player two gets the same from these hooks: his own status form and a record per save file,
+// written to CoopPlayerTwo.bin in the save folder whenever the game writes GameData.bin (the
+// game's file is never changed, so saves from before keep working: a file with no record for
+// player two starts him as player one, as before). He gets his start form in a course as player one
+// gets his (0x27381C, below), in a castle's or airship's intro from the demo player's init, and on
+// the world map from 0x25B784 while his map model is built.
+#define P2_SLOTS 8
+#define P2_FILE_MAGIC "SM3DLP2F"
+enum { GAME_DATA_GET = 0x2913C4, COURSE_STATUS_GET = 0x25BB58, RECORD_SIZE = 0x60 };
+extern char msr_save_dir[512];
+extern void (*msr_save_written)(void);
+int msr_coop_form_override = -1;
+int msr_coop_start_form(void) { return msr_coop_form_override; }
+static int p2_record[P2_SLOTS];    // -1 none
+static int p2_status = -1;         // -1 none
+static int p2_loaded;
+
+static u32 guest_call0(Cpu* cpu, u32 fn) {
+    Cpu saved = *cpu;
+    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+    cpu->r[14] = 0;
+    msr_call_indirect(cpu, fn);
+    u32 result = cpu->r[0];
+    *cpu = saved;
+    return result;
+}
+
+static void p2_forms_write(void) {
+    if (!p2_loaded || !msr_save_dir[0]) return;
+    char path[600];
+    snprintf(path, sizeof path, "%s/CoopPlayerTwo.bin", msr_save_dir);
+    FILE* f = fopen(path, "wb");
+    if (!f) return;
+    u8 out[8 + P2_SLOTS];
+    memcpy(out, P2_FILE_MAGIC, 8);
+    for (int k = 0; k < P2_SLOTS; k++) out[8 + k] = p2_record[k] < 0 ? 0xFF : (u8)p2_record[k];
+    fwrite(out, 1, sizeof out, f);
+    fclose(f);
+    msr_receipt("2P: player two's power-ups saved (files %d %d %d)", p2_record[0], p2_record[1], p2_record[2]);
+}
+
+static void p2_forms_load(void) {
+    if (p2_loaded) return;
+    p2_loaded = 1;
+    msr_save_written = p2_forms_write;
+    for (int k = 0; k < P2_SLOTS; k++) p2_record[k] = -1;
+    char path[600];
+    snprintf(path, sizeof path, "%s/CoopPlayerTwo.bin", msr_save_dir);
+    FILE* f = fopen(path, "rb");
+    if (!f) return;
+    u8 in[8 + P2_SLOTS];
+    if (fread(in, 1, sizeof in, f) == sizeof in && !memcmp(in, P2_FILE_MAGIC, 8))
+        for (int k = 0; k < P2_SLOTS; k++) p2_record[k] = in[8 + k] <= 6 ? in[8 + k] : -1;
+    fclose(f);
+    msr_receipt("2P: player two's power-ups loaded (files %d %d %d)", p2_record[0], p2_record[1], p2_record[2]);
+}
+
+static int record_slot(Cpu* cpu, u32 record) {
+    u32 gd = guest_call0(cpu, GAME_DATA_GET);
+    if (!in_heap(gd) && gd < 0x08000000u) return -1;
+    u32 base = rd32(gd + 4);
+    if (record < base || (record - base) % RECORD_SIZE) return -1;
+    u32 k = (record - base) / RECORD_SIZE;
+    return k < P2_SLOTS ? (int)k : -1;
+}
+
+static int current_slot(Cpu* cpu) {
+    u32 gd = guest_call0(cpu, GAME_DATA_GET);
+    if (!in_heap(gd) && gd < 0x08000000u) return -1;
+    u32 k = rd32(gd + 8);
+    return k < P2_SLOTS ? (int)k : -1;
+}
+
+// The form player two starts with (0x25B784's answer for him); -1: as player one.
+static int p2_start_form(Cpu* cpu) {
+    if (!test_enabled()) return -1;
+    p2_forms_load();
+    u32 st = guest_call0(cpu, COURSE_STATUS_GET);
+    if (in_heap(st) && rd32(st + 0x20) && p2_status >= 0) return p2_status;
+    int slot = current_slot(cpu);
+    return slot >= 0 ? p2_record[slot] : -1;
+}
+
+// Pre-patches: 0x257368 (player one's form to the status), 0x176B90 (a miss), 0x25B608 (status
+// cleared), 0x25B390 (r0 the record: the status's form to it), 0x25B5C8 (r0 the record: reset).
+void msr_coop_form_event(Cpu* cpu, int what, u32 record) {
+    if (!test_enabled()) return;
+    p2_forms_load();
+    if (what == 0) {
+        if (!luigi || player_scene != COURSE_ID) return;
+        u32 data = rd32(luigi + 0x74);
+        u32 holder = in_heap(data) ? rd32(data + 0x40) : 0;
+        int form = down[1] || !in_heap(holder) ? 0 : (int)rd32(holder);
+        if (form < 0 || form > 6) form = 6;
+        if (form == 6) form = 3;   // as 0x176BE8
+        p2_status = form;
+        msr_receipt("2P: player two's power-up at the course's end: %d", form);
+    } else if (what == 1) {
+        p2_status = 0;
+    } else if (what == 2) {
+        p2_status = -1;
+    } else {
+        int slot = record_slot(cpu, record);
+        if (slot < 0) return;
+        if (what == 3 && p2_status >= 0) p2_record[slot] = p2_status == 6 ? 0 : p2_status;
+        if (what == 4) p2_record[slot] = 0;
+    }
+}
+
+// A course gives player one his start form with 0x27381C (r0 the form: [data +0x40]'s 0x1980E0,
+// which sets the holder's +4 and asks for the change with +0x10); player two gets his the same way.
+void msr_coop_form_apply(Cpu* cpu) {
+    if (!test_enabled() || !luigi || player_scene != COURSE_ID) return;
+    int form = p2_start_form(cpu);
+    u32 data = rd32(luigi + 0x74);
+    u32 holder = in_heap(data) ? rd32(data + 0x40) : 0;
+    if (form < 0 || !in_heap(holder)) return;
+    wr32(holder + 4, (u32)form);
+    g_mem[holder + 0x10] = 1;
+    msr_receipt("2P: player two starts with power-up %d", form);
+}
+
+// The world map (the course select scene, 0x17CB14) shows player one as a course select player
+// (0x40 bytes, made by 0x188F18 at scene +0x40), whose init 0x188DA8 builds his model (+8) like a
+// player's (0x161C2C, the brother's tables, the form from 0x25B784) and puts it at +0xC. The map is
+// a row of courses along x (0x188CC0: the model at the course's index times +0x2C).
+// In co-op a second one is made at that init (a copy taken before it, inited with 0x277CE4
+// answering for the other brother and 0x25B784 with his form) and only its model is used: every
+// frame (the model's control, 0x133E60) it takes player one's model's pose (+0x14: position at +4,
+// rotation in degrees at +0x10), MAP_LEFT to the left, and the animations player one's model starts
+// (0x27F23C) are started on it too. Before player one's entrance on a world's first visit his model
+// is hidden (+0x59 set) and has no animation; player two's waits out of view until then.
+enum { MAP_PLAYER_SIZE = 0x40, MAP_PLAYER_INIT = 0x188DA8, START_ACTION = 0x27F23C };
+#define MAP_LEFT 90.0f
+#define MAP_AWAY 100000.0f
+extern int msr_coop_brother_override;   // 0x277CE4's answer while set (below)
+static u32 map_one, map_two;
+static unsigned map_scene;
+static int map_busy;
+
+static u32 map_guest_call(Cpu* cpu, u32 fn, u32 self) {
+    Cpu saved = *cpu;
+    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+    cpu->r[14] = 0;
+    cpu->r[0] = self;
+    map_busy = 1;
+    msr_call_indirect(cpu, fn);
+    map_busy = 0;
+    u32 result = cpu->r[0];
+    *cpu = saved;
+    return result;
+}
+
+// Player one's archives (ObjectData/Mario, his forms and their silhouettes) are kept from boot; a
+// course loads player two's on demand into its own holder, the last in the holder ring (0x243270
+// finds it with 0x29111C and hands it to 0x290B10, r0 the ring: array, capacity, start, count). The
+// world map has no holder of that kind, so the search runs past the ring's live entries onto the
+// slot after them: null the first time, a freed holder (the last course's) later. While the map's
+// player two is made, his archives go into the ring's last holder instead, the map scene's own,
+// which goes with the scene (a longer-lived one would keep textures whose video memory the next
+// scene reuses).
+u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the ring, r2 the holder
+    if (!map_busy || !in_heap(ring)) return holder;
+    u32 array = rd32(ring), capacity = rd32(ring + 4), start = rd32(ring + 8), count = rd32(ring + 12);
+    if (!in_heap(array) || !count || !capacity || count > capacity) return holder;
+    for (u32 k = 0; k < count; k++)
+        if (rd32(array + 4 * ((start + k) % capacity)) == holder) return holder;
+    u32 last = rd32(array + 4 * ((start + count - 1) % capacity));
+    if (!in_heap(last)) return holder;
+    static unsigned told;
+    if (told != msr_scene_changes) {
+        told = msr_scene_changes;
+        msr_receipt("2P: player two's map archives go into the scene's holder %08X (not %08X)", last, holder);
+    }
+    return last;
+}
+
+int msr_coop_map_init(Cpu* cpu, u32 obj) {   // 1: done here
+    if (!test_enabled() || map_busy || !in_heap(obj)) return 0;
+    u8 fresh[MAP_PLAYER_SIZE];
+    memcpy(fresh, g_mem + obj, MAP_PLAYER_SIZE);
+    map_guest_call(cpu, MAP_PLAYER_INIT, obj);
+    int form = p2_start_form(cpu);
+    u32 two = map_guest_call(cpu, 0x2932A8u, MAP_PLAYER_SIZE);
+    if (!in_heap(two)) return 1;
+    memcpy(g_mem + two, fresh, MAP_PLAYER_SIZE);
+    msr_coop_brother_override = !p1_is_luigi;
+    msr_coop_form_override = form;
+    map_guest_call(cpu, MAP_PLAYER_INIT, two);
+    msr_coop_brother_override = -1;
+    msr_coop_form_override = -1;
+    map_one = obj;
+    map_two = two;
+    map_scene = msr_scene_changes;
+    msr_receipt("2P: world map with both brothers (map players %08X %08X, models %08X %08X, power-up %d)",
+                obj, two, rd32(obj + 8), rd32(two + 8), form);
+    return 1;
+}
+
+static int map_models(u32* one, u32* two) {
+    if (!map_two || map_scene != msr_scene_changes) return 0;
+    *one = rd32(map_one + 8);
+    *two = rd32(map_two + 8);
+    return in_heap(*one) && in_heap(*two) && in_heap(rd32(*one + 0x14)) && in_heap(rd32(*two + 0x14));
+}
+
+void msr_coop_model_control(Cpu* cpu, u32 model) {   // 0x133E60
+    (void)cpu;
+    u32 one, two;
+    if (map_busy || !map_models(&one, &two) || model != one) return;
+    u32 a = rd32(one + 0x14), b = rd32(two + 0x14);
+    float p[6];   // the position, then the rotation in degrees
+    memcpy(p, g_mem + a + 4, sizeof p);
+    p[0] -= MAP_LEFT;
+    if (g_mem[one + 0x59]) p[1] -= MAP_AWAY;   // player one not shown yet (until his entrance)
+    memcpy(g_mem + b + 4, p, sizeof p);
+}
+
+void msr_coop_start_action(Cpu* cpu, u32 actor, u32 name) {   // 0x27F23C
+    u32 one, two;
+    if (map_busy || !map_models(&one, &two) || actor != one) return;
+    Cpu saved = *cpu;
+    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+    cpu->r[14] = 0;
+    cpu->r[0] = two;
+    cpu->r[1] = name;
+    map_busy = 1;
+    msr_call_indirect(cpu, START_ACTION);
+    map_busy = 0;
+    *cpu = saved;
+    if (trace_positions) msr_receipt("2P test: map action \"%.32s\" at %.2fs", name >= 0x100000u && name < 0x17fffe00u ? (const char*)(g_mem + name) : "?", sched_now_ns() / 1e9);
+}
+
 // Course intros. A castle's or airship's start event plays a demo stage whose player is a model
 // of its own: DemoPlayer (0x94 bytes, vtable 0x3CA050). Its init (0x15A9D0, r1/r2 the demo's
 // placement) reads the five action names into +4 (count +8), sets the placement matrix at +0xC
@@ -1044,6 +1283,8 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
     u32 two = demo_guest_call(cpu, GAME_NEW, DEMO_PLAYER_SIZE, 0, 0);
     if (!in_heap(two)) return 1;
     memcpy(g_mem + two, fresh, DEMO_PLAYER_SIZE);
+    int form = p2_start_form(cpu);
+    if (form >= 0) wr32(two + 0x80, (u32)form);   // the constructor's r1 (0x15ADEC), from 0x25B784
     msr_coop_brother_override = !p1_is_luigi;
     demo_guest_call(cpu, DEMO_INIT, two, 0, 0);
     msr_coop_brother_override = -1;

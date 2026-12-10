@@ -5,6 +5,56 @@ MSR-nx's own log is kept as docs/msr-progress-log.md for reference.
 Commit hashes quoted in entries before release 0.8.0 (2026-11-22) are from before the history was
 rewritten to change the commits' author details; those commits are on the branch under new hashes.
 
+## 2026-12-10 (night): Windows co-op: Luigi's own power-up (intros, courses, saved); both brothers on the world map
+
+- Asked (user): in the new intros Luigi had Mario's power-up, not his own; Luigi's power-up should
+  be saved like Mario's without making older saves invalid; both players on the world map, Luigi
+  to Mario's left.
+- Where the form lives: the game data (0x2913C4) holds a 0x60-byte record per save file (base +4,
+  current file +8), byte +6 player one's form, set from the course status by 0x25B390 and reset
+  by 0x25B5C8. The course status (0x25BB58) keeps the form at +4 (valid while +0x20 is set):
+  0x257368 copies player one's form there at a course's end, 0x176B90 resets it on a miss,
+  0x25B608 clears the status. 0x25B784 reads the start form (status, else record).
+- Player two's: pre-patches at those six places keep his own status form and a record per save
+  file. They are written to save/CoopPlayerTwo.bin ("SM3DLP2F" and 8 bytes, 0xFF for none) when
+  the game closes GameData.bin after writing it (hle_fs_cfg.c calls msr_save_written).
+  GameData.bin itself is never changed, so old saves keep loading. With no record, Luigi starts in
+  player one's form, as before. Applied: in a course at 0x27381C, which gives player one his start
+  form ([data +0x40]: +4 the form, +0x10 the change request), now done for player two as well.
+  In an intro, the demo player's constructor form (+0x80) of the second DemoPlayer.
+- World map: the course select player (0x40 bytes, scene +0x40) builds its model in its init
+  0x188DA8. In co-op a second one is made there: a copy taken before the init, inited with
+  0x277CE4 answering the other brother and 0x25B784 his form. Every frame its model takes player
+  one's model's pose (+0x14: position +4, rotation in degrees +0x10), 90 units to the left.
+  0x133E60, the model's control, is the hook. Every action player one's model starts (0x27F23C) is
+  started on it too. Before player one's entrance (his model's +0x59 set, no animation) it waits
+  out of view.
+- Player two's archives on the map: player one's archives (his forms and silhouettes) are kept
+  from boot. A course loads player two's on demand into its own holder, the last in the holder
+  ring (0x243270, 0x29111C, then 0x290B10 with r0 the ring). The map has no holder of that kind.
+  The search runs past the ring's live entries: the slot after them is null on a first visit
+  (crash at 0x290B24) and a freed holder (the last course's) later (jump to 0). While the map's
+  player two is built, a holder outside the ring is replaced with the ring's last, the scene's own.
+- Tried and dropped: the boot holder for those archives. Loading them there late gave noise
+  textures in the next course, since their video memory went with the map. Registering player
+  two's whole set at boot beside player one's (after 0x102058) ran out of that heap: a Break in
+  the allocator 0x2933C8.
+- The "flat orange" tanooki Luigi of the first intro test was the suit itself: zoomed shots show
+  face, gloves and tail textured.
+- MSR_COOP_SHOT also saves the top screen while the boot is fast-forwarded (frames that are not
+  one flat color), for world map shots.
+- Evidence (test save, MSR_COOP_ENTER_W1_1):
+  - CoopPlayerTwo.bin with 3s: "world map with both brothers (... power-up 3)". Shots at 67 to
+    72 s: no Luigi until Mario's entrance, then tanooki Luigi at his left, walking with him to the
+    1-1 node.
+  - 1-1: "player two starts with power-up 3", textured tanooki Luigi beside Mario at 86 s.
+  - Swap "1 7": "castle intro with both brothers", tanooki Luigi at the gate.
+  - With 2s, fire Luigi.
+  - Both placed at 1-1's goal pole (10425, 500, -14850) at 86 s, with 2s: "power-up at the
+    course's end: 2", the map again with fire Luigi, "power-ups saved (files 2 2 2)" with
+    GameData.bin.
+  - With 0xFF in every slot: Luigi as Mario (0), saved as 00 FF FF ..., only the open file's slot.
+
 ## 2026-12-10 (evening): Windows co-op: power-ups split from one block; both brothers in castle and airship intros
 
 - Asked (user): power-ups from a block should come from the same place and split in the air;

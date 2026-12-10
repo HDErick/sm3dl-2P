@@ -269,6 +269,21 @@ PRE_PATCHES = {
     0x15A86C: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15A86Cu); }', '#endif']),
     0x15AD00: ('ldrb', ['#ifdef _WIN32', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15AD00u); }', '#endif']),
     0x277CE4: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_brother_override; if (msr_coop_brother_override >= 0) { r0 = (u32)msr_coop_brother_override; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    # 2P: player two's power-up kept like player one's (coop_test.c "Player two's power-up"): the
+    # course status's form (course end, miss, cleared), the save record's (set, reset), and his
+    # start form in a course (0x27381C, as player one's is given).
+    0x257368: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 0, 0); }', '#endif']),
+    0x176B90: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 1, 0); }', '#endif']),
+    0x25B608: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 2, 0); }', '#endif']),
+    0x25B390: ('cmp', ['#ifdef _WIN32', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 3, r0); }', '#endif']),
+    0x25B5C8: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 4, r0); }', '#endif']),
+    0x27381C: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_form_apply(Cpu*); SYNC_OUT; msr_coop_form_apply(c); }', '#endif']),
+    # 2P: both brothers on the world map (coop_test.c "The world map"); 0x25B784 answers with player
+    # two's start form while his map model is built, and 0x290B10 below gives his archives a holder.
+    0x188DA8: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_map_init(Cpu*, u32); SYNC_OUT; if (msr_coop_map_init(c, r0)) { c->pc = r14; return; } }', '#endif']),
+    0x25B784: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_start_form(void); int f_ = msr_coop_start_form(); if (f_ >= 0) { r0 = (u32)f_; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    0x133E60: ('ldrb', ['#ifdef _WIN32', '{ extern void msr_coop_model_control(Cpu*, u32); SYNC_OUT; msr_coop_model_control(c, r0); }', '#endif']),
+    0x27F23C: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_start_action(Cpu*, u32, u32); SYNC_OUT; msr_coop_start_action(c, r0, r1); }', '#endif']),
     # 2P: separate voices. The sound start-info object for Luigi (0x41E270, vtable 0x3D1894; Mario's
     # is 0x3E2700, which does nothing) sends a player voice to Luigi's bank as it starts (0x3448C8,
     # r1 the sound's request). With it installed for both (coop_test.c voice_frame), it acts only for
@@ -395,7 +410,8 @@ PRE_PATCHES = {
     0x2DDD10: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(1, r1, r0); }']),
     0x290690: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(2, r1, r0); }']),
     0x2907C8: ('add', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(3, 0, 0); }']),
-    0x290B10: ('push', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(6, r14, 0); msr_dbg_res(5, r1, r2); }']),
+    0x290B10: ('push', ['#ifdef _WIN32', '{ extern u32 msr_coop_archive_holder(u32, u32); r2 = msr_coop_archive_holder(r0, r2); }', '#endif',
+                        '{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(6, r14, 0); msr_dbg_res(5, r1, r2); }']),
     0x289DD4: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(7, r11, r6); }']),
     0x289DEC: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(8, r11, r6); }']),
     0x1BF658: ('ldr', ['{ extern void msr_dbg_res(int, u32, u32); msr_dbg_res(9, r13, r14); }']),

@@ -43,7 +43,12 @@ typedef struct {
     u64 base, size;
     int writable;
     int romfs;   // the game's romfs.bin: reads go through the chunk cache
+    int game_save, written;   // the save archive's GameData.bin, and written since it was opened
 } HostFile;
+
+// Called when the game closes its save file (GameData.bin) after writing it: co-op keeps player
+// two's own save data beside it (coop_test.c).
+void (*msr_save_written)(void);
 
 #define MAX_FILES 64
 static HostFile g_files[MAX_FILES];
@@ -84,6 +89,8 @@ static int add_file(FILE* fp, u64 base, int writable) {
             g_files[k].base = base;
             g_files[k].size = size_of(fp) - base;
             g_files[k].writable = writable;
+            g_files[k].romfs = 0;
+            g_files[k].game_save = g_files[k].written = 0;
             return k;
         }
     fclose(fp);
@@ -433,6 +440,7 @@ static u32 open_file(u32 archive_id, u32 path_type, u32 path_ptr, u32 path_size,
         if (!read_path(path_type, path_ptr, path_size, rel, sizeof rel)) { *err = ERR_INVALID_PATH; return 0; }
         int f = -1;
         *err = save_open_file(rel, flags, &f);
+        if (!*err && f > 0 && archive_id == ARCHIVE_SAVEDATA && strstr(rel, "GameData.bin")) g_files[f].game_save = 1;
         msr_receipt("fs: archive %X open \"%s\" flags %X -> %08X", archive_id, rel, flags, *err);
         return *err ? 0 : file_session(f);
     }
@@ -515,6 +523,7 @@ static int fs_file(Ipc* q, KObject* o) {
             put = (u32)fwrite(g_mem + src, 1, size, f->fp);
             fflush(f->fp);
             if (off + put > f->size) f->size = off + put;
+            if (put) f->written = 1;
         }
         msr_log("fs: write %X bytes at %llX (%X written)", size, (unsigned long long)off, put);
         ipc_set(q, 0, IPC_HDR(0x0803, 2, 2));
@@ -545,11 +554,15 @@ static int fs_file(Ipc* q, KObject* o) {
         ipc_reply(q, w, 1);
         return 1;
     }
-    case 0x0808:  // Close
+    case 0x0808: {  // Close
         if (f->fp) fclose(f->fp);
+        int saved = f->game_save && f->written;
         f->fp = 0; f->romfs = 0;   // the game closes the session handle itself
+        f->game_save = f->written = 0;
+        if (saved && msr_save_written) msr_save_written();
         ipc_reply(q, 0, 0);
         return 1;
+    }
     case 0x0807: case 0x0809: case 0x080A:  // SetAttributes, Flush, SetPriority
         ipc_reply(q, 0, 0);
         return 1;
