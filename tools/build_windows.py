@@ -11,6 +11,7 @@ import sys
 
 from extract_3ds import EXPECTED, get_layout
 from make_sd import sha256, translate
+from revive_prompt import write_revive_art
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -123,6 +124,7 @@ def compile_game(cc, generated, work, jobs, sdk, profile):
     inputs.sort(key=lambda item: -item[0].stat().st_size)
     headers_time = max(header.stat().st_mtime_ns for header in RUNTIME.glob('*/*.h'))
     build_time = max(headers_time, Path(cc).stat().st_mtime_ns)
+    revive_art_time = (work / 'revive_prompt_art.h').stat().st_mtime_ns
     vk_time = max([shader_header.stat().st_mtime_ns] +
                   [header.stat().st_mtime_ns for header in (RUNTIME / 'gpu/vk').glob('*.h')])
 
@@ -130,6 +132,8 @@ def compile_game(cc, generated, work, jobs, sdk, profile):
         src, name, extra = item
         obj = objects_dir / (name + '.o')
         newer_than = max(build_time, src.stat().st_mtime_ns, vk_time if src.parent.name == 'vk' else 0)
+        if name == 'rt_probe_coop_test':
+            newer_than = max(newer_than, revive_art_time)
         if not obj.is_file() or obj.stat().st_mtime_ns < newer_than:
             temp = obj.with_suffix('.tmp')
             print(f'  {src.name}', flush=True)
@@ -179,6 +183,7 @@ def main():
     data, work = args.data.resolve(), args.build_dir.resolve()
     try:
         generated = prepare_game(data, work)
+        write_revive_art(data / 'romfs.bin', work / 'revive_prompt_art.h')
         exe = compile_game(cc, generated, work, args.jobs, args.vulkan_sdk.resolve(),
                            'debug' if args.debug else 'fast')
     except subprocess.CalledProcessError as error:

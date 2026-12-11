@@ -411,6 +411,8 @@ static void probe_script(void) {
     s16 cx = 0, cy = 0;
 #ifdef _WIN32
     extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
+    void msr_coop_set_revive_a(unsigned held);
+    unsigned revive_luigi = 0;
     s16 lx = 0, ly = 0;
 #endif
     float rsx = 0, rsy = 0;
@@ -436,6 +438,7 @@ static void probe_script(void) {
             if (!strcmp(name, "LLEFT")) lx = -156;
             if (!strcmp(name, "LUP")) ly = 156;
             if (!strcmp(name, "LDOWN")) ly = -156;
+            if (!strcmp(name, "LA")) revive_luigi = 2;
 #endif
             if (!strcmp(name, "TOUCHITEM")) { msr_touch_down = 1; msr_touch_x = 160; msr_touch_y = 125; touch = 1; }   // the item box
             if (!strcmp(name, "RSLEFT")) rsx = -1.f;   // the right stick camera (Switch only otherwise)
@@ -449,6 +452,7 @@ static void probe_script(void) {
 #ifdef _WIN32
     msr_luigi_circle_x = lx && ly ? lx * 110 / 156 : lx;
     msr_luigi_circle_y = lx && ly ? ly * 110 / 156 : ly;
+    msr_coop_set_revive_a((b & 1u) | revive_luigi);
 #endif
     msr_cam_stick = rsx;
     { extern volatile float msr_cam_stick_y; msr_cam_stick_y = rsy; }

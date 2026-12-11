@@ -26,6 +26,7 @@ void msr_vk_finish_scanout(void);
 int msr_coop_fast_boot(void);
 int msr_coop_boot_pending(void);
 void msr_coop_top_frame(const u32* bgrx, int screen);
+void msr_coop_set_revive_a(unsigned held);
 int msr_coop_has_players(void);
 void msr_coop_note_world_map(const u32* pixels);
 
@@ -267,17 +268,28 @@ static void poll_input(void) {
     msr_circle_x = msr_circle_y = 0;
     msr_luigi_circle_x = msr_luigi_circle_y = 0;
     msr_touch_down = 0;
-    if (GetForegroundWindow() != window) { set_manual_touch(0); return; }
+    if (GetForegroundWindow() != window) {
+        msr_coop_set_revive_a(0);
+        set_manual_touch(0);
+        return;
+    }
 
-    XINPUT_STATE pad = {0};
-    for (DWORD i = 0; i < XUSER_MAX_COUNT; i++)
-        if (XInputGetState(i, &pad) == ERROR_SUCCESS) break;
-    set_manual_touch(key_down(VK_TAB) || (pad.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB));
     int coop = msr_coop_has_players();
+    XINPUT_STATE pads[2] = {0};
+    unsigned connected = 0;
+    for (DWORD i = 0; i < XUSER_MAX_COUNT && connected < (coop ? 2u : 1u); i++) {
+        XINPUT_STATE state;
+        if (XInputGetState(i, &state) == ERROR_SUCCESS) pads[connected++] = state;
+    }
+    XINPUT_STATE pad = pads[0];
+    set_manual_touch(key_down(VK_TAB) || (pad.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB));
     for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
         int luigi_key = coop && i >= 4 && i <= 7;
         if ((!luigi_key && key_down(keys[i])) || (pad.Gamepad.wButtons & pad_buttons[i])) msr_buttons |= 1u << i;
     }
+    unsigned revive = msr_buttons & 1u;
+    if (coop && (key_down(VK_RCONTROL) || (pads[1].Gamepad.wButtons & pad_buttons[0]))) revive |= 2u;
+    msr_coop_set_revive_a(revive);
 
     if (coop) {
         int x = key_down(VK_RIGHT) - key_down(VK_LEFT);

@@ -1030,6 +1030,9 @@ int msr_write_png(const char* path, const u8* rgb, u32 w, u32 h) {
 
 char msr_frames_dir[512];
 unsigned msr_frame_every = 30;
+#ifdef MSR_WINDOWS_FRONTEND
+void msr_coop_draw_revive_prompt(u8* pixels, int bytes_per_pixel);
+#endif
 
 // An LCD framebuffer is 240 pixels per column, columns left to right, each column bottom to top.
 void pica_write_screen_png(const char* path, u32 left_v, u32 stride, u32 format, int screen) {
@@ -1043,6 +1046,9 @@ void pica_write_screen_png(const char* path, u32 left_v, u32 stride, u32 format,
             u8* o = rgb + (y * W + x) * 3;
             o[0] = (u8)(clampf(c.r, 0, 1) * 255); o[1] = (u8)(clampf(c.g, 0, 1) * 255); o[2] = (u8)(clampf(c.b, 0, 1) * 255);
         }
+#ifdef MSR_WINDOWS_FRONTEND
+    if (screen == 0) msr_coop_draw_revive_prompt(rgb, 3);
+#endif
     msr_write_png(path, rgb, W, H);
     free(rgb);
 }
@@ -1063,6 +1069,7 @@ int pica_copy_screen_bgrx(u32* dst, int screen, u32 address, u32 stride, u32 for
     }
     if (!(region.perm & MSR_PERM_R) || stride < height * bpp ||
         (u64)(width - 1) * stride + height * bpp > region.size - (address - region.base)) return 0;
+    u32* pixels = dst;
     transfer_tables();
     for (u32 y = 0; y < height; y++) {
         const u8* column = g_mem + address + (height - 1 - y) * bpp;
@@ -1072,6 +1079,7 @@ int pica_copy_screen_bgrx(u32* dst, int screen, u32 address, u32 stride, u32 for
             *dst++ = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
         }
     }
+    if (screen == 0) msr_coop_draw_revive_prompt((u8*)pixels, 4);
     return 1;
 }
 #endif
