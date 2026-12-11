@@ -251,15 +251,33 @@ PRE_PATCHES = {
     0x186D68: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_appear(u32); msr_coop_item_appear(r0); }', '#endif']),
     0x146B68: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_part(u32, u32); msr_coop_item_part(r0, r1); }', '#endif']),
     0x2805B0: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_item_spawned(u32); msr_coop_item_spawned(r0); }', '#endif']),
-    # 2P: tightropes (Rope). Every frame the rope's movement (0x26DF00, its vtable +0x1C) puts the
-    # point its sensors follow (+0x90; the bind sensor, type 0xC) at the place on the rope nearest
-    # player one (0x27A5C4, into 0x2778A8 with the rope's start in r5 and end at +0x6C). A player's
-    # foot meets that sensor to get on (0x130430 lists it, 0x376DAC sends 0x37 and 0x38), so player
-    # two fell through. The point now follows whichever player is nearer the rope. The rope's
-    # landing check (0x2D85C8) and its bind (0x2D9268) read player one's velocity through 0x2D1948:
-    # the touching player's instead (the sender's sensor in r7 there, at the rope's +0x110 here).
-    0x26DF14: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_rope_player_pos(u32, u32, u32); r0 = msr_coop_rope_player_pos(r0, r5, r4 + 0x6Cu); }', '#endif']),
+    # 2P: a tightrope has one rider and one sensor position. Make a second native Rope in the
+    # factory allocation, initialize it from the same stage entry, and hide it and skip its posts.
+    0x397F64: ('bl', ['#ifdef _WIN32', '{ extern u32 msr_coop_rope_size(u32); r0 = msr_coop_rope_size(r0); }', '#endif']),
+    0x397F80: ('add', ['#ifdef _WIN32', '{ extern void msr_coop_rope_construct(Cpu*, u32, u32); SYNC_OUT; msr_coop_rope_construct(c, r0, r13); }', '#endif']),
+    **{address: ('pop', ['#ifdef _WIN32', '{ extern void msr_coop_rope_init(Cpu*, u32, u32); SYNC_OUT; msr_coop_rope_init(c, r4, r7); }', '#endif'])
+       for address in (0x2D91FC, 0x2D9210)},
+    0x2D9128: ('bl', ['#ifdef _WIN32', '{ extern int msr_coop_rope_skip_posts(u32); if (msr_coop_rope_skip_posts(r4)) goto L_002D912C; }', '#endif']),
+    0x2D91A8: ('vstr', ['#ifdef _WIN32', '{ extern int msr_coop_rope_hidden(u32); if (msr_coop_rope_hidden(r4)) goto L_002D9200; }', '#endif']),
+    0x2D8DCC: ('add', ['#ifdef _WIN32', '{ extern void msr_coop_rope_model(Cpu*, u32); SYNC_OUT; msr_coop_rope_model(c, r4); }', '#endif']),
+    # Each Rope moves its bind sensor toward its player and only accepts that player's messages.
+    # The landing check (0x2D85C8) and bind (0x2D9268) also need the sender's velocity (0x2D1948).
+    0x2D8570: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_rope_ignore(u32, u32); if (msr_coop_rope_ignore(r0, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    0x26DF14: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_rope_player_pos(u32, u32); r0 = msr_coop_rope_player_pos(r0, r4); }', '#endif']),
     0x2D1954: ('bl', ['#ifdef _WIN32', '{ extern u32 msr_coop_rope_toucher(u32, u32, u32, u32); r0 = msr_coop_rope_toucher(r0, rd32(r13 + 4u), r7, r4); }', '#endif']),
+    # 2P: intercept a confirmed goal-pole grab and defer the clear sequence until the other player
+    # grabs it or the grace period ends. Keep the pole's bind sensor by the eligible player.
+    0x316780: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_goal_reject(u32, u32, u32);',
+                         '  if (msr_coop_goal_reject(r0, r1, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    0x3168F0: ('mov', ['#ifdef _WIN32', '{ extern int msr_coop_goal_touch(Cpu*, u32, u32, u32); SYNC_OUT;',
+                        '  if (msr_coop_goal_touch(c, r4, r6, r7)) goto L_0031697C; }', '#endif']),
+    0x317E00: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_goal_frame(Cpu*, u32); SYNC_OUT; msr_coop_goal_frame(c, r0); }', '#endif']),
+    0x317ECC: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_goal_probe_position(u32, u32); r0 = msr_coop_goal_probe_position(r0, r4); }', '#endif']),
+    0x317EE4: ('vldr', ['#ifdef _WIN32', '{ extern u32 msr_coop_goal_probe_position(u32, u32); r0 = msr_coop_goal_probe_position(r0, r4); }', '#endif']),
+    # Mirror the goal sequence's rider-only animation and facing calls for the other controller.
+    **{address: (op, ['#ifdef _WIN32', '{ extern void msr_coop_goal_mirror(Cpu*, u32, u32, u32, u32); SYNC_OUT;',
+                       f'  msr_coop_goal_mirror(c, r0, r1, r14, 0x{address:X}u); }}', '#endif'])
+       for address, op in ((0x27303C, 'ldr'), (0x2695A4, 'ldr'), (0x26AA80, 'push'))},
     # 2P: castle and airship intros show both brothers. The demo stage's player is a model of its own
     # (DemoPlayer, vtable 0x3CA050); a second one for player two is made at its init and given the
     # same calls (coop_test.c "Course intros"). 0x277CE4 (the brother) answers for the second one
@@ -288,7 +306,17 @@ PRE_PATCHES = {
     # is 0x3E2700, which does nothing) sends a player voice to Luigi's bank as it starts (0x3448C8,
     # r1 the sound's request). With it installed for both (coop_test.c voice_frame), it acts only for
     # the player who is Luigi; player two's voices get a start info of their own (another sound player).
-    0x3448C8: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_voice_start(Cpu*, u32); if (!msr_coop_voice_start(c, r1)) { SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    0x3448C8: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_voice_start(u32); if (!msr_coop_voice_start(r1)) { SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    # Attribute the initialized sequence to its voice request. Reset recycled sequence players.
+    0x1C248C: ('mov', ['#ifdef _WIN32', '{ extern void msr_coop_voice_sequence_start(u32); msr_coop_voice_sequence_start(r4); }', '#endif']),
+    0x2BF56C: ('push', ['#ifdef _WIN32', '{ extern void msr_coop_voice_sequence_reset(u32); msr_coop_voice_sequence_reset(r0 + 0xF4u); }', '#endif']),
+    # Read the speaker's form for global variable 0 (sequence variable index 16).
+    0x214880: ('bl', ['#ifdef _WIN32', '{ extern int msr_coop_voice_sequence_form(u32);',
+                      '  if (r1 == 16u) { int small = msr_coop_voice_sequence_form(r0); if (small >= 0) { r4 = (u32)small; goto L_00214914; } } }', '#endif']),
+    # The sequence comparison opcodes read the variable through r5 with r9 (sb) the sequence.
+    **{address: ('cmp', ['#ifdef _WIN32', '{ extern u32 msr_coop_voice_sequence_variable(u32, u32, u32);',
+                         '  r0 = msr_coop_voice_sequence_variable(r9, r5, r0); }', '#endif'])
+       for address in (0x341124, 0x341238, 0x341258, 0x341268, 0x341278, 0x341288)},
     # 2P: the scene resource heap (0x24F33C) takes its size from the scene's settings, 8 MB by
     # default. Some scenes (world maps) ask for less and have no room left for Luigi's models.
     0x24F438: ('mov', ['#ifdef _WIN32', '{ extern u32 msr_coop_scene_heap(u32); r1 = msr_coop_scene_heap(r1); }', '#endif']),
@@ -298,8 +326,14 @@ PRE_PATCHES = {
     0x189168: ('pop', ['#ifdef _WIN32', '{ extern u32 msr_coop_player_one(Cpu*, u32, u32); r0 = msr_coop_player_one(c, r0, r13); }', '#endif']),
     # diag: a position found inside a DeathArea (0x26D264 returning, r4 the position)
     0x26D28C: ('pop', ['#ifdef _WIN32', '{ extern void msr_coop_death_area(u32, u32, u32); msr_coop_death_area(r0, r4, rd32(r13 + 12u)); }', '#endif']),
+    # 2P: after the scrolling camera builds its frustum, check each player with a separate timer.
+    0x35EEAC: ('ldrb', ['#ifdef _WIN32', '{ extern int msr_coop_scroll_deaths(Cpu*, u32); SYNC_OUT;',
+                         '  int result = msr_coop_scroll_deaths(c, r4);',
+                         '  if (result == 2) goto L_0035EF64; if (result == 1) goto L_0035EF44; }', '#endif']),
     # diag: the player placement call (0x2698A4, r0 the action controller), with its callers
-    0x2698A4: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_note_place(u32, u32, u32); msr_coop_note_place(r0, r14, r13); }', '#endif']),
+    0x2698A4: ('ldr', ['#ifdef _WIN32', '{ extern void msr_coop_note_place(u32, u32, u32); msr_coop_note_place(r0, r14, r13); }',
+                       '{ extern void msr_coop_goal_mirror(Cpu*, u32, u32, u32, u32); SYNC_OUT;',
+                       '  msr_coop_goal_mirror(c, r0, r1, r14, 0x2698A4u); }', '#endif']),
     # A frame heap allocation that does not fit (0x2F3194, before calling the heap's failure
     # handler, which Breaks): name the heap, the size and the room left in the receipt.
     0x2F32C0: ('cmp', ['#ifdef _WIN32', '{ extern void msr_heap_full(u32, u32); msr_heap_full(r6, r7); }', '#endif']),

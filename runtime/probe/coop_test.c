@@ -1,5 +1,6 @@
 // Experimental second player using the USA Rev 1 course's own player constructor.
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,8 @@ static unsigned course_runs;
 #define COURSE_ID (msr_scene_changes * 64u + course_runs)
 static unsigned player_scene;
 extern int msr_draw_this_frame;
+static u32 demo_one, demo_two;
+static unsigned demo_scene;
 
 // MSR_COOP_ENTER_W1_1 (with MSR_COOP_TRACE): scripted tests press through the menus into
 // World 1-1 as the launcher once did (A presses, the map's first node), fast-forwarding the boot.
@@ -293,9 +296,15 @@ static int all_down(void);
 static int leader_frame(u32 cam);
 
 static int demo_playing(void);
+static int airship_course(void);
+static int goal_in_progress(void);
+static u32 goal_rider(void);
+static void goal_camera_frame(u32 cam);
 
 void msr_coop_camera_frame(u32 cam) {
-    if (!test_enabled() || !camera_follows_leader() || demo_playing()) return;   // an intro has its own
+    if (!test_enabled() || demo_playing()) return;
+    if (goal_rider()) { goal_camera_frame(cam); return; }
+    if (!camera_follows_leader()) return;
     int both = leader_frame(cam);
     if (camera_mode() == 2) frame_both(cam, both);
 }
@@ -353,6 +362,9 @@ static int leader_frame(u32 cam) {
         if (++safe_frames >= 10) { memcpy(safe_spot, lead, 12); safe_valid = 1; }
     } else safe_frames = 0;
     safe_last_y = lead[1];
+
+    // Airships use the game's offscreen death check instead of bringing a player forward.
+    if (airship_course() || goal_in_progress()) { lost_since = 0; return !pipe_rider; }
 
     // The other player, lost: too far from the leader, or fallen far below, for 0.75 s.
     u64 now = sched_now_ns();
@@ -437,6 +449,65 @@ static int all_down(void) {
            (both_down || ((down[0] || player_dead(NULL, mario)) && (down[1] || player_dead(NULL, luigi))));
 }
 
+// The scrolling camera's 0x35EE6C builds its frustum and tests the player against the enabled
+// left, right and bottom edges with a 100-unit margin. Keep the same 30-frame limit and native
+// DeathCode transition for each player. The camera enters its death state only if both are down.
+enum { SCROLL_DEATH_FRAMES = 30 };
+void F_003302C0(Cpu* c);
+void F_00330344(Cpu* c);
+void F_003303C0(Cpu* c);
+
+int msr_coop_scroll_deaths(Cpu* cpu, u32 boundary) {
+    if (!test_enabled() || !msr_coop_has_players()) return 0;
+    static unsigned frames[2], course;
+    static u32 last_boundary;
+    int active = deaths_scene == COURSE_ID && deaths_armed && !both_down && !demo_playing() && !pipe_rider;
+    if (course != COURSE_ID || last_boundary != boundary || !active) {
+        memset(frames, 0, sizeof frames);
+        course = COURSE_ID;
+        last_boundary = boundary;
+    }
+    if (!active) return 1;
+
+    static void (*const inside_edge[])(Cpu*) = {F_003302C0, F_00330344, F_003303C0};
+    u32 frustum = rd32(boundary + 0x60);
+    Cpu check = *cpu;
+    check.r[13] = (check.r[13] - 0x200u) & ~7u;
+    int dead_count = 0, offscreen_death = 0;
+    for (int i = 0; i < 2; i++) {
+        u32 actor = i ? luigi : mario;
+        if (down[i] || player_dead(cpu, actor)) {
+            frames[i] = 0;
+            dead_count++;
+            continue;
+        }
+        u32 pose = rd32(actor + 0x14);
+        int outside = 0;
+        if (in_heap(pose)) for (unsigned edge = 0; edge < 3; edge++) {
+            if (!g_mem[boundary + 0x68 + edge]) continue;
+            check.r[0] = frustum;
+            check.r[1] = pose + 4;
+            check.r[14] = 0;
+            set_sf(&check, 0, 100.0f);
+            inside_edge[edge](&check);
+            if (!check.r[0]) { outside = 1; break; }
+        }
+        frames[i] = outside ? frames[i] + 1 : 0;
+        if (frames[i] < SCROLL_DEATH_FRAMES) continue;
+
+        // Same request as 0x2D1998 -> 0x18143C, addressed to the player who went offscreen.
+        u32 data = rd32(actor + 0x74);
+        u32 request = in_heap(data) ? rd32(data + 0x44) : 0;
+        if (!in_heap(request) || !in_heap(rd32(request))) continue;
+        wr32(rd32(request) + 4, rd32(request + 4));
+        frames[i] = 0;
+        dead_count++;
+        offscreen_death = 1;
+        if (trace_positions) msr_receipt("2P test: %s went offscreen at %.2fs", player_name(actor), sched_now_ns() / 1e9);
+    }
+    return offscreen_death && dead_count == 2 ? 2 : 1;
+}
+
 // The player who should stand in for player one: the other one, while only one is down.
 static u32 standing_player(Cpu* cpu, u32 player) {
     if (both_down || !deaths_armed || !msr_coop_has_players() || deaths_scene != COURSE_ID) return player;
@@ -464,25 +535,27 @@ static void set_player_state(Cpu* cpu, u32 actor, u32 state) {
 // (0x18144C, 0x2D2ACC, 0x32B6E8). The model holder (vtable 0x3CD9BC, in the actor) shows the form:
 // its slot 0 (0x182704) changes over to the form pointed at by r1.
 enum { FORM_VT = 0x3D0940, DEAD_FLAG_VT = 0x3CD9A8, MODEL_HOLDER_VT = 0x3CD9BC, MODEL_CHANGE = 0x182704 };
+static u32 player_model_holder(u32 actor) {
+    for (u32 offset = 0x400; offset < 0x700; offset += 4)
+        if (rd32(actor + offset) == MODEL_HOLDER_VT) return actor + offset;
+    return 0;
+}
+
 static void make_big(Cpu* cpu, u32 actor) {
     u32 data = rd32(actor + 0x74);
     if (!in_heap(data) || rd32(data + 0x188) != FORM_VT || rd32(data + 0x1B4) != DEAD_FLAG_VT) return;
     wr32(data + 0x194, 0);
     wr32(data + 0x198, 0);
     g_mem[data + 0x1B4 + 0x10] = 0;
-    for (u32 o = 0x400; o < 0x700; o += 4) {
-        u32 holder = actor + o;
-        if (rd32(holder) != MODEL_HOLDER_VT) continue;
-        if (rd32(holder + 0x2C) != 0) {
-            Cpu saved = *cpu;
-            cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
-            cpu->r[14] = 0;
-            cpu->r[0] = holder;
-            cpu->r[1] = data + 0x194;
-            msr_call_indirect(cpu, MODEL_CHANGE);
-            *cpu = saved;
-        }
-        break;
+    u32 holder = player_model_holder(actor);
+    if (holder && rd32(holder + 0x2C) != 0) {
+        Cpu saved = *cpu;
+        cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+        cpu->r[14] = 0;
+        cpu->r[0] = holder;
+        cpu->r[1] = data + 0x194;
+        msr_call_indirect(cpu, MODEL_CHANGE);
+        *cpu = saved;
     }
 }
 
@@ -590,11 +663,11 @@ static void deaths_frame(Cpu* cpu) {
 // [manager +0x28] +0x14, where Mario's (0x3E2700) is otherwise; its method 0x3448C8 sends the
 // sounds of the banks in its table 0x3A88CC to Luigi's ones as they start. Its own voice function,
 // [[manager +4] +0x20], tells which brother the game plays as (0x2F5470 Luigi, 0x2D2A3C Mario).
-// In a course both banks are loaded and Luigi's start info installed; it then acts only for the
-// player who is Luigi: a sound's request (r1 of 0x3448C8) points 0xD00 past its owner's sound
-// keeper (the player actor's +0x5C0 or, for the actor made second, +0x5AC).
+// With both banks loaded, Luigi's start info acts only for the player who is Luigi.
 enum { VOICE_BANK_MARIO = 0x3000000, VOICE_BANK_LUIGI = 0x3000001, LUIGI_START_INFO = 0x41E270,
-       MARIO_START_INFO = 0x3E2700, BANK_LOAD = 0x1DF520, LUIGI_VOICE_FN = 0x2F5470 };
+       MARIO_START_INFO = 0x3E2700, BANK_LOAD = 0x1DF520, LUIGI_VOICE_FN = 0x2F5470,
+       VOICE_PLAYER = 0x4000000, SMALL_FORM = 1, SEQ_SOUND_VT = 0x3D8DC0,
+       SEQ_PLAYER = 0xF4, SEQ_PLAYER_VT = 0x3D8FFC, SEQ_GLOBAL_FORM = 0x425C28 };
 static u32 voice_manager;
 static unsigned voice_scene = ~0u;
 static int voice_ready;   // both banks loaded and Luigi's start info ours
@@ -675,31 +748,136 @@ static void voice_frame(Cpu* cpu) {
 }
 
 static int owns_sound(u32 actor, u32 keeper_part) {
+    // A gameplay request's source is the actor's sound keeper +0xD00.
     if (!in_heap(actor)) return 0;
     return rd32(actor + 0x5C0) + 0xD00u == keeper_part || rd32(actor + 0x5AC) + 0xD00u == keeper_part;
 }
 
+static u32 demo_model(u32 demo) {
+    if (!in_heap(demo)) return 0;
+    if (!rd8(demo + 0x85)) return rd32(demo + 0x3c);
+    u32 holder = rd32(demo + 0x40);
+    if (!in_heap(holder)) return 0;
+    u32 form = rd32(holder + 0x2c);
+    return form < 7 ? rd32(holder + 0x10 + 4 * form) : 0;
+}
+
+static int owns_model_sound(u32 model, u32 keeper_part) {
+    // Each form's model has an animation sound keeper with a list of its emitters.
+    u32 events = in_heap(model) ? rd32(model + 0x38) : 0;
+    u32 list = in_heap(events) ? rd32(events + 8) : 0;
+    if (!in_heap(list)) return 0;
+    u32 count = rd32(list + 4), entries = rd32(list + 8);
+    if (!in_heap(entries) || count > rd32(list) || count > (0x18000000u - entries) / 4) return 0;
+    for (u32 k = 0; k < count; k++) {
+        u32 emitter = rd32(entries + 4 * k);
+        if (in_heap(emitter) && rd32(emitter) == keeper_part) return 1;
+    }
+    return 0;
+}
+
+static int owns_course_voice(u32 actor, u32 keeper) {
+    u32 holder = player_model_holder(actor);
+    if (!holder) return 0;
+    for (u32 form = 0; form < 7; form++)
+        if (owns_model_sound(rd32(holder + 0x10 + 4 * form), keeper)) return 1;
+    return 0;
+}
+
+struct VoiceOwner {
+    int player;
+    int form;
+};
+
+static int course_voice_form(u32 actor) {
+    u32 data = rd32(actor + 0x74);
+    u32 holder = in_heap(data) ? rd32(data + 0x40) : 0;
+    u32 form = in_heap(holder) ? rd32(holder) : ~0u;
+    return form <= 6 ? (int)form : -1;
+}
+
+static struct VoiceOwner voice_owner(u32 request) {
+    u32 keeper = in_heap(request) ? rd32(request + 0x10) : 0;
+    if (in_heap(keeper)) {
+        if (msr_coop_has_players()) {
+            if (owns_sound(mario, keeper)) return (struct VoiceOwner){1, course_voice_form(mario)};
+            if (owns_sound(luigi, keeper)) return (struct VoiceOwner){2, course_voice_form(luigi)};
+            if (rd32(request + 0x1c) == VOICE_PLAYER) {
+                if (owns_course_voice(mario, keeper)) return (struct VoiceOwner){1, course_voice_form(mario)};
+                if (owns_course_voice(luigi, keeper)) return (struct VoiceOwner){2, course_voice_form(luigi)};
+            }
+        }
+        if (demo_two && demo_scene == msr_scene_changes) {
+            if (owns_model_sound(demo_model(demo_one), keeper)) return (struct VoiceOwner){1, (int)rd32(demo_one + 0x80)};
+            if (owns_model_sound(demo_model(demo_two), keeper)) return (struct VoiceOwner){2, (int)rd32(demo_two + 0x80)};
+        }
+    }
+    return (struct VoiceOwner){0, -1};
+}
+
 // Called on the sound thread at 0x3448C8 (Luigi's start info, r1 the sound's request): whether
 // the start info goes on as the game's (sending the sound to Luigi's bank).
-int msr_coop_voice_start(Cpu* cpu, u32 request) {
-    (void)cpu;
-    if (!voice_ready || !test_enabled()) return 1;   // the start info the game installed itself
-    int luigi_game = game_plays_luigi();
-    u32 keeper_part = in_heap(request) ? rd32(request + 0x10) : 0;
-    int owner = 0, luigi_voice = luigi_game;
-    if (in_heap(keeper_part) && msr_coop_has_players()) {
-        if (owns_sound(mario, keeper_part)) owner = 1;        // player one: the game's brother
-        else if (owns_sound(luigi, keeper_part)) { owner = 2; luigi_voice = !luigi_game; }   // player two: the other one
-    }
+int msr_coop_voice_start(u32 request) {
+    if (!voice_ready || !test_enabled()) return 1;
+    struct VoiceOwner owner = voice_owner(request);
+    int luigi_voice = game_plays_luigi() != (owner.player == 2);
     static unsigned logged;
-    if (trace_positions && logged < 16) {
+    if (trace_positions && owner.player && rd32(request + 0x1c) == VOICE_PLAYER && logged < 24) {
         logged++;
-        msr_receipt("2P test: sound %08X of %s: %s voice", rd32(request + 0x18),
-                    owner ? (owner == 1 ? "player 1" : "player 2") : "no player", luigi_voice ? "Luigi's" : "Mario's");
+        msr_receipt("2P test: sound %08X of player %d at %.2fs: %s voice, form %d",
+                    rd32(request + 0x18), owner.player, sched_now_ns() / 1e9, luigi_voice ? "Luigi's" : "Mario's", owner.form);
     }
     return luigi_voice;
 }
 
+// Voice sequences read global variable 0 to choose the small-form pitch. Record each speaker's
+// form when the game hands off its sound, then override only reads of that variable.
+// The sequence pool uses a 0x4C4 stride, so these slots distinguish its live sequence players.
+enum { VOICE_FORM_SLOTS = 128 };
+static _Atomic u32 voice_forms[VOICE_FORM_SLOTS];
+
+static _Atomic u32* voice_form_slot(u32 sequence) {
+    return &voice_forms[(sequence >> 2) % VOICE_FORM_SLOTS];
+}
+
+void msr_coop_voice_sequence_start(u32 sound) {
+    if (!voice_ready || rd32(sound + 0x30) != VOICE_PLAYER) return;
+    struct VoiceOwner owner = voice_owner(sound + 0x14);
+    if (owner.form < 0) return;
+    u32 handle = rd32(sound + 0x20);
+    u32 native = in_heap(handle) ? rd32(handle + 4) : 0;
+    u32 sequence = native + SEQ_PLAYER;
+    if (!in_heap(native) || rd32(native) != SEQ_SOUND_VT || rd32(sequence) != SEQ_PLAYER_VT) return;
+    // The guest pointer is four-byte aligned. Its low bits encode a normal or small voice.
+    atomic_store_explicit(voice_form_slot(sequence), sequence | (owner.form == SMALL_FORM ? 2u : 1u), memory_order_relaxed);
+    static unsigned logged;
+    if (trace_positions && logged++ < 24)
+        msr_receipt("2P test: voice sequence %08X for player %d, form %d", sequence, owner.player, owner.form);
+}
+
+void msr_coop_voice_sequence_reset(u32 sequence) {
+    _Atomic u32* slot = voice_form_slot(sequence);
+    u32 tag = atomic_load_explicit(slot, memory_order_relaxed);
+    if ((tag & ~3u) == sequence)
+        atomic_compare_exchange_strong_explicit(slot, &tag, 0, memory_order_relaxed, memory_order_relaxed);
+}
+
+int msr_coop_voice_sequence_form(u32 sequence) {
+    u32 tag = atomic_load_explicit(voice_form_slot(sequence), memory_order_relaxed);
+    if ((tag & ~3u) != sequence || !(tag & 3u)) return -1;
+    int small = (int)(tag & 3u) - 1;
+    static unsigned logged;
+    if (trace_positions && logged++ < 24)
+        msr_receipt("2P test: voice sequence %08X at %.2fs reads form %d (global %d)",
+                    sequence, sched_now_ns() / 1e9, small, (s16)rd16(SEQ_GLOBAL_FORM));
+    return small;
+}
+
+u32 msr_coop_voice_sequence_variable(u32 sequence, u32 variable, u32 value) {
+    if (variable != SEQ_GLOBAL_FORM) return value;
+    int small = msr_coop_voice_sequence_form(sequence);
+    return small < 0 ? value : (u32)small;
+}
 // The lives icon: the counters write their lives through 0x26C3CC (layout, pane, lives, head),
 // "%c@%d" in the picture font: the head ('S' Mario, 'T' Luigi), the cross, the count. Shared lives
 // belong to neither brother, and the picture font has no 1-Up mushroom: in co-op the head is a
@@ -832,6 +1010,8 @@ u32 msr_coop_player_one(Cpu* cpu, u32 player, u32 sp) {
     if (item_collector && msr_coop_has_players()) return item_collector;
     u32 caller = rd32(sp + 4);
     if (caller == P1_POSITION_RETURN) caller = rd32(sp + 12) | 1;   // odd: who asked for the position
+    u32 finisher = goal_rider();
+    if (finisher && (camera_read(caller) || caller == 0x34D5DDu)) return finisher;
     u32 standing = standing_player(cpu, player);
     if (standing != player) return standing;
     if (camera_leader && camera_leader != player && camera_read(caller) && msr_coop_has_players() &&
@@ -944,28 +1124,279 @@ static u32 tree_contact_player(u32 sender) {
     return rd32(actor) == PLAYER_VTABLE ? actor : 0;
 }
 
-// Tightropes (see generate.py at 0x26DF14): the position the free rope places its bind sensor by.
-static float segment_distance_sq(const float p[3], const float a[3], const float b[3]) {
-    float ab[3], ap[3], t = 0, len = 0;
-    for (int k = 0; k < 3; k++) { ab[k] = b[k] - a[k]; ap[k] = p[k] - a[k]; t += ab[k] * ap[k]; len += ab[k] * ab[k]; }
-    t = len > 0 ? t / len : 0;
-    t = t < 0 ? 0 : t > 1 ? 1 : t;
-    float d = 0;
-    for (int k = 0; k < 3; k++) { float e = ap[k] - ab[k] * t; d += e * e; }
-    return d;
+// 0x316780 receives the goal's bind messages. Hold each sender's controller at the pole while
+// waiting for the second grab, then run the goal actor's one course-clear sequence. Repeat its
+// rider-only pose and animation calls for the second controller while the stage clears once.
+enum { GOAL_RIDER = 0x68, GOAL_VELOCITY = 0x84, GOAL_CAUGHT = 0xB8, GOAL_SENDER = 0xF0,
+       GOAL_START_STATE = 0x3F16AC, GOAL_HOLD_ACTION = 0x3B7260, GOAL_JUMP_PLACEMENT_RETURN = 0x317620,
+       GAME_STRING_VT = 0x3D9C3C };
+#define GOAL_GRACE_NS 5000000000ull
+static struct {
+    unsigned course;
+    u32 pole, first, first_sensor, first_controller, second_controller;
+    u64 deadline;
+    int started, jumping;
+    float base[3], hold[3], velocity[3], height_offset, screen_right[2], side[2];
+} goal;
+void F_002786A4(Cpu* c);
+void F_0027303C(Cpu* c);
+void F_00280654(Cpu* c);
+void F_00278614(Cpu* c);
+void F_00280608(Cpu* c);
+
+static int goal_in_progress(void) {
+    return goal.pole && goal.course == COURSE_ID && msr_coop_has_players();
 }
 
-u32 msr_coop_rope_player_pos(u32 player_one_pos, u32 start, u32 end) {
-    if (!test_enabled() || !msr_coop_has_players()) return player_one_pos;
-    float a[3], b[3], p[2][3];
-    memcpy(a, g_mem + start, 12);
-    memcpy(b, g_mem + end, 12);
-    if (!player_position(mario, p[0]) || !player_position(luigi, p[1])) return player_one_pos;
-    int two = segment_distance_sq(p[1], a, b) < segment_distance_sq(p[0], a, b);
-    return two ? rd32(luigi + 0x14) + 4 : player_one_pos;
+static u32 goal_rider(void) {
+    return goal.started && goal_in_progress() ? goal.first : 0;
 }
 
-enum { ROPE_LANDING_CHECK_RETURN = 0x2D85CC, ROPE_BIND_RETURN = 0x2D926C, ROPE_SENDER = 0x110 };
+static void goal_camera_frame(u32 cam) {
+    if (!goal.second_controller || goal.jumping || cam < 0x08000000u || cam >= 0x18000000u - 0x60u) return;
+    float eye[3], target[3];
+    memcpy(eye, g_mem + cam + 0x34, sizeof eye);
+    memcpy(target, g_mem + cam + 0x40, sizeof target);
+    float dx = target[0] - eye[0], dz = target[2] - eye[2];
+    float length = sqrtf(dx * dx + dz * dz);
+    if (!(length > 1.0f)) return;
+    goal.screen_right[0] = -dz / length;
+    goal.screen_right[1] = dx / length;
+}
+
+int msr_coop_goal_reject(u32 pole, u32 message, u32 sender) {
+    if (!goal_in_progress() || (message != 0x37 && message != 0x38)) return 0;
+    u32 actor = tree_contact_player(sender);
+    return pole != goal.pole || !actor || actor == goal.first || goal.second_controller ||
+           goal.started || sched_now_ns() >= goal.deadline;
+}
+
+u32 msr_coop_goal_probe_position(u32 fallback, u32 pole) {
+    if (!msr_coop_has_players()) return fallback;
+    u32 actor;
+    if (goal_in_progress() && pole == goal.pole) {
+        actor = goal.started || goal.second_controller ? goal.first : goal.first == mario ? luigi : mario;
+    } else {
+        float p[3], a[3], b[3];
+        if (!player_position(pole, p) || !player_position(mario, a) || !player_position(luigi, b)) return fallback;
+        float dx1 = a[0] - p[0], dz1 = a[2] - p[2], dx2 = b[0] - p[0], dz2 = b[2] - p[2];
+        actor = dx2 * dx2 + dz2 * dz2 < dx1 * dx1 + dz1 * dz1 ? luigi : mario;
+    }
+    u32 pose = rd32(actor + 0x14);
+    return in_heap(pose) ? pose + 4 : fallback;
+}
+
+static void goal_hold_player(Cpu* cpu, u32 controller, const float pos[3]) {
+    cpu->r[0] = controller;
+    cpu->r[1] = cpu->r[13];
+    memcpy(g_mem + cpu->r[1], pos, 3 * sizeof(float));
+    cpu->r[14] = 0;
+    F_002698A4(cpu);
+}
+
+int msr_coop_goal_touch(Cpu* cpu, u32 pole, u32 sender, u32 receiver) {
+    u32 actor = tree_contact_player(sender);
+    if (!actor) return 0;
+    if (msr_coop_goal_reject(pole, 0x38, sender)) return 1;
+    float base[3], pos[3];
+    if (!player_position(pole, base) || !player_position(actor, pos)) return 0;
+    pos[0] = base[0];
+    pos[1] = fmaxf(base[1] + 90.0f, fminf(base[1] + 660.0f, pos[1]));
+    pos[2] = base[2];
+
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = receiver;
+    guest.r[1] = sender;
+    guest.r[14] = 0;
+    F_002786A4(&guest);
+    u32 controller = guest.r[0];
+    if (!in_heap(controller)) return 0;
+    if (!goal_in_progress()) {
+        memset(&goal, 0, sizeof goal);
+        goal.course = COURSE_ID;
+        goal.pole = pole;
+        goal.first = actor;
+        goal.first_sensor = sender;
+        goal.first_controller = controller;
+        goal.deadline = sched_now_ns() + GOAL_GRACE_NS;
+        memcpy(goal.base, base, sizeof base);
+        memcpy(goal.hold, pos, sizeof pos);
+        u32 data = rd32(actor + 0x74);
+        u32 movement = in_heap(data) ? rd32(data) : 0;
+        if (in_heap(movement)) memcpy(goal.velocity, g_mem + movement + 0x24, sizeof goal.velocity);
+    } else {
+        goal.second_controller = controller;
+        goal.height_offset = pos[1] - goal.hold[1];
+        if (fabsf(goal.height_offset) < 90.0f)
+            goal.height_offset = goal.hold[1] < base[1] + 530.0f ? 90.0f : -90.0f;
+        pos[1] = goal.hold[1] + goal.height_offset;
+    }
+    goal_hold_player(&guest, controller, pos);
+    guest.r[0] = controller;
+    guest.r[1] = guest.r[13];
+    guest.r[14] = 0;
+    wr32(guest.r[1], GAME_STRING_VT);
+    wr32(guest.r[1] + 4, GOAL_HOLD_ACTION);
+    F_0027303C(&guest);
+    if (trace_positions) msr_receipt("2P test: %s grabbed goal pole at %.2fs", player_name(actor), sched_now_ns() / 1e9);
+    return 1;
+}
+
+void msr_coop_goal_frame(Cpu* cpu, u32 pole) {
+    if (!goal_in_progress() || goal.pole != pole || goal.started) return;
+    u64 now = sched_now_ns();
+    if (!goal.second_controller && now < goal.deadline) return;
+    goal.started = 1;
+    wr32(pole + GOAL_RIDER, goal.first_controller);
+    wr32(pole + GOAL_SENDER, goal.first_sensor);
+    memcpy(g_mem + pole + GOAL_VELOCITY, goal.velocity, sizeof goal.velocity);
+    g_mem[pole + GOAL_CAUGHT] = 1;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = pole;
+    guest.r[14] = 0;
+    F_00280654(&guest);
+    guest.r[14] = 0;
+    F_00278614(&guest);
+    guest.r[0] = pole;
+    guest.r[1] = GOAL_START_STATE;
+    guest.r[14] = 0;
+    F_00280608(&guest);
+    if (trace_positions) msr_receipt("2P test: %s goal sequence at %.2fs", goal.second_controller ? "joint" : "solo", now / 1e9);
+}
+
+void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn) {
+    if (!goal_rider() || !goal.second_controller || controller != goal.first_controller ||
+        !((caller >= 0x3169F4u && caller <= 0x31806Cu) || (caller >= 0x34D608u && caller <= 0x34D6F0u))) return;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = goal.second_controller;
+    guest.r[1] = arg;
+    guest.r[14] = 0;
+    if (fn == 0x2698A4u) {
+        if (caller == GOAL_JUMP_PLACEMENT_RETURN) goal.jumping = 1;
+        float pos[3];
+        memcpy(pos, g_mem + arg, sizeof pos);
+        if (goal.jumping) {
+            float dx = pos[0] - goal.base[0], dz = pos[2] - goal.base[2];
+            float distance = sqrtf(dx * dx + dz * dz);
+            if (goal.side[0] == 0.0f && goal.side[1] == 0.0f && distance > 25.0f) {
+                float direction = !strcmp(player_name(goal.first), "Luigi") ? -1.0f : 1.0f;
+                if (goal.screen_right[0] != 0.0f || goal.screen_right[1] != 0.0f) {
+                    goal.side[0] = direction * goal.screen_right[0];
+                    goal.side[1] = direction * goal.screen_right[1];
+                } else {
+                    goal.side[0] = direction * dx / distance;
+                    goal.side[1] = direction * dz / distance;
+                }
+            }
+            float blend = fminf(distance / 145.0f, 1.0f);
+            pos[0] += goal.side[0] * 150.0f * blend;
+            pos[2] += goal.side[1] * 150.0f * blend;
+            pos[1] += goal.height_offset * (1.0f - blend);
+        } else {
+            pos[1] = fmaxf(goal.base[1] + 45.0f, fminf(goal.base[1] + 700.0f, pos[1] + goal.height_offset));
+        }
+        goal_hold_player(&guest, goal.second_controller, pos);
+    } else msr_call_indirect(&guest, fn);
+}
+
+// Each Rope has one bind point, one rider and one balancing state machine. In co-op its factory
+// makes a second instance in the same allocation, with its own sensors, rider and movement.
+// Only the original draws and owns the end posts. Its model follows the second instance when
+// player two is the only rider.
+enum { ROPE_VT = 0x3D21D4, ROPE_LINK = 0x13C, ROPE_STRIDE = 0x140,
+       ROPE_LANDING_CHECK_RETURN = 0x2D85CC, ROPE_BIND_RETURN = 0x2D926C,
+       ROPE_SENDER = 0x110, ROPE_RIDER = 0x114, ROPE_MATRIX = 0xB0, ROPE_END_WIDTHS = 0xA8 };
+void F_002D94F8(Cpu* c);
+void F_002D8F34(Cpu* c);
+void F_001CD874(Cpu* c);
+
+static u32 rope_partner(u32 rope) {
+    if (!test_enabled() || !in_heap(rope) || rd32(rope) != ROPE_VT) return 0;
+    u32 partner = rd32(rope + ROPE_LINK);
+    return (partner == rope + ROPE_STRIDE || partner == rope - ROPE_STRIDE) && in_heap(partner) &&
+           rd32(partner) == ROPE_VT && rd32(partner + ROPE_LINK) == rope ? partner : 0;
+}
+
+u32 msr_coop_rope_size(u32 size) {
+    return test_enabled() ? 2 * ROPE_STRIDE : size;
+}
+
+void msr_coop_rope_construct(Cpu* cpu, u32 rope, u32 name) {
+    if (!test_enabled() || !in_heap(rope)) return;
+    Cpu saved = *cpu;
+    u32 second = rope + ROPE_STRIDE;
+    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+    cpu->r[0] = second;
+    cpu->r[1] = name;
+    cpu->r[14] = 0;
+    F_002D94F8(cpu);
+    *cpu = saved;
+    wr32(rope + ROPE_LINK, second);
+    wr32(second + ROPE_LINK, rope);
+}
+
+void msr_coop_rope_init(Cpu* cpu, u32 rope, u32 args) {
+    u32 partner = rope_partner(rope);
+    if (partner <= rope) return;
+    Cpu saved = *cpu;
+    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
+    cpu->r[0] = partner;
+    cpu->r[1] = args;
+    cpu->r[14] = 0;
+    F_002D8F34(cpu);
+    *cpu = saved;
+    if (trace_positions) {
+        float start[3], end[3];
+        if (player_position(rope, start)) {
+            memcpy(end, g_mem + rope + 0x6C, sizeof end);
+            msr_receipt("2P test: rope %08X %08X from %.0f %.0f %.0f to %.0f %.0f %.0f",
+                        rope, partner, start[0], start[1], start[2], end[0], end[1], end[2]);
+        }
+    }
+}
+
+int msr_coop_rope_skip_posts(u32 rope) {
+    u32 original = rope_partner(rope);
+    if (!original || original > rope) return 0;
+    memcpy(g_mem + rope + ROPE_END_WIDTHS, g_mem + original + ROPE_END_WIDTHS, 2 * sizeof(float));
+    return 1;
+}
+
+int msr_coop_rope_hidden(u32 rope) {
+    u32 original = rope_partner(rope);
+    return original && original < rope;
+}
+
+void msr_coop_rope_model(Cpu* cpu, u32 rope) {
+    u32 partner = rope_partner(rope);
+    if (partner <= rope) return;
+    u32 anchor = !rd32(rope + ROPE_RIDER) && rd32(partner + ROPE_RIDER) ? partner : rope;
+    Cpu saved = *cpu;
+    cpu->r[0] = rope;
+    cpu->r[1] = anchor + ROPE_MATRIX;
+    cpu->r[2] = 0;
+    cpu->r[14] = 0;
+    F_001CD874(cpu);
+    *cpu = saved;
+}
+
+int msr_coop_rope_ignore(u32 rope, u32 sender) {
+    u32 partner = rope_partner(rope);
+    if (!partner) return 0;
+    u32 actor = tree_contact_player(sender);
+    return partner < rope ? !actor || actor != luigi : actor && actor != mario;
+}
+
+u32 msr_coop_rope_player_pos(u32 fallback, u32 rope) {
+    u32 partner = rope_partner(rope);
+    if (!partner || !msr_coop_has_players()) return fallback;
+    u32 pose = rd32((partner < rope ? luigi : mario) + 0x14);
+    return in_heap(pose) ? pose + 4 : fallback;
+}
+
 u32 msr_coop_rope_toucher(u32 player_one, u32 caller, u32 r7, u32 r4) {
     u32 sender = caller == ROPE_LANDING_CHECK_RETURN ? r7 : caller == ROPE_BIND_RETURN && in_heap(r4) ? rd32(r4 + ROPE_SENDER) : 0;
     u32 actor = sender && test_enabled() ? tree_contact_player(sender) : 0;
@@ -986,7 +1417,7 @@ u32 msr_coop_rope_toucher(u32 player_one, u32 caller, u32 r7, u32 r4) {
 // the world map from 0x25B784 while his map model is built.
 #define P2_SLOTS 8
 #define P2_FILE_MAGIC "SM3DLP2F"
-enum { GAME_DATA_GET = 0x2913C4, COURSE_STATUS_GET = 0x25BB58, RECORD_SIZE = 0x60 };
+enum { GAME_DATA_GET = 0x2913C4, COURSE_STATUS_GET = 0x25BB58, START_FORM_GET = 0x25B784, RECORD_SIZE = 0x60 };
 extern char msr_save_dir[512];
 extern void (*msr_save_written)(void);
 int msr_coop_form_override = -1;
@@ -1092,9 +1523,10 @@ void msr_coop_form_event(Cpu* cpu, int what, u32 record) {
 void msr_coop_form_apply(Cpu* cpu) {
     if (!test_enabled() || !luigi || player_scene != COURSE_ID) return;
     int form = p2_start_form(cpu);
+    if (form < 0) form = (int)guest_call0(cpu, START_FORM_GET);
     u32 data = rd32(luigi + 0x74);
     u32 holder = in_heap(data) ? rd32(data + 0x40) : 0;
-    if (form < 0 || !in_heap(holder)) return;
+    if (form < 0 || form > 6 || !in_heap(holder)) return;
     wr32(holder + 4, (u32)form);
     g_mem[holder + 0x10] = 1;
     msr_receipt("2P: player two starts with power-up %d", form);
@@ -1110,7 +1542,8 @@ void msr_coop_form_apply(Cpu* cpu) {
 // rotation in degrees at +0x10), MAP_LEFT to the left, and the animations player one's model starts
 // (0x27F23C) are started on it too. Before player one's entrance on a world's first visit his model
 // is hidden (+0x59 set) and has no animation; player two's waits out of view until then.
-enum { MAP_PLAYER_SIZE = 0x40, MAP_PLAYER_INIT = 0x188DA8, START_ACTION = 0x27F23C };
+enum { MAP_PLAYER_SIZE = 0x40, MAP_PLAYER_INIT = 0x188DA8, MAP_PLAYER_VT = 0x3CDFCC,
+       MAP_MODEL_VT = 0x3C6A14, START_ACTION = 0x27F23C };
 #define MAP_LEFT 90.0f
 #define MAP_AWAY 100000.0f
 extern int msr_coop_brother_override;   // 0x277CE4's answer while set (below)
@@ -1178,10 +1611,13 @@ int msr_coop_map_init(Cpu* cpu, u32 obj) {   // 1: done here
 }
 
 static int map_models(u32* one, u32* two) {
-    if (!map_two || map_scene != msr_scene_changes) return 0;
+    // The file cache announces a scene change before the map finishes the entry jump.
+    if (!map_two || msr_scene_changes - map_scene > 1 ||
+        rd32(map_one) != MAP_PLAYER_VT || rd32(map_two) != MAP_PLAYER_VT) return 0;
     *one = rd32(map_one + 8);
     *two = rd32(map_two + 8);
-    return in_heap(*one) && in_heap(*two) && in_heap(rd32(*one + 0x14)) && in_heap(rd32(*two + 0x14));
+    return in_heap(*one) && in_heap(*two) && rd32(*one) == MAP_MODEL_VT && rd32(*two) == MAP_MODEL_VT &&
+           in_heap(rd32(*one + 0x14)) && in_heap(rd32(*two + 0x14));
 }
 
 void msr_coop_model_control(Cpu* cpu, u32 model) {   // 0x133E60
@@ -1229,8 +1665,6 @@ enum { DEMO_PLAYER_VT = 0x3CA050, DEMO_PLAYER_SIZE = 0x94, DEMO_INIT = 0x15A9D0,
 #define DEMO_BESIDE 85.0f
 #define DEMO_BEHIND 130.0f
 int msr_coop_brother_override = -1;
-static u32 demo_one, demo_two;
-static unsigned demo_scene;
 static int demo_kind, demo_busy;   // 1 a castle, 2 an airship
 #define INTRO_MAX_NS 30000000000ull
 static u32 demo_active;
@@ -1239,6 +1673,10 @@ static u64 demo_active_since;
 
 static int demo_playing(void) {
     return demo_active && demo_active_scene == msr_scene_changes && sched_now_ns() - demo_active_since < INTRO_MAX_NS;
+}
+
+static int airship_course(void) {
+    return demo_kind == 2 && demo_scene == msr_scene_changes;
 }
 
 static u32 demo_guest_call(Cpu* cpu, u32 fn, u32 self, u32 arg1, int set_arg1) {
@@ -1280,6 +1718,8 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
     int kind = demo_first_action(dp, "DemoCourseStartShip") ? 2 :
                demo_first_action(dp, "DemoCourseStartFortress") || demo_first_action(dp, "DemoCourseStartCastleBig") ? 1 : 0;
     if (!kind) return 1;
+    demo_kind = kind;
+    demo_scene = msr_scene_changes;
     u32 two = demo_guest_call(cpu, GAME_NEW, DEMO_PLAYER_SIZE, 0, 0);
     if (!in_heap(two)) return 1;
     memcpy(g_mem + two, fresh, DEMO_PLAYER_SIZE);
@@ -1290,8 +1730,6 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
     msr_coop_brother_override = -1;
     demo_one = dp;
     demo_two = two;
-    demo_kind = kind;
-    demo_scene = msr_scene_changes;
     msr_receipt("2P: %s intro with both brothers (demo players %08X %08X, models %08X %08X)",
                 kind == 2 ? "airship" : "castle", dp, two, rd32(dp + 0x3C), rd32(two + 0x3C));
     return 1;
@@ -1612,6 +2050,7 @@ void msr_coop_death_area(u32 inside, u32 pos, u32 caller) {
 
 void msr_coop_create(Cpu* cpu, u32 primary, u32 scene, u32 heap, u32 spawn, u32 config) {
     if (!test_enabled() || spawning || !in_heap(primary) || rd32(primary) != PLAYER_VTABLE) return;
+    map_one = map_two = 0;
     if (primary == mario && player_scene == COURSE_ID) {
         // The course made again (a restart after a miss): Luigi's old actor is gone with it.
         course_runs = (course_runs + 1) & 63u;
