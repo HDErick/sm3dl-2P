@@ -2381,6 +2381,19 @@ void msr_coop_model_control(Cpu* cpu, u32 model) {   // 0x133E60
     memcpy(g_mem + b + 4, p, sizeof p);
 }
 
+// CourseSelectPlayer sets the run track's speed on the lead model each step,
+// after starting RunCourseSelect. Give the second model the same native rate.
+void msr_coop_map_run_rate(Cpu* cpu) {
+    u32 one, two;
+    if (!map_models(&one, &two) || cpu->r[0] != one) return;
+    void F_00243934(Cpu*);
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    guest.r[0] = two;
+    F_00243934(&guest);
+}
+
 void msr_coop_start_action(Cpu* cpu, u32 actor, u32 name) {   // 0x27F23C
     u32 one, two;
     if (map_busy || !map_models(&one, &two) || actor != one) return;

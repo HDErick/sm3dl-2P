@@ -367,6 +367,9 @@ PRE_PATCHES = {
     0x188DA8: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_map_init(Cpu*, u32); SYNC_OUT; if (msr_coop_map_init(c, r0)) { c->pc = r14; return; } }', '#endif']),
     0x25B784: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_start_form(void); int f_ = msr_coop_start_form(); if (f_ >= 0) { r0 = (u32)f_; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     0x133E60: ('ldrb', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_model_control(Cpu*, u32); SYNC_OUT; msr_coop_model_control(c, r0); }', '#endif']),
+    # CourseSelectPlayer's RunCourseSelect update sets the skeletal animation rate in s0.
+    0x212CE0: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_map_run_rate(Cpu*); SYNC_OUT; msr_coop_map_run_rate(c); }', '#endif']),
     0x27F23C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_start_action(Cpu*, u32, u32); SYNC_OUT; msr_coop_start_action(c, r0, r1); }', '#endif']),
     # Peach's animation sound cues already have Mario and Luigi recordings in the audio archive.
     # Choose between the paired IDs when the game builds the request, before the audio thread.

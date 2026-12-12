@@ -247,6 +247,36 @@ static void draw_client(HWND hwnd, HDC dc) {
     if (course_hud && !IsRectEmpty(&lcd[0])) draw_course_hud(dc, &lcd[0]);
 }
 
+// Compose the letterbox, LCDs and HUD offscreen. Publishing them in one
+// BitBlt keeps the compositor from seeing a black client area between GDI calls.
+static HDC back_dc;
+static HBITMAP back_bitmap;
+static int back_width, back_height;
+
+static void paint_window(HWND hwnd, HDC target) {
+    RECT client;
+    GetClientRect(hwnd, &client);
+    int width = client.right, height = client.bottom;
+    if (width <= 0 || height <= 0) return;
+    if (!back_dc) back_dc = CreateCompatibleDC(target);
+    if (!back_dc) return;
+    if (width != back_width || height != back_height) {
+        HBITMAP bitmap = CreateCompatibleBitmap(target, width, height);
+        if (!bitmap) return;
+        HGDIOBJ previous = SelectObject(back_dc, bitmap);
+        if (!previous || previous == HGDI_ERROR) {
+            DeleteObject(bitmap);
+            return;
+        }
+        if (back_bitmap) DeleteObject(back_bitmap);
+        back_bitmap = bitmap;
+        back_width = width;
+        back_height = height;
+    }
+    draw_client(hwnd, back_dc);
+    BitBlt(target, 0, 0, width, height, back_dc, 0, 0, SRCCOPY);
+}
+
 static int key_down(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
 
 static void set_manual_touch(int active) {
@@ -386,11 +416,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
-        draw_client(hwnd, dc);
+        paint_window(hwnd, dc);
         EndPaint(hwnd, &ps);
         return 0;
     }
-    case WM_PRINTCLIENT: draw_client(hwnd, (HDC)wparam); return 0;
+    case WM_ERASEBKGND: return 1;
+    case WM_PRINTCLIENT: paint_window(hwnd, (HDC)wparam); return 0;
     case WM_SIZE: InvalidateRect(hwnd, NULL, FALSE); return 0;
     case WM_KEYDOWN:
         if (wparam == VK_F2 && !(lparam & (1L << 30))) {
@@ -492,5 +523,7 @@ int msr_win_run(const char* data, const char* output, int (*run)(const char*, co
     if (pace_timer) CloseHandle(pace_timer);
     if (precise_timer) timeEndPeriod(1);
     DestroyWindow(window);
+    if (back_dc) DeleteDC(back_dc);
+    if (back_bitmap) DeleteObject(back_bitmap);
     return (int)result;
 }
