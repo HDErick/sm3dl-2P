@@ -8,6 +8,7 @@
 #include <math.h>
 #include <switch.h>
 #include "port_menu.h"
+#include "../probe/player_picker.h"
 #include "msr_log.h"
 #include "msr_cpu.h"
 
@@ -514,6 +515,28 @@ static void page_back(void) {
     g_dirty = 1;
 }
 
+static u32 switch_action_buttons(u64 held) {
+    u32 bits = 0;
+    if (held & HidNpadButton_A) bits |= 1u << B3_A;
+    if (held & HidNpadButton_B) bits |= 1u << B3_B;
+    if (held & HidNpadButton_X) bits |= 1u << B3_X;
+    if (held & HidNpadButton_Y) bits |= 1u << B3_Y;
+    if (held & (HidNpadButton_L | HidNpadButton_ZL)) bits |= 1u << B3_L;
+    if (held & (HidNpadButton_R | HidNpadButton_ZR)) bits |= 1u << B3_R;
+    return bits;
+}
+
+u32 port_menu_player_two_actions(u64 held) {
+    if (g_set.scheme) return switch_action_buttons(held);
+    u32 bits = 0;
+    for (int i = 0; i < NBIND; i++) {
+        int button = k_bind_bits[i];
+        if (button >= 0 && button != B3_START && button != B3_SELECT && (held & g_set.bind[i]))
+            bits |= 1u << button;
+    }
+    return bits;
+}
+
 u32 port_menu_input(u64 held) {
     static u64 prev;
     static unsigned long long minus_since, select_until;
@@ -678,12 +701,7 @@ u32 port_menu_input(u64 held) {
         // moves (main_nx.c turns the D-pad into the Circle Pad), the right stick is the camera, A
         // or B jumps, X or Y dashes, any shoulder button crouches (ground pound in the air), plus
         // pauses, a tap of minus uses the stored item. The 3DS's D-pad (its camera) is not sent.
-        if (held & HidNpadButton_A) b |= 1u << B3_A;
-        if (held & HidNpadButton_B) b |= 1u << B3_B;
-        if (held & HidNpadButton_X) b |= 1u << B3_X;
-        if (held & HidNpadButton_Y) b |= 1u << B3_Y;
-        if (held & (HidNpadButton_L | HidNpadButton_ZL)) b |= 1u << B3_L;
-        if (held & (HidNpadButton_R | HidNpadButton_ZR)) b |= 1u << B3_R;
+        b = switch_action_buttons(held);
         if (down & HidNpadButton_Plus) start_until = now + 100000000ull;
         if (now < start_until) b |= 1u << B3_START;
         return b;
@@ -711,7 +729,7 @@ void port_menu_layout(Rect* t, Rect* b) {
     case LAYOUT_SIDE: *t = (Rect){0, 147, 711, 427}; *b = (Rect){711, 147, 569, 427}; break;       // both 1.78x
     case LAYOUT_STACKED: *t = (Rect){340, 0, 600, 360}; *b = (Rect){400, 360, 480, 360}; break;    // both 1.5x
     case LAYOUT_TOP_ONLY:   // 3x, the top screen or (map view) the bottom one
-        if (g_map_view || g_auto_bottom || g_ptr_view) { *t = (Rect){0, 0, 0, 0}; *b = (Rect){160, 0, 960, 720}; }
+        if (g_map_view || g_auto_bottom || g_ptr_view || msr_player_picker_selection()) { *t = (Rect){0, 0, 0, 0}; *b = (Rect){160, 0, 960, 720}; }
         else if (g_set.wide) { *t = (Rect){0, 0, 1280, 720}; *b = (Rect){0, 0, 0, 0}; }   // widescreen: the picture is 16/15 wider than it looks (dk_pica.c dkr_wide)
         else { *t = (Rect){40, 0, 1200, 720}; *b = (Rect){0, 0, 0, 0}; }
         break;

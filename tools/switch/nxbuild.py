@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SM3DL-nx: builds sm3dl.nro with devkitPro's tools, natively or inside the devkitA64 Docker image.
 
-    python3 nxbuild.py --repo <sm3dl-nx> --gen <gen folder> --out <build folder> [--dkp <devkitPro>]
+    python3 nxbuild.py --repo <sm3dl-nx> --gen <gen folder> --out <build folder> --romfs <romfs.bin> [--dkp <devkitPro>]
                        [--jobs N] [--libuam FILE] [--pack FILE] [--fsrec FILE] [--icon FILE]
 
 The same commands as tools/switch/nxgen.sh, mkshaders.py and nxbuild.sh, with the paths given here instead
@@ -27,14 +27,21 @@ import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from player_picker_art import write_picker_art
+from revive_prompt import write_revive_art
+
 
 ARCH = ['-march=armv8-a+crc+crypto', '-mtune=cortex-a57', '-mtp=soft', '-fPIE']
 RUNTIME = ['cpu/dispatch.c', 'os/log.c', 'os/mem.c', 'os/svc.c', 'os/kernel.c', 'os/boot.c', 'os/hle_apt.c',
            'os/hle_hid_gsp.c', 'os/hle_fs_cfg.c', 'os/hle_cecd.c', 'os/file_cache.c', 'os/sched.c', 'os/hle_dsp.c',
            'os/dsp_audio.c', 'os/audio_stretch.c', 'gpu/pica_cmd.c', 'gpu/pica_shader.c', 'gpu/sw_raster.c',
            'gpu/sw_light.c', 'gpu/frame_plan.c', 'gpu/capture.c', 'gpu/vsgen.c', 'gpu/eye_reuse.c', 'gpu/interp.c',
-           'gpu/texpack.c', 'gpu/dk/dk_pica.c', 'switch/port_menu.c', 'switch/main_nx.c']
+           'gpu/texpack.c', 'gpu/dk/dk_pica.c', 'probe/coop_test.c', 'probe/player_picker.c',
+           'switch/port_menu.c', 'switch/main_nx.c']
 EXE = '.exe' if os.name == 'nt' else ''
 
 
@@ -170,6 +177,7 @@ def main():
     p.add_argument('--repo', required=True)
     p.add_argument('--gen', required=True)
     p.add_argument('--out', required=True)
+    p.add_argument('--romfs', type=Path, required=True, help='Extracted USA Rev 1 romfs.bin')
     p.add_argument('--dkp')
     p.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
     p.add_argument('--libuam')
@@ -178,6 +186,8 @@ def main():
     p.add_argument('--icon')
     a = p.parse_args()
     b = Build(a)
+    write_revive_art(a.romfs, Path(b.out) / 'nxout' / 'revive_prompt_art.h')
+    write_picker_art(a.romfs, Path(b.out) / 'nxout' / 'player_picker_art.h')
     b.game_units()
     b.shaders()
     b.runtime(a)

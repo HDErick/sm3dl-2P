@@ -53,7 +53,9 @@ static unsigned demo_scene;
 
 // MSR_COOP_ENTER_W1_1 (with MSR_COOP_TRACE): scripted tests press through the menus into
 // World 1-1 as the launcher once did (A presses, the map's first node), fast-forwarding the boot.
-static int auto_enter;
+enum { WORLD_8_FINAL_COURSE_LIST = 9, SPECIAL_8_COURSE_LIST = 17 };
+static int auto_enter, final_world, final_castle_loading;
+static u64 final_map_ready;
 static const u64 boot_timeout = 180000000000ull;
 
 static int test_enabled(void) {
@@ -61,9 +63,33 @@ static int test_enabled(void) {
         const char* mode = getenv("MSR_COOP_W1_1");
         enabled = mode && !strcmp(mode, "1");
         trace_positions = enabled && getenv("MSR_COOP_TRACE") != NULL;
-        auto_enter = trace_positions && getenv("MSR_COOP_ENTER_W1_1") != NULL;
+        const char* finale = enabled ? getenv("MSR_COOP_FINAL_TEST") : NULL;
+        if (finale && !strcmp(finale, "world8")) final_world = WORLD_8_FINAL_COURSE_LIST;
+        if (finale && !strcmp(finale, "crown")) final_world = SPECIAL_8_COURSE_LIST;
+        auto_enter = final_world || (trace_positions && getenv("MSR_COOP_ENTER_W1_1") != NULL);
     }
     return enabled;
+}
+
+int msr_coop_default_player_count(void) {
+    int coop = test_enabled();
+    return auto_enter ? 0 : 1 + coop;
+}
+
+void msr_coop_choose_player_count(int count) {
+    enabled = count == 2;
+    trace_positions = enabled && getenv("MSR_COOP_TRACE") != NULL;
+}
+
+int msr_coop_final_test_world(void) {
+    test_enabled();
+    return final_world;
+}
+
+int msr_coop_skip_map_preload(void) {
+    if (final_world != WORLD_8_FINAL_COURSE_LIST || entered_course) return 0;
+    final_castle_loading = 1;
+    return 1;
 }
 
 u32 msr_coop_model_capacity(u32 capacity) {
@@ -79,6 +105,7 @@ int msr_coop_boot_pending(void) {
 }
 
 void msr_coop_note_world_map(const u32* pixels) {
+    if (final_world) return;
     const BottomScreen map = {pixels, 320, 1};
     if (!is_green(bottom_pixel(&map, 160, 60)) || !is_light(bottom_pixel(&map, 62, 10)) ||
         !is_light(bottom_pixel(&map, 8, 232)) || !is_light(bottom_pixel(&map, 300, 232))) return;
@@ -104,6 +131,11 @@ int msr_coop_fast_boot(void) {
 }
 
 static int in_heap(u32 addr) { return addr >= 0x14000000 && addr <= 0x17fffe00; }
+
+static u32 player_form_holder(u32 actor) {
+    u32 data = rd32(actor + 0x74);
+    return in_heap(data) ? rd32(data + 0x40) : 0;
+}
 
 // Player one is whoever the save has selected (Luigi once he is unlocked and picked on the world
 // map); player two is the other brother. "mario" and "luigi" below are player one and player two.
@@ -457,6 +489,14 @@ static struct {
     u64 time;
 } revive_prompt;
 
+#define PORTAL_CUE_NS 420000000ull
+static struct {
+    float from[3], to[3], screen[2][2];
+    unsigned course;
+    u64 started, projected;
+    int character, drawn;
+} portal_cue;
+
 static float dot3(const float a[3], const float b[3]) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
@@ -468,38 +508,63 @@ static int normalize3(float v[3]) {
     return 1;
 }
 
-void msr_coop_revive_anchor(u32 cam) {
-    u64 now = sched_now_ns();
-    int player = revive_ready(now);
-    revive_prompt.player = -1;
-    if (player < 0 || cam < 0x08000000u || cam >= 0x18000000u - 0x60u || demo_playing()) return;
-    u32 survivor = player ? mario : luigi;
-    float pos[3], eye[3], target[3], up[3];
-    if (!player_position(survivor, pos)) return;
-    memcpy(eye, g_mem + cam + 0x34, sizeof eye);
-    memcpy(target, g_mem + cam + 0x40, sizeof target);
-    memcpy(up, g_mem + cam + 0x4C, sizeof up);
-    u32 data = rd32(survivor + 0x74);
-    pos[1] += in_heap(data) && rd32(data + 0x194) == 1 ? 100.0f : 150.0f;
-    float forward[3];
-    for (int i = 0; i < 3; i++) {
-        forward[i] = target[i] - eye[i];
-        pos[i] -= eye[i];
-    }
-    if (!normalize3(forward)) return;
-    float right[3] = {forward[1] * up[2] - forward[2] * up[1],
-                      forward[2] * up[0] - forward[0] * up[2],
-                      forward[0] * up[1] - forward[1] * up[0]};
-    if (!normalize3(right)) return;
-    up[0] = right[1] * forward[2] - right[2] * forward[1];
-    up[1] = right[2] * forward[0] - right[0] * forward[2];
-    up[2] = right[0] * forward[1] - right[1] * forward[0];
-    float depth = dot3(pos, forward);
+typedef struct { float eye[3], forward[3], right[3], up[3]; } HudCamera;
+
+static int hud_camera(u32 cam, HudCamera* view) {
+    if (cam < 0x08000000u || cam >= 0x18000000u - 0x60u || demo_playing()) return 0;
+    memcpy(view->eye, g_mem + cam + 0x34, sizeof view->eye);
+    memcpy(view->forward, g_mem + cam + 0x40, sizeof view->forward);
+    memcpy(view->up, g_mem + cam + 0x4C, sizeof view->up);
+    for (int i = 0; i < 3; i++) view->forward[i] -= view->eye[i];
+    if (!normalize3(view->forward)) return 0;
+    for (int i = 0; i < 3; i++)
+        view->right[i] = view->forward[(i + 1) % 3] * view->up[(i + 2) % 3] -
+                         view->forward[(i + 2) % 3] * view->up[(i + 1) % 3];
+    if (!normalize3(view->right)) return 0;
+    for (int i = 0; i < 3; i++)
+        view->up[i] = view->right[(i + 1) % 3] * view->forward[(i + 2) % 3] -
+                      view->right[(i + 2) % 3] * view->forward[(i + 1) % 3];
+    return 1;
+}
+
+static int hud_project(const HudCamera* view, const float world[3], float screen[2], int allow_offscreen) {
+    float pos[3];
+    for (int i = 0; i < 3; i++) pos[i] = world[i] - view->eye[i];
+    float depth = dot3(pos, view->forward);
     extern float msr_main_proj[2][16];
     const float* projection = msr_main_proj[0];
-    if (!(depth > 1.0f && projection[0] > 0.0f && projection[5] > 0.0f)) return;
-    float x = 200.0f * (1.0f + projection[0] * dot3(pos, right) / depth - projection[2]);
-    float y = 120.0f * (1.0f - projection[5] * dot3(pos, up) / depth + projection[6]);
+    if (!(projection[0] > 0.0f && projection[5] > 0.0f) || (!allow_offscreen && depth <= 1.0f)) return 0;
+    depth = fmaxf(depth, 1.0f);
+    screen[0] = 200.0f * (1.0f + projection[0] * dot3(pos, view->right) / depth - projection[2]);
+    screen[1] = 120.0f * (1.0f - projection[5] * dot3(pos, view->up) / depth + projection[6]);
+    return isfinite(screen[0]) && isfinite(screen[1]);
+}
+
+static float player_head_height(u32 actor) {
+    u32 form = player_form_holder(actor);
+    return in_heap(form) && rd32(form) == 1 ? 100.0f : 150.0f;
+}
+
+static int portal_cue_active(u64 now) {
+    return portal_cue.started && portal_cue.course == COURSE_ID && now - portal_cue.started < PORTAL_CUE_NS;
+}
+
+void msr_coop_hud_camera(u32 cam) {
+    u64 now = sched_now_ns();
+    int player = revive_ready(now), show_portal = portal_cue_active(now);
+    revive_prompt.player = -1;
+    HudCamera view;
+    if ((player < 0 && !show_portal) || !hud_camera(cam, &view)) return;
+    if (show_portal && hud_project(&view, portal_cue.from, portal_cue.screen[0], 1) &&
+        hud_project(&view, portal_cue.to, portal_cue.screen[1], 1))
+        portal_cue.projected = now;
+    if (player < 0) return;
+    u32 survivor = player ? mario : luigi;
+    float pos[3], screen[2];
+    if (!player_position(survivor, pos)) return;
+    pos[1] += player_head_height(survivor);
+    if (!hud_project(&view, pos, screen, 0)) return;
+    float x = screen[0], y = screen[1];
     if (!(x >= -8.0f && x <= 408.0f && y >= -8.0f && y <= 248.0f)) return;
     x += x + REVIVE_ART_WIDTH + 12 < 400 ? 10 : -10 - REVIVE_ART_WIDTH;
     revive_prompt.x = (int)fmaxf(2, fminf(x, 398 - REVIVE_ART_WIDTH));
@@ -509,22 +574,50 @@ void msr_coop_revive_anchor(u32 cam) {
     revive_prompt.time = now;
 }
 
-void msr_coop_draw_revive_prompt(u8* pixels, int bytes_per_pixel) {
-    u64 now = sched_now_ns();
-    int player = revive_ready(now);
-    if (player < 0 || player != revive_prompt.player || revive_prompt.course != COURSE_ID ||
-        now - revive_prompt.time > 200000000ull) return;
-    const u8 (*art)[REVIVE_ART_WIDTH][4] = revive_art[player ^ p1_is_luigi];
-    for (int y = 0; y < REVIVE_ART_HEIGHT; y++) {
-        u8* dst = pixels + ((revive_prompt.y + y) * 400 + revive_prompt.x) * bytes_per_pixel;
-        for (int x = 0; x < REVIVE_ART_WIDTH; x++, dst += bytes_per_pixel) {
-            const u8* src = art[y][x];
-            unsigned alpha = src[3];
+static void draw_hud_art(u8* pixels, int bytes_per_pixel, int left, int top,
+                         const u8* art, int width, int height, unsigned opacity) {
+    for (int y = 0; y < height; y++) {
+        u8* dst = pixels + ((top + y) * 400 + left) * bytes_per_pixel;
+        for (int x = 0; x < width; x++, dst += bytes_per_pixel) {
+            const u8* src = art + (y * width + x) * 4;
+            unsigned alpha = src[3] * opacity / 255;
             for (int c = 0; c < 3; c++) {
                 int n = bytes_per_pixel == 4 ? 2 - c : c;  // GDI BGRX or PNG RGB
                 dst[n] = (u8)((src[c] * alpha + dst[n] * (255 - alpha)) / 255);
             }
         }
+    }
+}
+
+void msr_coop_draw_hud(u8* pixels, int bytes_per_pixel) {
+    u64 now = sched_now_ns();
+    int player = revive_ready(now);
+    if (player >= 0 && player == revive_prompt.player && revive_prompt.course == COURSE_ID &&
+        now - revive_prompt.time <= 200000000ull)
+        draw_hud_art(pixels, bytes_per_pixel, revive_prompt.x, revive_prompt.y,
+                     &revive_art[player ^ p1_is_luigi][0][0][0], REVIVE_ART_WIDTH, REVIVE_ART_HEIGHT, 255);
+
+    if (!portal_cue_active(now) || !portal_cue.projected || now - portal_cue.projected > 200000000ull) return;
+    const float edge = PORTAL_FACE_SIZE / 2.0f + 3.0f;
+    float from[2], to[2];
+    for (int i = 0; i < 2; i++) {
+        float limit = (i ? 240.0f : 400.0f) - edge;
+        from[i] = fminf(limit, fmaxf(edge, portal_cue.screen[0][i]));
+        to[i] = fminf(limit, fmaxf(edge, portal_cue.screen[1][i]));
+    }
+    float t = (float)(now - portal_cue.started) / PORTAL_CUE_NS;
+    float travel = t * t * (3.0f - 2.0f * t);
+    float x = from[0] + (to[0] - from[0]) * travel;
+    float y = from[1] + (to[1] - from[1]) * travel - 48.0f * t * (1.0f - t);
+    unsigned opacity = (unsigned)(255.0f * fminf(1.0f, (1.0f - t) * 5.0f));
+    int left = (int)(x - PORTAL_FACE_SIZE / 2.0f);
+    int top = (int)fmaxf(0.0f, y - PORTAL_FACE_SIZE / 2.0f);
+    draw_hud_art(pixels, bytes_per_pixel, left, top, &portal_face_art[portal_cue.character][0][0][0],
+                 PORTAL_FACE_SIZE, PORTAL_FACE_SIZE, opacity);
+    if (trace_positions && !portal_cue.drawn) {
+        portal_cue.drawn = 1;
+        msr_receipt("2P test: %s's portal icon drawn at %.3fs (%.0f, %.0f to %.0f, %.0f)",
+                    portal_cue.character ? "Luigi" : "Mario", now / 1e9, from[0], from[1], to[0], to[1]);
     }
 }
 
@@ -1281,8 +1374,7 @@ static u32 tree_contact_player(u32 sender) {
 u32 msr_coop_brick_is_small(u32 original, u32 sender) {
     u32 actor = tree_contact_player(sender);
     if (!actor) return original;
-    u32 data = rd32(actor + 0x74);
-    u32 form = in_heap(data) ? rd32(data + 0x40) : 0;
+    u32 form = player_form_holder(actor);
     if (!in_heap(form)) return original;
     u32 small = rd32(form) == 1;
     if (trace_positions)
@@ -1296,15 +1388,27 @@ u32 msr_coop_brick_is_small(u32 original, u32 sender) {
 // rider-only pose and animation calls for the second controller while the stage clears once.
 enum { GOAL_RIDER = 0x68, GOAL_VELOCITY = 0x84, GOAL_CAUGHT = 0xB8, GOAL_SENDER = 0xF0,
        GOAL_START_STATE = 0x3F16AC, GOAL_HOLD_ACTION = 0x3B7260, GOAL_JUMP_PLACEMENT_RETURN = 0x317620,
-       GOAL_FLAG_ACTOR = 0xC8, GAME_STRING_VT = 0x3D9C3C };
+       GOAL_FLAG_ACTOR = 0xC8, GOAL_TYPE = 0x64, GOAL_TYPE_LAST = 2,
+       GOAL_JUMP_ACTION = 0x317664, GOAL_LAST_JUMP_RETURN = 0x3173E8,
+       GOAL_LAND_ACTION = 0x317684, GOAL_LAST_LAND_RETURN = 0x317614,
+       GOAL_POSE_ACTION = 0x3B72C4, GOAL_LAST_POSE_RETURN = 0x3177E4, GAME_STRING_VT = 0x3D9C3C };
 #define COOP_GRACE_NS 5000000000ull
+#define LAST_GOAL_JUMP_DELAY_NS 10000000000ull
 #define GOAL_HEIGHT_TIE_EPSILON 0.05f
+typedef struct {
+    u64 due;
+    u32 fn, arg[3];
+} GoalRiderCall;
 static struct {
-    unsigned course;
+    unsigned course, ending_scene;
     u32 pole, first, first_sensor, first_controller, second_controller;
     u64 deadline;
-    int started, jumping;
+    int started, jumping, ending_names_luigi;
     float base[3], hold[3], velocity[3], height_offset, screen_right[2], side[2];
+    // The native jump and landing are fewer than 60 updates, with up to two
+    // transforms per update. Keep the guest stack arguments by value.
+    GoalRiderCall dismount[192];
+    unsigned recorded, replayed;
 } goal;
 void F_002786A4(Cpu* c);
 void F_0027303C(Cpu* c);
@@ -1322,6 +1426,34 @@ static u32 goal_rider(void) {
 
 static int actor_is_luigi(u32 actor) {
     return (actor == luigi) != p1_is_luigi;
+}
+
+static int peach_names_luigi(Cpu* cpu) {
+    u32 luigi_actor = p1_is_luigi ? mario : luigi;
+    return player_alive(cpu, luigi_actor) && !player_alive(cpu, other_player(luigi_actor));
+}
+
+u32 msr_coop_peach_voice(Cpu* cpu, u32 sound) {
+    enum {
+        PEACH_SAVED_MARIO = 0x01000762u, PEACH_SAVED_LUIGI = 0x01000763u,
+        PEACH_ENDING_MARIO = 0x01000764u, PEACH_ENDING_LUIGI = 0x01000765u,
+    };
+    if (sound < PEACH_SAVED_MARIO || sound > PEACH_ENDING_LUIGI) return sound;
+    int names_luigi;
+    if (msr_coop_has_players()) {
+        names_luigi = peach_names_luigi(cpu);
+    } else if (sound >= PEACH_ENDING_MARIO && goal.ending_scene &&
+               msr_scene_changes == goal.ending_scene + 1) {
+        // The ending demo can start after the course has released both player actors.
+        names_luigi = goal.ending_names_luigi;
+    } else {
+        return sound;
+    }
+    if (trace_positions) msr_receipt("2P test: Peach calls %s in %s at %.2fs",
+        names_luigi ? "Luigi" : "Mario", sound < PEACH_ENDING_MARIO ? "the rescue" : "the ending",
+        sched_now_ns() / 1e9);
+    return (sound < PEACH_ENDING_MARIO ? PEACH_SAVED_MARIO : PEACH_ENDING_MARIO) +
+           (u32)names_luigi;
 }
 
 u32 msr_coop_goal_flag_color(u32 game_luigi, u32 flag) {
@@ -1371,6 +1503,19 @@ static void place_bound_player(Cpu* cpu, u32 controller, const float pos[3]) {
     memcpy(g_mem + cpu->r[1], pos, 3 * sizeof(float));
     cpu->r[14] = 0;
     F_002698A4(cpu);
+}
+
+static void play_goal_rider_call(Cpu* cpu, const GoalRiderCall* call) {
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = goal.second_controller;
+    guest.r[1] = guest.r[13];
+    guest.r[14] = 0;
+    memcpy(g_mem + guest.r[1], call->arg, sizeof call->arg);
+    msr_call_indirect(&guest, call->fn);
+    if (trace_positions && call->fn == 0x27303Cu && goal.recorded)
+        msr_receipt("2P test: %s plays %s at the final goal at %.2fs",
+            player_name(other_player(goal.first)), (const char*)g_mem + call->arg[1], sched_now_ns() / 1e9);
 }
 
 int msr_coop_goal_touch(Cpu* cpu, u32 pole, u32 sender, u32 receiver) {
@@ -1438,10 +1583,19 @@ int msr_coop_goal_touch(Cpu* cpu, u32 pole, u32 sender, u32 receiver) {
 }
 
 void msr_coop_goal_frame(Cpu* cpu, u32 pole) {
-    if (!goal_in_progress() || goal.pole != pole || goal.started) return;
+    if (!goal_in_progress() || goal.pole != pole) return;
     u64 now = sched_now_ns();
+    if (goal.started) {
+        while (goal.replayed < goal.recorded && goal.dismount[goal.replayed].due <= now)
+            play_goal_rider_call(cpu, &goal.dismount[goal.replayed++]);
+        return;
+    }
     if (!goal.second_controller && now < goal.deadline && player_alive(cpu, other_player(goal.first))) return;
     goal.started = 1;
+    if (rd32(pole + GOAL_TYPE) == GOAL_TYPE_LAST) {
+        goal.ending_scene = msr_scene_changes;
+        goal.ending_names_luigi = peach_names_luigi(cpu);
+    }
     wr32(pole + GOAL_RIDER, goal.first_controller);
     wr32(pole + GOAL_SENDER, goal.first_sensor);
     memcpy(g_mem + pole + GOAL_VELOCITY, goal.velocity, sizeof goal.velocity);
@@ -1464,11 +1618,8 @@ void msr_coop_goal_frame(Cpu* cpu, u32 pole) {
 void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn) {
     if (!goal_rider() || !goal.second_controller || controller != goal.first_controller ||
         !((caller >= 0x3169F4u && caller <= 0x31806Cu) || (caller >= 0x34D608u && caller <= 0x34D6F0u))) return;
-    Cpu guest = *cpu;
-    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
-    guest.r[0] = goal.second_controller;
-    guest.r[1] = arg;
-    guest.r[14] = 0;
+    GoalRiderCall call = {.fn = fn};
+    int final_pole = rd32(goal.pole + GOAL_TYPE) == GOAL_TYPE_LAST;
     if (fn == 0x2698A4u) {
         if (caller == GOAL_JUMP_PLACEMENT_RETURN) goal.jumping = 1;
         float pos[3];
@@ -1477,7 +1628,7 @@ void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn)
             float dx = pos[0] - goal.base[0], dz = pos[2] - goal.base[2];
             float distance = sqrtf(dx * dx + dz * dz);
             if (goal.side[0] == 0.0f && goal.side[1] == 0.0f && distance > 25.0f) {
-                float direction = actor_is_luigi(goal.first) ? -1.0f : 1.0f;
+                float direction = final_pole || actor_is_luigi(goal.first) ? -1.0f : 1.0f;
                 if (goal.screen_right[0] != 0.0f || goal.screen_right[1] != 0.0f) {
                     goal.side[0] = direction * goal.screen_right[0];
                     goal.side[1] = direction * goal.screen_right[1];
@@ -1493,8 +1644,31 @@ void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn)
         } else {
             pos[1] = fmaxf(goal.base[1] + 45.0f, fminf(goal.base[1] + 700.0f, pos[1] + goal.height_offset));
         }
-        place_bound_player(&guest, goal.second_controller, pos);
-    } else msr_call_indirect(&guest, fn);
+        memcpy(call.arg, pos, sizeof pos);
+    } else if (fn == 0x26AA80u) {
+        memcpy(call.arg, g_mem + arg, sizeof call.arg);
+    } else {
+        call.arg[0] = rd32(arg);
+        call.arg[1] = rd32(arg + 4);
+        if (final_pole && fn == 0x27303Cu) {
+            if (caller == GOAL_LAST_LAND_RETURN) call.arg[1] = GOAL_LAND_ACTION;
+            if (caller == GOAL_LAST_POSE_RETURN) call.arg[1] = GOAL_POSE_ACTION;
+        }
+    }
+
+    // Let the lead start on time. Hold the other rider at the pole until the
+    // recorded jump, trajectory, landing and regular pose are ready to play.
+    int starts_dismount = fn == 0x27303Cu && caller == GOAL_LAST_JUMP_RETURN && call.arg[1] == GOAL_JUMP_ACTION;
+    if (final_pole && (starts_dismount || goal.recorded)) {
+        if (goal.recorded < sizeof goal.dismount / sizeof goal.dismount[0]) {
+            call.due = sched_now_ns() + LAST_GOAL_JUMP_DELAY_NS;
+            goal.dismount[goal.recorded++] = call;
+            if (starts_dismount && trace_positions)
+                msr_receipt("2P test: lead jumps from the final goal at %.2fs", sched_now_ns() / 1e9);
+            return;
+        }
+    }
+    play_goal_rider_call(cpu, &call);
 }
 
 // Dokan and WarpCube have one controller slot. Run their native entry states for each rider,
@@ -1586,6 +1760,8 @@ static void portal_attach_other(Cpu* cpu, int catch_up) {
     u32 bound_state = wait_state[i] - BOUND_TO_WAIT_STATE;
     if (tree_contact_player(sender) != other || !in_heap(controller) ||
         !in_heap(bound_state) || rd32(bound_state) != BOUND_STATE_VT) return;
+    float old_position[3];
+    int show_cue = catch_up && player_position(other, old_position);
     Cpu guest = *cpu;
     guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
     // Finish the player's side of a bind, as the collision callback at 0x376E28 does.
@@ -1604,6 +1780,16 @@ static void portal_attach_other(Cpu* cpu, int catch_up) {
     if (!in_heap(portal.second)) return;
     wr32(other + PLAYER_BOUND_SENSOR, portal.receiver);
     if (catch_up) place_bound_player(&guest, portal.second, portal.first_start);
+    if (show_cue) {
+        memset(&portal_cue, 0, sizeof portal_cue);
+        memcpy(portal_cue.from, old_position, sizeof portal_cue.from);
+        memcpy(portal_cue.to, portal.first_start, sizeof portal_cue.to);
+        portal_cue.from[1] += player_head_height(other);
+        portal_cue.to[1] += 52.0f;
+        portal_cue.character = i ^ p1_is_luigi;
+        portal_cue.course = COURSE_ID;
+        portal_cue.started = sched_now_ns();
+    }
     set_player_state(other, bound_state + BOUND_STATE_INTERFACE);
     portal.forced = catch_up;
     if (trace_positions) {
@@ -2132,7 +2318,9 @@ static u32 map_guest_call(Cpu* cpu, u32 fn, u32 self) {
 // which goes with the scene (a longer-lived one would keep textures whose video memory the next
 // scene reuses).
 u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the ring, r2 the holder
-    if (!map_busy || !in_heap(ring)) return holder;
+    // The directly loaded World 8 finale also has no preloaded holder for the extra brother.
+    int castle_test = spawning && final_world == WORLD_8_FINAL_COURSE_LIST && !holder;
+    if ((!map_busy && !castle_test) || !in_heap(ring)) return holder;
     u32 array = rd32(ring), capacity = rd32(ring + 4), start = rd32(ring + 8), count = rd32(ring + 12);
     if (!in_heap(array) || !count || !capacity || count > capacity) return holder;
     for (u32 k = 0; k < count; k++)
@@ -2142,7 +2330,8 @@ u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the 
     static unsigned told;
     if (told != msr_scene_changes) {
         told = msr_scene_changes;
-        msr_receipt("2P: player two's map archives go into the scene's holder %08X (not %08X)", last, holder);
+        msr_receipt("2P: player two's %s archives go into the scene's holder %08X (not %08X)",
+                    castle_test ? "final castle" : "map", last, holder);
     }
     return last;
 }
@@ -2164,6 +2353,7 @@ int msr_coop_map_init(Cpu* cpu, u32 obj) {   // 1: done here
     map_one = obj;
     map_two = two;
     map_scene = msr_scene_changes;
+    if (final_world && !entered_course) final_map_ready = sched_now_ns();
     msr_receipt("2P: world map with both brothers (map players %08X %08X, models %08X %08X, power-up %d)",
                 obj, two, rd32(obj + 8), rd32(two + 8), form);
     return 1;
@@ -2553,15 +2743,69 @@ static void offset_float(u32 addr, float delta) {
     wr32(addr, word);
 }
 
-void msr_coop_spawn_position(u32 pos) {
+void msr_coop_spawn_position(u32 pos, u32 actor) {
+    if (final_world == WORLD_8_FINAL_COURSE_LIST && rd32(actor) == PLAYER_VTABLE) {
+        float start[3];
+        memcpy(start, g_mem + pos, sizeof start);
+        if (start[0] == 4050.0f && start[2] == 925.0f) {
+            // Relocate the finale's last native spawn to the goal platform beyond Bowser.
+            const float platform[3] = {6450.0f, 17570.0f, 1780.0f};
+            memcpy(g_mem + pos, platform, sizeof platform);
+        }
+    }
     if (!spawning) return;
     offset_float(pos, 145.0f);
     offset_float(pos + 8, 100.0f);
 }
 
+// The spawn selector has read StartInfo 99's position and still has its BYML reference.
+// Match the intended stage's coordinates before using its late-course spawn entry.
+void msr_coop_final_start_info(u32 sp) {
+    if (!final_world) return;
+    float pos[3];
+    memcpy(pos, g_mem + sp + 0x18, sizeof pos);
+    int castle = final_world == WORLD_8_FINAL_COURSE_LIST && pos[0] == 4050.0f && pos[2] == 925.0f;
+    int crown = final_world == SPECIAL_8_COURSE_LIST && pos[0] == 36950.0f && pos[2] == -17000.0f;
+    if (!castle && !crown) return;
+    memcpy(g_mem + sp + 0x30, g_mem + sp + 0x10, 8);
+    msr_receipt("2P test: %s spawn beside the final flagpole", castle ? "World 8 final castle" : "Special 8-Crown");
+}
+
 // Two players need a second set of character models in the scene resource heap.
 u32 msr_coop_scene_heap(u32 size) {
-    return test_enabled() ? size + 0x200000u : size;
+    if (!test_enabled()) return size;
+    // The last Bowser area needs more of the remaining scene heap for its models.
+    // Its resource heap still has room for both brothers with a smaller reserve.
+    if (final_castle_loading && !entered_course) {
+        if (trace_positions) msr_receipt("2P test: final castle scene resource heap %u bytes before co-op reserve", size);
+        return size + 0x180000u;
+    }
+    return size + 0x200000u;
+}
+
+int msr_coop_final_castle_active(void) {
+    return final_castle_loading && msr_coop_has_players();
+}
+
+void msr_coop_final_castle_postfight(void) {
+    if (!msr_coop_final_castle_active()) return;
+    // KoopaLast raises SwitchDeadOn 250 when defeated. The final approach and
+    // goal actors read the same switch to appear in their post-fight state.
+    const u32 bowser_defeated = 250;
+    u32 manager = rd32(SCENE_MANAGER);
+    u32 scene = in_heap(manager) ? rd32(manager + 0x54) : 0;
+    u32 switches = in_heap(scene) ? rd32(scene + 0x34) : 0;
+    if (!in_heap(switches) || rd32(switches + 8) <= bowser_defeated) return;
+    u32 flags = rd32(switches + 4);
+    if (!in_heap(flags) || !in_heap(flags + bowser_defeated)) return;
+    wr8(flags + bowser_defeated, 1);
+    msr_receipt("2P test: World 8 final castle set to the post-Bowser state");
+}
+
+u32 msr_coop_final_castle_subheap(u32 size) {
+    // This test loads the entire finale and both players at once. Leave space for
+    // every scene component by using 192 KiB subheaps in the test arena.
+    return msr_coop_final_castle_active() ? 0x30000u : size;
 }
 
 void msr_heap_full(u32 heap, u32 size) {
@@ -2699,6 +2943,16 @@ void msr_coop_poll_input(void) {
         if (!auto_enter) return;
         extern s16 msr_circle_x;
         static unsigned pressed_second;
+        if (final_world && final_map_ready) {
+            u64 since_map = ns - final_map_ready;
+            // A new profile has only the first course open. Keep trying right and
+            // confirm while the opening world-map sequence hands control back.
+            if (since_map < 5000000000ull || ns >= boot_timeout) return;
+            u64 phase = (since_map - 5000000000ull) % 2200000000ull;
+            if (phase < 950000000ull) msr_circle_x = 156;
+            if (phase >= 1400000000ull && phase < 1850000000ull) msr_buttons |= 3u;
+            return;
+        }
         if (ns < boot_right_until) msr_circle_x = 156;
         else if (ns >= 2200000000ull && ns < boot_timeout && ns % 1800000000ull < 400000000ull) {   // wider than a fast-boot frame (12 VBlanks)
             msr_buttons |= 1;

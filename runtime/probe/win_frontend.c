@@ -9,6 +9,7 @@
 #include "audio_stretch.h"
 #include "bottom_screen.h"
 #include "pica.h"
+#include "player_picker.h"
 
 extern u32 msr_buttons;
 extern s16 msr_circle_x, msr_circle_y, msr_accel[3];
@@ -37,7 +38,6 @@ static u32 lcd_pixels[2][TOP_WIDTH * LCD_HEIGHT];
 static const int lcd_widths[] = {TOP_WIDTH, BOTTOM_WIDTH};
 static int stacked, manual_touch, menu_visible, pause_visible, bottom_kind;
 static int boot_display;
-
 static LONGLONG qpc_hz, next_vblank;
 static HANDLE pace_timer;
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -99,7 +99,7 @@ static void display_rects(HWND hwnd, RECT lcd[2]) {
     GetClientRect(hwnd, &client);
     int width = client.right, height = client.bottom;
     int rows = stacked ? 2 : 1;
-    int visible = menu_visible || pause_visible || manual_touch ? 1 : 0;
+    int visible = menu_visible || pause_visible || manual_touch || msr_player_picker_selection() ? 1 : 0;
     int aspect_width = stacked ? TOP_WIDTH : lcd_widths[visible];
     if (width * rows * LCD_HEIGHT > height * aspect_width)
         width = height * aspect_width / (rows * LCD_HEIGHT);
@@ -226,6 +226,7 @@ static void draw_client(HWND hwnd, HDC dc) {
     RECT lcd[2];
     AcquireSRWLockShared(&lcd_lock);
     int loading = boot_display, course_hud = !stacked && bottom_kind == BK_HUD;
+    int picker = msr_player_picker_selection();
     if (!loading) {
         display_rects(hwnd, lcd);
         for (int i = 0; i < 2; i++)
@@ -241,6 +242,7 @@ static void draw_client(HWND hwnd, HDC dc) {
         DrawTextW(dc, L"Loading World 1-1…", -1, &client, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         return;
     }
+    if (picker) msr_player_picker_draw(paint_pixels[1], picker, 0);
     for (int i = 0; i < 2; i++) draw_lcd(dc, &lcd[i], i, 0, 0, lcd_widths[i], LCD_HEIGHT);
     if (course_hud && !IsRectEmpty(&lcd[0])) draw_course_hud(dc, &lcd[0]);
 }
@@ -286,6 +288,10 @@ static void poll_input(void) {
     for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
         int luigi_key = coop && i >= 4 && i <= 7;
         if ((!luigi_key && key_down(keys[i])) || (pad.Gamepad.wButtons & pad_buttons[i])) msr_buttons |= 1u << i;
+    }
+    if (msr_player_picker_selection()) {
+        if (key_down(VK_RETURN)) msr_buttons |= 1u;
+        if (key_down(VK_ESCAPE)) msr_buttons |= 2u;
     }
     unsigned revive = msr_buttons & 1u;
     if (coop && (key_down(VK_RCONTROL) || (pads[1].Gamepad.wButtons & pad_buttons[0]))) revive |= 2u;
@@ -441,6 +447,7 @@ int msr_win_run(const char* data, const char* output, int (*run)(const char*, co
     open_audio();
     if (audio) SetTimer(window, 1, 10, NULL);
     msr_accel[1] = 512;
+    msr_player_picker_enable();
     msr_hid_poll_hook = poll_input;
     msr_lcd_hook = show_lcd;
     boot_display = msr_coop_boot_pending();

@@ -89,9 +89,9 @@ def tiled_index(x, y, width):
     return tile * 64 + pixel
 
 
-def font_glyph(font, char):
+def font_character(font, char):
     info = 20
-    tglp, _, cmap = (offset - 8 for offset in unpack_from('<III', font, info + 16))
+    tglp, widths, cmap = (offset - 8 for offset in unpack_from('<III', font, info + 16))
     cell_w, cell_h = font[tglp + 8:tglp + 10]
     sheet_size, _, fmt, columns, rows, sheet_w, _, pixels = unpack_from('<I6HI', font, tglp + 12)
     code = ord(char)
@@ -111,7 +111,7 @@ def font_glyph(font, char):
         cmap = following - 8
     if index == 0xFFFF:
         raise ValueError(f'could not find glyph {char!r}')
-    if fmt != 4:  # RGBA4 picture font
+    if fmt not in (4, 9, 11):
         raise ValueError(f'unexpected font texture format {fmt}')
     sheet, cell = divmod(index, columns * rows)
     row, column = divmod(cell, columns)
@@ -123,10 +123,28 @@ def font_glyph(font, char):
         for x in range(left, left + cell_w):
             address = tiled_index(x, y, sheet_w)
             base = pixels + sheet * sheet_size
-            rgba, = unpack_from('<H', font, base + 2 * address)
-            line.append(tuple(17 * ((rgba >> shift) & 15) for shift in (12, 8, 4, 0)))
+            if fmt == 4:
+                rgba, = unpack_from('<H', font, base + 2 * address)
+                color = tuple(17 * ((rgba >> shift) & 15) for shift in (12, 8, 4, 0))
+            elif fmt == 9:
+                value = font[base + address]
+                color = (17 * (value >> 4),) * 3 + (17 * (value & 15),)
+            else:
+                value = font[base + address // 2] >> (4 * (address % 2))
+                color = (255, 255, 255, 17 * (value & 15))
+            line.append(color)
         image.append(line)
-    return image
+    while widths >= 0:
+        first, last, following = unpack_from('<HHI', font, widths + 8)
+        if first <= index <= last:
+            left, drawn, advance = unpack_from('<bBb', font, widths + 16 + 3 * (index - first))
+            return image, left, drawn, advance
+        widths = following - 8
+    raise ValueError(f'could not find width for glyph {char!r}')
+
+
+def font_glyph(font, char):
+    return font_character(font, char)[0]
 
 
 def guide_mask(texture):
@@ -164,9 +182,28 @@ def fit_icon(image, height):
              for x in range(width)] for y in range(height)]
 
 
+def blend_icon(canvas, image, left, top):
+    for y, row in enumerate(image):
+        for x, (r, g, b, a) in enumerate(row):
+            br, bg, bb, ba = canvas[top + y][left + x]
+            below = ba * (255 - a) // 255
+            total = a + below
+            if total:
+                canvas[top + y][left + x] = ((r * a + br * below) // total,
+                                            (g * a + bg * below) // total,
+                                            (b * a + bb * below) // total, total)
+
+
+def append_sprite(output, image):
+    output.append('  {\n')
+    for row in image:
+        output.append('    {' + ', '.join('{' + ','.join(map(str, color)) + '}' for color in row) + '},\n')
+    output.append('  },\n')
+
+
 def write_revive_art(romfs_path, header):
-    faces, button = load_art(romfs_path)
-    faces = [fit_icon(face, 16) for face in faces]
+    source_faces, button = load_art(romfs_path)
+    faces = [fit_icon(face, 16) for face in source_faces]
     button = fit_icon(button, 14)
     face_w = max(len(face[0]) for face in faces)
     width, height = face_w + len(button[0]) + 10, 22
@@ -178,20 +215,18 @@ def write_revive_art(romfs_path, header):
                   (x - min(max(x, 4), width - 5)) ** 2 + (y - min(max(y, 4), height - 5)) ** 2 <= 16
                   else (0, 0, 0, 0) for x in range(width)] for y in range(height)]
         for image, left in ((face, 3), (button, face_w + 6)):
-            top = (height - len(image)) // 2
-            for y, row in enumerate(image):
-                for x, (r, g, b, a) in enumerate(row):
-                    br, bg, bb, ba = badge[top + y][left + x]
-                    below = ba * (255 - a) // 255
-                    total = a + below
-                    if total:
-                        badge[top + y][left + x] = ((r * a + br * below) // total,
-                                                    (g * a + bg * below) // total,
-                                                    (b * a + bb * below) // total, total)
-        output.append('  {\n')
-        for row in badge:
-            output.append('    {' + ', '.join('{' + ','.join(map(str, color)) + '}' for color in row) + '},\n')
-        output.append('  },\n')
+            blend_icon(badge, image, left, (height - len(image)) // 2)
+        append_sprite(output, badge)
+    output.append('};\n')
+    size = max(22, max(len(face[0]) for face in faces) + 6)
+    center = (size - 1) / 2
+    output.append(f'#define PORTAL_FACE_SIZE {size}\n')
+    output.append('static const unsigned char portal_face_art[2][PORTAL_FACE_SIZE][PORTAL_FACE_SIZE][4] = {\n')
+    for face in faces:
+        badge = [[(18, 21, 24, 232) if (x - center) ** 2 + (y - center) ** 2 < center ** 2
+                  else (0, 0, 0, 0) for x in range(size)] for y in range(size)]
+        blend_icon(badge, face, (size - len(face[0])) // 2, (size - len(face)) // 2)
+        append_sprite(output, badge)
     output.append('};\n')
     text = ''.join(output)
     if header.is_file() and header.read_text(encoding='ascii') == text:

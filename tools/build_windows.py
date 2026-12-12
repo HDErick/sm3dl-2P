@@ -11,6 +11,7 @@ import sys
 
 from extract_3ds import EXPECTED, get_layout
 from make_sd import sha256, translate
+from player_picker_art import write_picker_art
 from revive_prompt import write_revive_art
 
 
@@ -113,7 +114,7 @@ def compile_game(cc, generated, work, jobs, sdk, profile):
         stamp.write_text(flags_key, encoding='ascii')
     includes = ['-I' + str(RUNTIME / folder) for folder in ('cpu', 'os', 'gpu')]
     runtime = (ROOT / 'tools' / 'probe_sources.txt').read_text().split()
-    runtime += ['os/audio_stretch.c', 'probe/win_frontend.c', 'probe/coop_test.c',
+    runtime += ['os/audio_stretch.c', 'probe/win_frontend.c', 'probe/coop_test.c', 'probe/player_picker.c',
                 'gpu/vsgen.c', 'gpu/vk/win_vulkan.c', 'gpu/vk/specialize.c']
     shader_header = compile_shaders(sdk, work)
     includes += ['-I' + str(sdk / 'Include'), '-I' + str(work)]
@@ -124,6 +125,7 @@ def compile_game(cc, generated, work, jobs, sdk, profile):
     inputs.sort(key=lambda item: -item[0].stat().st_size)
     headers_time = max(header.stat().st_mtime_ns for header in RUNTIME.glob('*/*.h'))
     build_time = max(headers_time, Path(cc).stat().st_mtime_ns)
+    picker_art_time = (work / 'player_picker_art.h').stat().st_mtime_ns
     revive_art_time = (work / 'revive_prompt_art.h').stat().st_mtime_ns
     vk_time = max([shader_header.stat().st_mtime_ns] +
                   [header.stat().st_mtime_ns for header in (RUNTIME / 'gpu/vk').glob('*.h')])
@@ -134,6 +136,8 @@ def compile_game(cc, generated, work, jobs, sdk, profile):
         newer_than = max(build_time, src.stat().st_mtime_ns, vk_time if src.parent.name == 'vk' else 0)
         if name == 'rt_probe_coop_test':
             newer_than = max(newer_than, revive_art_time)
+        if name == "rt_probe_player_picker":
+            newer_than = max(newer_than, picker_art_time)
         if not obj.is_file() or obj.stat().st_mtime_ns < newer_than:
             temp = obj.with_suffix('.tmp')
             print(f'  {src.name}', flush=True)
@@ -184,6 +188,7 @@ def main():
     try:
         generated = prepare_game(data, work)
         write_revive_art(data / 'romfs.bin', work / 'revive_prompt_art.h')
+        write_picker_art(data / 'romfs.bin', work / 'player_picker_art.h')
         exe = compile_game(cc, generated, work, args.jobs, args.vulkan_sdk.resolve(),
                            'debug' if args.debug else 'fast')
     except subprocess.CalledProcessError as error:

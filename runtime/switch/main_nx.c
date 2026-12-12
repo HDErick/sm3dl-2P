@@ -11,6 +11,7 @@
 #include <math.h>
 #include <time.h>
 #include <string.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 #include <switch.h>
 #include "boot.h"
@@ -23,6 +24,7 @@
 #include "msr_mem.h"
 #include "sched.h"
 #include "port_menu.h"
+#include "../probe/player_picker.h"
 #include "thorhax_intro/thorhax_intro.h"
 #include "dk_shaders.h"   // generated (tools/switch/mkshaders.py): hud_vsh, hud_fsh
 
@@ -660,8 +662,9 @@ static void present(void) {
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
     // or just closed) and a layout change redraw the output from the last pictures
     static unsigned seen[2] = {~0u, ~0u};
-    static int last_layout = -1, menu_was_open;
-    int fresh = !(msr_fb[0].swaps == seen[0] && msr_fb[1].swaps == seen[1]);
+    static int last_layout = -1, menu_was_open, last_picker;
+    int picker = msr_player_picker_selection();
+    int fresh = picker != last_picker || msr_fb[0].swaps != seen[0] || msr_fb[1].swaps != seen[1];
     int redraw = g_menu_open || menu_was_open || last_layout != g_set.layout;
     {   // the new top picture's in-between picture is still on its way (drawn on its own thread): the
         // new picture waits a refresh, so the in-between one is shown first, as when it was drawn at once
@@ -673,6 +676,7 @@ static void present(void) {
     if (!fresh && !redraw) return;
     menu_was_open = g_menu_open;
     last_layout = g_set.layout;
+    last_picker = picker;
     unsigned seen_top_swaps = seen[0];
     seen[0] = msr_fb[0].swaps; seen[1] = msr_fb[1].swaps;
     MSR_PERF_BEGIN(PERF_PRESENT);
@@ -734,10 +738,11 @@ static void present(void) {
     if (fresh && g_gpu_render) {
         int dkr_record_screen(DkCmdBuf cmd, int screen, u32 addr, u32 stride, u32 format, DkGpuAddr out, u32 out_word);
         done0 = dkr_record_screen(g_cmd, 0, top_addr, msr_fb[0].stride, msr_fb[0].format, up, 0);
-        done1 = dkr_record_screen(g_cmd, 1, bot_addr, msr_fb[1].stride, msr_fb[1].format, up, 400 * 240);
+        if (!picker) done1 = dkr_record_screen(g_cmd, 1, bot_addr, msr_fb[1].stride, msr_fb[1].format, up, 400 * 240);
     }
     if (fresh && !done0) convert_screen(0, g_upload, 1);
-    if (fresh && !done1) convert_screen(1, g_upload + 400 * 240, 1);
+    if (fresh && picker) msr_player_picker_draw(g_upload + 400 * 240, picker, 1);
+    else if (fresh && !done1) convert_screen(1, g_upload + 400 * 240, 1);
     mutexLock(&g_qlock);
     int slot = dkQueueAcquireImage(g_pqueue, g_swap);
     mutexUnlock(&g_qlock);
@@ -761,7 +766,7 @@ static void present(void) {
     // when the game moves on; the pause menu likewise. A few pictures in a row decide, so transitions
     // do not flicker.
     if (fresh) {
-        g_kind = g_set.layout == LAYOUT_TOP_ONLY ? bottom_kind() : BK_NONE;
+        g_kind = picker ? BK_DIALOG : g_set.layout == LAYOUT_TOP_ONLY ? bottom_kind() : BK_NONE;
         static int on_count, off_count;
         {   // after a scene change the first new bottom-screen picture decides: the file select or a
             // dialog ends at once if it is gone (instead of after 10 pictures); switching away at the
@@ -788,7 +793,7 @@ static void present(void) {
             if (++p_off >= 3 && g_map_view) { g_map_view = 0; msr_receipt("single screen: pause menu gone, back to the top screen"); }
         }
     }
-    g_ptr_view = g_set.layout == LAYOUT_TOP_ONLY && msr_now_ns() < g_ptr_until;
+    g_ptr_view = !picker && g_set.layout == LAYOUT_TOP_ONLY && msr_now_ns() < g_ptr_until;
     // the screens where the port menu's layout puts them
     Rect tr, br;
     port_menu_layout(&tr, &br);
@@ -803,7 +808,7 @@ static void present(void) {
         float dt = bf_t ? (float)(bnow - bf_t) * 1e-9f : 0.f;
         bf_t = bnow;
         if (dt > 0.1f) dt = 0.1f;
-        if (g_set.layout != LAYOUT_TOP_ONLY) bfade = 0;
+        if (picker || g_set.layout != LAYOUT_TOP_ONLY) bfade = 0;
         else {
             bfade += (br.w ? dt : -dt) / 0.2f;
             if (bfade > 1) bfade = 1;
@@ -846,7 +851,7 @@ static void present(void) {
     if (br.w) {   // the bottom screen: its large picture when the scaler made one (sharper menus)
         DkImage* hb = 0;
         u32 hbw = 0, hbh = 0;
-        if (bottom_hires(bot_addr, &hb, &hbw, &hbh)) {
+        if (!picker && bottom_hires(bot_addr, &hb, &hbw, &hbh)) {
             DkImageView hbv;
             dkImageViewDefaults(&hbv, hb);
             DkImageRect hbs = {0, 0, 0, hbw, hbh, 1};
@@ -854,7 +859,7 @@ static void present(void) {
             dkCmdBufBlitImage(g_cmd, &hbv, &hbs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
         } else dkCmdBufBlitImage(g_cmd, &sv[1], &bs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
     }
-    int hud = g_set.layout == LAYOUT_TOP_ONLY && g_set.hud && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;   // the corner HUD (port menu)
+    int hud = !picker && g_set.layout == LAYOUT_TOP_ONLY && g_set.hud && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;   // the corner HUD (port menu)
     if (hud || bfade > 0) {
         // single-screen mode: the course HUD's pieces of the bottom screen over the top one: the bar
         // (course name, star medals, lives) at 1.5x in the middle of the top edge, between the top
@@ -906,7 +911,7 @@ static void present(void) {
         {
             DkImage* hb = 0;
             u32 hbw = 0, hbh = 0;
-            if (bottom_hires(bot_addr, &hb, &hbw, &hbh)) {
+            if (!picker && bottom_hires(bot_addr, &hb, &hbw, &hbh)) {
                 DkImageView hv;
                 dkImageViewDefaults(&hv, hb);
                 dkImageDescriptorInitialize((DkImageDescriptor*)((u8*)dkMemBlockGetCpuAddr(g_hud_data) + 0x1A0 + 0x20 * slot), &hv, false, false);
@@ -1243,7 +1248,39 @@ static void audio_start(void) {
     } else msr_receipt("audio: audout did not start");
 }
 
-static PadState g_pad;
+static PadState g_pad, g_pad_two;
+static atomic_uint g_coop_pad;
+extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
+int msr_coop_has_players(void);
+void msr_coop_set_revive_a(unsigned held);
+
+// Called on the game thread with the latest player-two sample from the Switch input loop.
+u32 msr_nx_coop_buttons(u32 primary) {
+    if (!msr_coop_has_players()) return primary;
+    u32 sample = atomic_load_explicit(&g_coop_pad, memory_order_relaxed);
+    u32 actions = sample & 0xFFFu;
+    msr_luigi_circle_x = (int)((sample >> 12) & 0x1FFu) - 156;
+    msr_luigi_circle_y = (int)((sample >> 21) & 0x1FFu) - 156;
+    msr_coop_set_revive_a((primary & 1u) | ((actions & 1u) << 1));
+    return primary | actions;
+}
+
+static void input_poll_second_pad(void) {
+    padUpdate(&g_pad_two);
+    u64 held = !g_menu_open ? padGetButtons(&g_pad_two) : 0;
+    HidAnalogStickState stick = g_menu_open ? (HidAnalogStickState){0} : padGetStickPos(&g_pad_two, 0);
+    int x = stick.x * 156 / 32767, y = stick.y * 156 / 32767;
+    int dx = !!(held & HidNpadButton_Right) - !!(held & HidNpadButton_Left);
+    int dy = !!(held & HidNpadButton_Up) - !!(held & HidNpadButton_Down);
+    if (dx || dy) {
+        int length = dx && dy ? 110 : 156;
+        x = dx * length;
+        y = dy * length;
+    }
+    u32 actions = port_menu_player_two_actions(held);
+    u32 sample = (u32)(y + 156) << 21 | (u32)(x + 156) << 12 | actions;
+    atomic_store_explicit(&g_coop_pad, sample, memory_order_relaxed);
+}
 static char g_run_dir[128];
 // The shader pack, built into msr.nro by tools/switch/nxbuild.sh when the build has one.
 extern const u8 msr_pack_data[] __attribute__((weak));
@@ -1340,6 +1377,7 @@ static void shown_signal(void) { ueventSignal(&g_shown_ev); }
 static void input_poll(void) {
     padUpdate(&g_pad);
     u64 k = padGetButtons(&g_pad);
+    input_poll_second_pad();
     u32 b = port_menu_input(k);   // the port menu's button mapping (0 while the menu is open)
     // ZL + ZR + minus held for a second: capture the next frame for the reference renderer
     {
@@ -1485,6 +1523,7 @@ static void input_poll(void) {
             msr_touch_down = 1; msr_touch_x = (u16)x; msr_touch_y = (u16)y;
         }
     }
+    if (msr_player_picker_selection()) return;  // The picker only uses real touches.
     {   // both sticks pressed in: a picture of the Switch output now
         static int was;
         u64 held = padGetButtons(&g_pad);
@@ -1711,8 +1750,10 @@ int main(int argc, char** argv) {
         msr_receipt("gpu: frame plan off");
     }
     port_menu_init(DIR "/settings.ini");
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padConfigureInput(2, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&g_pad);
+    padInitialize(&g_pad_two, HidNpadIdType_No2);
+    msr_player_picker_enable();
     hidInitializeTouchScreen();
     mutexInit(&g_qlock);
     {   // the Thorhax intro, while everything below loads (intro_off.txt in the game folder leaves it out, for test runs)

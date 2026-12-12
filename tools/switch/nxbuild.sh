@@ -5,9 +5,13 @@ export DEVKITPRO=/opt/devkitpro
 export PATH=$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH
 cd /w
 mkdir -p nxrt nxout
+ROMFS=${MSR_ROMFS:-/w/extract/romfs.bin}
+ART_TOOLS=${MSR_ART_TOOLS:-/s/tools}
+python3 "$ART_TOOLS/player_picker_art.py" "$ROMFS" nxout/player_picker_art.h
+python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from revive_prompt import write_revive_art; write_revive_art(Path(sys.argv[2]), Path("nxout/revive_prompt_art.h"))' "$ART_TOOLS" "$ROMFS"
 ARCH="-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE"
 CFLAGS="-O2 $ARCH -ffunction-sections -fdata-sections -fno-strict-aliasing -ffp-contract=off -Wall -Wno-unused -Wno-format-truncation -D__SWITCH__ -I$DEVKITPRO/libnx/include -I/r/cpu -I/r/os -I/r/gpu -Inxout -I$DEVKITPRO/portlibs/switch/include -I$DEVKITPRO/portlibs/switch/include/freetype2"
-for f in cpu/dispatch.c os/log.c os/mem.c os/svc.c os/kernel.c os/boot.c os/hle_apt.c os/hle_hid_gsp.c os/hle_fs_cfg.c os/hle_cecd.c os/file_cache.c os/sched.c os/hle_dsp.c os/dsp_audio.c os/audio_stretch.c gpu/pica_cmd.c gpu/pica_shader.c gpu/sw_raster.c gpu/sw_light.c gpu/frame_plan.c gpu/capture.c gpu/vsgen.c gpu/eye_reuse.c gpu/interp.c gpu/texpack.c gpu/dk/dk_pica.c switch/port_menu.c switch/main_nx.c; do
+for f in cpu/dispatch.c os/log.c os/mem.c os/svc.c os/kernel.c os/boot.c os/hle_apt.c os/hle_hid_gsp.c os/hle_fs_cfg.c os/hle_cecd.c os/file_cache.c os/sched.c os/hle_dsp.c os/dsp_audio.c os/audio_stretch.c gpu/pica_cmd.c gpu/pica_shader.c gpu/sw_raster.c gpu/sw_light.c gpu/frame_plan.c gpu/capture.c gpu/vsgen.c gpu/eye_reuse.c gpu/interp.c gpu/texpack.c gpu/dk/dk_pica.c probe/coop_test.c probe/player_picker.c switch/port_menu.c switch/main_nx.c; do
   if [ "$f" = "gpu/dk/dk_pica.c" ] || [ "$f" = "switch/main_nx.c" ]; then while [ ! -f nxout/dk_shaders.h ]; do sleep 1; done; fi
   aarch64-none-elf-gcc $CFLAGS -c /r/$f -o nxrt/$(basename $f .c).o
 done

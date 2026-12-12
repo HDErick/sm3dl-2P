@@ -1031,7 +1031,7 @@ int msr_write_png(const char* path, const u8* rgb, u32 w, u32 h) {
 char msr_frames_dir[512];
 unsigned msr_frame_every = 30;
 #ifdef MSR_WINDOWS_FRONTEND
-void msr_coop_draw_revive_prompt(u8* pixels, int bytes_per_pixel);
+void msr_coop_draw_hud(u8* pixels, int bytes_per_pixel);
 #endif
 
 // An LCD framebuffer is 240 pixels per column, columns left to right, each column bottom to top.
@@ -1047,7 +1047,7 @@ void pica_write_screen_png(const char* path, u32 left_v, u32 stride, u32 format,
             o[0] = (u8)(clampf(c.r, 0, 1) * 255); o[1] = (u8)(clampf(c.g, 0, 1) * 255); o[2] = (u8)(clampf(c.b, 0, 1) * 255);
         }
 #ifdef MSR_WINDOWS_FRONTEND
-    if (screen == 0) msr_coop_draw_revive_prompt(rgb, 3);
+    if (screen == 0) msr_coop_draw_hud(rgb, 3);
 #endif
     msr_write_png(path, rgb, W, H);
     free(rgb);
@@ -1079,7 +1079,7 @@ int pica_copy_screen_bgrx(u32* dst, int screen, u32 address, u32 stride, u32 for
             *dst++ = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
         }
     }
-    if (screen == 0) msr_coop_draw_revive_prompt((u8*)pixels, 4);
+    if (screen == 0) msr_coop_draw_hud((u8*)pixels, 4);
     return 1;
 }
 #endif

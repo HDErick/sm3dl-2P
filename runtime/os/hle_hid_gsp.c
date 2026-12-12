@@ -360,6 +360,13 @@ static void hid_section_header(u32 sec, u32 index, u64* ticks) {
     wr32(sec + 0x10, index);
 }
 
+#if defined(MSR_WINDOWS_FRONTEND) || defined(__SWITCH__)
+int msr_player_picker_poll(u32 buttons, s16 x, s16 y, int touch, u16 tx, u16 ty);
+#endif
+#ifdef __SWITCH__
+u32 msr_nx_coop_buttons(u32 primary);
+#endif
+
 static void hid_update(void) {
     static u32 prev, pad_i, touch_i;
     static u64 pad_ticks[2], touch_ticks[2];
@@ -367,10 +374,23 @@ static void hid_update(void) {
     if (!o || !o->addr) return;
     u32 base = o->addr;
     u32 b = msr_buttons & 0xFFF;
-    if (msr_circle_x > 75) b |= 1u << 28;
-    if (msr_circle_x < -75) b |= 1u << 29;
-    if (msr_circle_y > 75) b |= 1u << 30;
-    if (msr_circle_y < -75) b |= 1u << 31;
+    s16 x = msr_circle_x, y = msr_circle_y;
+    int touch = msr_touch_down;
+    u16 tx = msr_touch_x, ty = msr_touch_y;
+#ifdef __SWITCH__
+    b = msr_nx_coop_buttons(b);
+#endif
+#if defined(MSR_WINDOWS_FRONTEND) || defined(__SWITCH__)
+    if (msr_player_picker_poll(b, x, y, touch, tx, ty)) {
+        b = 0;
+        x = y = 0;
+        touch = 0;
+    }
+#endif
+    if (x > 75) b |= 1u << 28;
+    if (x < -75) b |= 1u << 29;
+    if (y > 75) b |= 1u << 30;
+    if (y < -75) b |= 1u << 31;
     u32 pressed = b & ~prev, released = prev & ~b;
     prev = b;
     pad_i = (pad_i + 1) % 8;
@@ -378,12 +398,12 @@ static void hid_update(void) {
     wr32(base + 0x1C, b);
     u32 e = base + 0x28 + 0x10 * pad_i;
     wr32(e, b); wr32(e + 4, pressed); wr32(e + 8, released);
-    wr16(e + 12, (u16)msr_circle_x); wr16(e + 14, (u16)msr_circle_y);
+    wr16(e + 12, (u16)x); wr16(e + 14, (u16)y);
     touch_i = (touch_i + 1) % 8;
     hid_section_header(base + 0xA8, touch_i, touch_ticks);
     u32 t = base + 0xA8 + 0x20 + 8 * touch_i;
-    wr16(t, msr_touch_down ? msr_touch_x : 0); wr16(t + 2, msr_touch_down ? msr_touch_y : 0);
-    wr32(t + 4, msr_touch_down ? 1 : 0);
+    wr16(t, touch ? tx : 0); wr16(t + 2, touch ? ty : 0);
+    wr32(t + 4, touch ? 1 : 0);
     // accelerometer (0x108: eight 6-byte x, y, z entries from +0x20) and gyroscope (0x158: 32 from
     // +0x20), the layout the game's hid library reads (pointers to 0x108 and 0x158 at 0x1F39B8);
     // +0x18 holds the newest raw sample too

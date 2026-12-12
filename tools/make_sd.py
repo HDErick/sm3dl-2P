@@ -248,7 +248,7 @@ def shaders(a, work, ex):
     return pack
 
 
-def build(a, work, gen, pack):
+def build(a, work, gen, pack, ex):
     out = os.path.join(work, 'build')
     os.makedirs(out, exist_ok=True)
     libuam = release_file('libuam.a', a.libuam, work)
@@ -262,7 +262,9 @@ def build(a, work, gen, pack):
         inside = os.path.join(out, 'libuam.a')   # the container sees only the build folder
         if os.path.abspath(libuam) != os.path.abspath(inside):
             shutil.copyfile(libuam, inside)
-        mounts = ['-v', REPO + ':/s:ro', '-v', os.path.abspath(gen) + ':/g:ro', '-v', os.path.abspath(out) + ':/w']
+        mounts = ['-v', REPO + ':/s:ro', '-v', os.path.abspath(gen) + ':/g:ro',
+                  '-v', os.path.abspath(ex) + ':/ex:ro', '-v', os.path.abspath(out) + ':/w']
+        args += ['--romfs', '/ex/romfs.bin']
         args += ['--libuam', '/w/libuam.a']
         if a.icon:
             shutil.copyfile(a.icon, os.path.join(out, 'icon.in.jpg'))
@@ -273,7 +275,7 @@ def build(a, work, gen, pack):
         dkp = dkp_check(a, work)
         if pack:
             args += ['--pack', pack]
-        args += ['--libuam', libuam] + (['--icon', a.icon] if a.icon else [])
+        args += ['--romfs', os.path.join(ex, 'romfs.bin'), '--libuam', libuam] + (['--icon', a.icon] if a.icon else [])
         cmd = [sys.executable, os.path.join(TOOLS, 'switch', 'nxbuild.py'), '--repo', REPO, '--gen', gen, '--out', out,
                '--dkp', dkp] + args
     run(cmd, log=os.path.join(work, 'build.log'))
@@ -385,7 +387,7 @@ def main():
     ex = extract(a, work)
     gen = translate(work, ex)
     pack = shaders(a, work, ex)
-    nro = build(a, work, gen, pack)
+    nro = build(a, work, gen, pack, ex)
     sd = os.path.join(out, 'switch', 'sm3dl')
     os.makedirs(sd, exist_ok=True)
     extras(a, work, sd)

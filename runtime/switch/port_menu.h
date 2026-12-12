@@ -48,6 +48,7 @@ void port_menu_init(const char* settings_path);
 // Feeds the Switch buttons (held) each frame. Returns the 3DS button bits for the game (0 while
 // the menu is open), handling the hold-minus gesture.
 u32 port_menu_input(u64 held);
+u32 port_menu_player_two_actions(u64 held);
 // The menu panel, PANEL_W x PANEL_H RGBA with alpha (straight), when it changed since the last call
 // (else 0): the quick menu's window, drawn blended in the middle of the dimmed output.
 #define PANEL_W 640

@@ -75,6 +75,12 @@ volatile unsigned msr_scene_changes;
 // last castle. Looked for at each scene change until found.
 static int g_swap = -1, g_sa, g_sb, g_swap_done;
 void msr_world_swap(void) {
+#ifdef _WIN32
+    int msr_coop_final_test_world(void);
+    const int final_world = msr_coop_final_test_world();
+#else
+    const int final_world = 0;
+#endif
     if (g_swap < 0) {
         g_swap = 0;
 #ifdef __SWITCH__
@@ -84,7 +90,8 @@ void msr_world_swap(void) {
         const char* e = getenv("MSR_WORLD_SWAP");
         if (e && sscanf(e, "%d %d %d", &g_swap, &g_sa, &g_sb) < 1) g_swap = 0;
 #endif
-        if (g_swap) msr_receipt("test: World 1's courses swapped with world %d's (slots %d, %d) once the course table is loaded", g_swap, g_sa, g_sb);
+        if (final_world) g_swap = final_world;
+        else if (g_swap) msr_receipt("test: World 1's courses swapped with world %d's (slots %d, %d) once the course table is loaded", g_swap, g_sa, g_sb);
     }
     if (g_swap_done || g_swap < 1 || (g_swap < 2 && g_sa <= 0)) return;   // world 1 only with slots
     // the BYML header: "YB", version 1, key table 0x10, string table 0x70, root 0xD94
@@ -102,21 +109,41 @@ void msr_world_swap(void) {
         u32 n1 = rd32(c1) >> 8, nn = rd32(cn) >> 8, done = 0;
         for (u32 k = 0; k < n1 && k < nn; k++) {
             u32 kn = k;   // world N's slot paired with World 1's slot k
-            if (g_sa > 0) { if (k == 1) kn = (u32)g_sa; else if (k == 2 && g_sb > 0) kn = (u32)g_sb; else continue; }
+            if (final_world) {
+                if (k != 1) continue;
+                kn = final_world == 9 ? 7 : 0;   // World 8's last castle or Special 8's crown.
+            } else if (g_sa > 0) { if (k == 1) kn = (u32)g_sa; else if (k == 2 && g_sb > 0) kn = (u32)g_sb; else continue; }
             if (kn >= nn) continue;
             u32 d1 = a + rd32(c1 + 4 + ((n1 + 3) & ~3u) + 4 * k), dn = a + rd32(cn + 4 + ((nn + 3) & ~3u) + 4 * kn);
             u32 m1 = rd32(d1) >> 8, mn = rd32(dn) >> 8;
             for (u32 i = 0; i < m1; i++)
                 for (u32 j = 0; j < mn; j++) {
                     u32 e1 = d1 + 4 + 8 * i, en = dn + 4 + 8 * j;
-                    if ((rd32(e1) & 0xFFFFFFu) != (rd32(en) & 0xFFFFFFu)) continue;   // same key
                     u32 v1 = rd32(e1 + 4), vn = rd32(en + 4), t1 = rd32(e1), tn = rd32(en);
-                    wr32(e1, (t1 & 0xFFFFFFu) | (tn & 0xFF000000u)); wr32(en, (tn & 0xFFFFFFu) | (t1 & 0xFF000000u));
-                    wr32(e1 + 4, vn); wr32(en + 4, v1);
+                    u32 key = t1 & 0xFFFFFFu;
+                    if (key != (tn & 0xFFFFFFu)) continue;
+                    if (final_world && key != 3 && key != 4) continue;   // Scenario and Stage only
+                    if (final_world == 9 && key == 4) {
+                        // The world table names the approach to the last castle. The door
+                        // normally loads KoopaLastStage separately, where the pole lives.
+                        u32 strings = a + rd32(a + 8);
+                        u32 name = strings + rd32(strings + 4 + 4 * vn);
+                        static const char approach[] = "KoopaLavaTruckStage", arena[] = "KoopaLastStage";
+                        if (memcmp(g_mem + name, approach, sizeof approach) == 0)
+                            memcpy(g_mem + name, arena, sizeof arena);
+                    }
+                    wr32(e1, key | (tn & 0xFF000000u));
+                    wr32(e1 + 4, vn);
+                    if (!final_world) {
+                        wr32(en, key | (t1 & 0xFF000000u));
+                        wr32(en + 4, v1);
+                    }
                     done++;
                 }
         }
-        msr_receipt("test: course table at %08X, World 1 and world %d swapped (%u values)", a, g_swap, done);
+        if (final_world) msr_receipt("2P test: opening %s through the first course slot",
+                                    final_world == 9 ? "World 8 final castle" : "Special 8-Crown");
+        else msr_receipt("test: course table at %08X, World 1 and world %d swapped (%u values)", a, g_swap, done);
         g_swap_done = 1;
         return;
     }
