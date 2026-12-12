@@ -1236,8 +1236,207 @@ int msr_coop_enemy_step(Cpu* cpu, u32 actor, u32 method, u32 resume) {
     return 1;
 }
 
+// GhostPlayer owns a native 30-sample position and animation history. Keep the scene's
+// registered recorder for player one and run a second history alongside it for player two.
+enum {
+    COSMIC_VT = 0x3C6040, COSMIC_RECORDER_VT = 0x3CE760, COSMIC_RECORDER_SLOT = 0x14,
+    COSMIC_RECORDER_SIZE = 0x20, COSMIC_DELAY = 30,
+    COSMIC_IDLE_STATE = 0x3F0EF4, COSMIC_HIDE_ACTION = 0x3B1178,
+    COSMIC_IS_HIDDEN = 0x59, COSMIC_INVULNERABLE = 0x69,
+};
+static struct {
+    unsigned scene;
+    u32 ghost[2], history[2];
+    int suspended[2], building;
+    Cpu* recording_cpu;
+    u32 recording_owner;
+} cosmic;
+
+void F_00276588(Cpu* c);
+void F_00396434(Cpu* c);
+void F_0012C6EC(Cpu* c);
+void F_0018D398(Cpu* c);
+void F_0018D638(Cpu* c);
+void F_0027F23C(Cpu* c);
+void F_0027AE7C(Cpu* c);
+void F_00280608(Cpu* c);
+static u32 tree_contact_player(u32 sender);
+
+static int cosmic_index(u32 ghost) {
+    if (!ghost || cosmic.scene != msr_scene_changes) return -1;
+    if (ghost == cosmic.ghost[0]) return 0;
+    if (ghost == cosmic.ghost[1]) return 1;
+    return -1;
+}
+
+// Use the game's preloaded Luigi silhouette mesh with the clone's native
+// actor, action table and skeletal animations. The stock clone mesh is Mario.
+static u32 cosmic_luigi_model;
+static unsigned cosmic_luigi_scene;
+
+void msr_coop_cosmic_note_model(u32 cgfx) {
+    if (!test_enabled() || !in_heap(cgfx) || rd32(cgfx) != 0x58464743u) return;
+    u32 dict = cgfx + 0x20 + rd32(cgfx + 0x20);
+    if (!in_heap(dict) || rd32(dict) != 0x54434944u || rd32(dict + 8) != 1) return;
+    u32 name = dict + 0x24 + rd32(dict + 0x24);
+    if (!in_heap(name) || memcmp(g_mem + name, "LuigiSilhouette", 16)) return;
+    u32 model = dict + 0x28 + rd32(dict + 0x28);
+    if (!in_heap(model) || rd32(model + 4) != 0x4C444D43u) return;
+    cosmic_luigi_model = model;
+    cosmic_luigi_scene = msr_scene_changes;
+}
+
+void msr_coop_cosmic_model(u32 ghost, u32 wrapper) {
+    int slot = cosmic_index(ghost);
+    if (slot < 0 || !(slot ^ p1_is_luigi) || !cosmic_luigi_model ||
+        cosmic_luigi_scene != msr_scene_changes || !in_heap(wrapper)) return;
+    u32 model = rd32(wrapper);
+    if (!in_heap(model)) return;
+    wr32(model + 0xc, cosmic_luigi_model);
+    if (trace_positions) msr_receipt("2P test: Cosmic Clone %08X uses Luigi's silhouette mesh %08X",
+                                     ghost, cosmic_luigi_model);
+}
+
+static u32 cosmic_owner(int slot) {
+    return slot ? luigi : mario;
+}
+
+void msr_coop_cosmic_init(Cpu* cpu, u32 ghost, u32 placement) {
+    if (!test_enabled() || cosmic.building || !in_heap(ghost) || rd32(ghost) != COSMIC_VT) return;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    guest.r[0] = COSMIC_RECORDER_SLOT;
+    F_00276588(&guest);
+    u32 first = guest.r[0];
+    if (!in_heap(first) || rd32(first) != COSMIC_RECORDER_VT || rd32(first + 8) != ghost ||
+        !in_heap(rd32(first + 4)) || rd32(first + 0xc) != COSMIC_DELAY) return;
+
+    guest.r[0] = COSMIC_RECORDER_SIZE;
+    guest.r[14] = 0;
+    F_002932A8(&guest);
+    u32 second = guest.r[0];
+    if (!in_heap(second)) return;
+    memset(g_mem + second, 0, COSMIC_RECORDER_SIZE);
+    wr32(second, COSMIC_RECORDER_VT);
+    wr8(second + 0x1d, 1);
+    guest.r[0] = second;
+    guest.r[1] = COSMIC_DELAY;
+    guest.r[14] = 0;
+    F_0018D398(&guest);
+    if (!in_heap(rd32(second + 4))) return;
+
+    guest.r[0] = rd32(ghost + 0x10);
+    guest.r[14] = 0;
+    F_00396434(&guest);
+    u32 partner = guest.r[0];
+    // The constructor registers its last actor in the singleton. Keep vanilla
+    // scene scripts addressed to the original GhostPlayer.
+    wr32(first + 8, ghost);
+    if (!in_heap(partner) || rd32(partner) != COSMIC_VT) return;
+    wr32(second + 8, partner);
+    memset(&cosmic, 0, sizeof cosmic);
+    cosmic.scene = msr_scene_changes;
+    cosmic.ghost[0] = ghost;
+    cosmic.ghost[1] = partner;
+    cosmic.history[0] = first;
+    cosmic.history[1] = second;
+    cosmic.building = 1;
+    guest.r[0] = partner;
+    guest.r[1] = placement;
+    guest.r[14] = 0;
+    F_0012C6EC(&guest);
+    cosmic.building = 0;
+    msr_receipt("2P: Cosmic Clones %08X and %08X have independent histories %08X and %08X",
+                ghost, partner, first, second);
+}
+
+static void cosmic_reset_history(u32 history) {
+    wr32(history + 0x10, 0);
+    wr32(history + 0x14, 0);
+    wr8(history + 0x1c, 1);
+    wr8(history + 0x1d, 1);
+}
+
+int msr_coop_cosmic_record(Cpu* cpu, u32 history) {
+    if (history != cosmic.history[0] || cosmic.scene != msr_scene_changes ||
+        !cosmic.history[1] || !msr_coop_has_players()) return 0;
+    u32 partner = cosmic.history[1];
+    // Respect the scene's own pause/intro gate for both histories.
+    wr32(partner + 0x18, rd32(history + 0x18));
+    if (player_alive(cpu, luigi) && !cosmic.suspended[1]) {
+        Cpu guest = *cpu;
+        guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+        guest.r[14] = 0;
+        guest.r[0] = partner;
+        cosmic.recording_cpu = &guest;
+        cosmic.recording_owner = luigi;
+        F_0018D638(&guest);
+        cosmic.recording_cpu = NULL;
+        cosmic.recording_owner = 0;
+    }
+    return cosmic.suspended[0] || !player_alive(cpu, mario);
+}
+
+u32 msr_coop_cosmic_history(u32 ghost, u32 history) {
+    return cosmic_index(ghost) == 1 ? cosmic.history[1] : history;
+}
+
+u32 msr_coop_cosmic_position(u32 ghost, u32 position) {
+    int slot = cosmic_index(ghost);
+    if (slot < 0 || !msr_coop_has_players()) return position;
+    u32 pose = rd32(cosmic_owner(slot) + 0x14);
+    return in_heap(pose) ? pose + 4 : position;
+}
+
+int msr_coop_cosmic_update(Cpu* cpu, u32 ghost) {
+    int slot = cosmic_index(ghost);
+    if (slot < 0 || !msr_coop_has_players()) return 0;
+    u32 owner = cosmic_owner(slot);
+    if (player_alive(cpu, owner)) {
+        if (cosmic.suspended[slot]) {
+            cosmic.suspended[slot] = 0;
+            if (trace_positions) msr_receipt("2P test: %s's Cosmic Clone starts recording again at %.2fs",
+                                             player_name(owner), sched_now_ns() / 1e9);
+        }
+        return 0;
+    }
+    if (cosmic.suspended[slot]) return 1;
+    cosmic.suspended[slot] = 1;
+    cosmic_reset_history(cosmic.history[slot]);
+
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    guest.r[0] = ghost;
+    guest.r[1] = COSMIC_HIDE_ACTION;
+    F_0027F23C(&guest);
+    if (!rd8(ghost + COSMIC_IS_HIDDEN)) {
+        guest.r[0] = ghost;
+        guest.r[14] = 0;
+        F_0027AE7C(&guest);
+    }
+    guest.r[0] = ghost;
+    guest.r[1] = COSMIC_IDLE_STATE;
+    guest.r[14] = 0;
+    F_00280608(&guest);
+    wr8(ghost + COSMIC_INVULNERABLE, 1);
+    wr8(ghost + 0x67, 0); // no replay until a fresh history is ready
+    if (trace_positions) msr_receipt("2P test: %s's Cosmic Clone vanished at %.2fs",
+                                     player_name(owner), sched_now_ns() / 1e9);
+    return 1;
+}
+
+int msr_coop_cosmic_reject(u32 ghost, u32 target) {
+    int slot = cosmic_index(ghost);
+    if (slot < 0 || !msr_coop_has_players()) return 0;
+    u32 actor = tree_contact_player(target);
+    return cosmic.suspended[slot] || (actor && actor != cosmic_owner(slot));
+}
+
 u32 msr_coop_player_one(Cpu* cpu, u32 player, u32 sp) {
     if (!test_enabled()) return player;
+    if (cosmic.recording_cpu == cpu && cosmic.recording_owner) return cosmic.recording_owner;
     if (item_collector && msr_coop_has_players()) return item_collector;
     u32 caller = rd32(sp + 4);
     if (caller == P1_POSITION_RETURN) caller = rd32(sp + 12) | 1;   // odd: who asked for the position
@@ -1414,7 +1613,6 @@ void F_002786A4(Cpu* c);
 void F_0027303C(Cpu* c);
 void F_00280654(Cpu* c);
 void F_00278614(Cpu* c);
-void F_00280608(Cpu* c);
 
 static int goal_in_progress(void) {
     return goal.pole && goal.course == COURSE_ID && msr_coop_has_players();

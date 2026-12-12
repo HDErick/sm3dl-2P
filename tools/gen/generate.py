@@ -398,6 +398,24 @@ PRE_PATCHES = {
     # 2P: the scene's player one (getter 0x189158 returns [0x28E680()]+0x5C), as each caller gets
     # it ([sp+4] is the caller's return address; through 0x27A5C4, player one's position, [sp+12]
     # is who asked for it): the camera's reads get the player in the lead.
+    # A GhostPlayer normally reads the scene-wide recorder and player-one position.
+    # Pair it on initialization and route its native record and playback per player.
+    0x12C6EC: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_cosmic_init(Cpu*, u32, u32); SYNC_OUT; msr_coop_cosmic_init(c, r0, r1); }', '#endif']),
+    0x18D638: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_cosmic_record(Cpu*, u32); SYNC_OUT; if (msr_coop_cosmic_record(c, r0)) { c->pc = r14; return; } }', '#endif']),
+    0x12C83C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_cosmic_update(Cpu*, u32); SYNC_OUT; if (msr_coop_cosmic_update(c, r0)) { c->pc = r14; return; } }', '#endif']),
+    0x12C8B8: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                      '{ extern u32 msr_coop_cosmic_position(u32, u32); r0 = msr_coop_cosmic_position(r4, r0); }', '#endif']),
+    0x12C8D4: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                      '{ extern u32 msr_coop_cosmic_history(u32, u32); r0 = msr_coop_cosmic_history(r4, r0); }', '#endif']),
+    0x27267C: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                      '{ extern void msr_coop_cosmic_note_model(u32); msr_coop_cosmic_note_model(r0); }', '#endif']),
+    0x1E8404: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_cosmic_model(u32, u32); msr_coop_cosmic_model(r4, r0); }', '#endif']),
+    0x12C3C0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_cosmic_reject(u32, u32); if (msr_coop_cosmic_reject(r0, r2)) { SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     0x189168: ('pop', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_player_one(Cpu*, u32, u32); r0 = msr_coop_player_one(c, r0, r13); }', '#endif']),
     # Scope player target reads to each enemy's own movement and control callbacks.
     **{site: ('blx', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_enemy_step(Cpu*, u32, u32, u32); SYNC_OUT;',
