@@ -76,6 +76,10 @@ int msr_coop_default_player_count(void) {
     return auto_enter ? 0 : 1 + coop;
 }
 
+int msr_coop_map_can_swap(int unlocked) {
+    return unlocked || test_enabled();
+}
+
 void msr_coop_choose_player_count(int count) {
     enabled = count == 2;
     trace_positions = enabled && getenv("MSR_COOP_TRACE") != NULL;
@@ -176,6 +180,7 @@ int msr_coop_freeze_movement(u32 actor) {
 // Players are moved with their action controller's own placement call (vtable slot 2, the
 // call note blocks use to carry a bound player). Moves wait for a game thread to run them.
 void F_002698A4(Cpu* c);
+static void place_bound_player(Cpu* cpu, u32 controller, const float pos[3]);
 static struct { u32 actor; float pos[3]; } pending_moves[2];
 
 static void queue_move(u32 actor, float x, float y, float z) {
@@ -447,6 +452,7 @@ static unsigned revive_a_held, revive_a_previous;
 static struct {
     unsigned course;
     u64 requested, started;
+    float landing[3];
 } revive_arrival[2];
 
 // Logical A, bit 0 for player 1 and bit 1 for player 2. The platform supplies the held inputs.
@@ -497,6 +503,23 @@ void F_00132A28(Cpu* cpu);
 void F_00118C80(Cpu* cpu);
 void F_00225C44(Cpu* cpu);
 void F_00326184(Cpu* cpu);
+static u32 player_model_holder(u32 actor);
+
+static void revive_visibility(Cpu* cpu, u32 actor, int visible) {
+    u32 holder = player_model_holder(actor);
+    if (!holder) return;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = holder;
+    guest.r[14] = 0;
+    msr_call_indirect(&guest, visible ? 0x1825C8u : 0x182504u);
+}
+
+static void place_reviving_player(Cpu* cpu, u32 actor, int i) {
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    place_bound_player(&guest, rd32(actor + PLAYER_CLIMB_CONTROLLER), revive_arrival[i].landing);
+}
 
 // The P-Wing demo plays PatapataWingEnd on the live player's active model.
 // The clip animates the descent from above the placement point. Use the native
@@ -508,11 +531,12 @@ static u32 revive_arrival_hold(Cpu* cpu, u32 actor, u32 held) {
     u64 now = sched_now_ns();
     u64 started = revive_arrival[i].started;
     if (!started) {
-        if (down[i] || now - revive_arrival[i].requested >= REVIVE_ARRIVAL_LIMIT_NS) {
+        if (down[i]) {
             revive_arrival[i].requested = 0;
             return held;
         }
-        if (held || !in_heap(player_state(actor)) || player_dead(cpu, actor)) return held;
+        if (now - revive_arrival[i].requested < REVIVE_ARRIVAL_LIMIT_NS &&
+            (held || !in_heap(player_state(actor)) || player_dead(cpu, actor))) return held;
     } else if (!held) {
         revive_arrival[i].requested = 0;
         return held;
@@ -525,16 +549,26 @@ static u32 revive_arrival_hold(Cpu* cpu, u32 actor, u32 held) {
     wr32(demo_player, actor);   // native demo accessor: the course player is its first word
     guest.r[13] -= 8;
     if (!started) {
-        guest.r[0] = actor;
-        F_00132B94(&guest);
-        if (!guest.r[0]) {
+        if (now - revive_arrival[i].requested >= REVIVE_ARRIVAL_LIMIT_NS) {
+            place_reviving_player(&guest, actor, i);
+            revive_visibility(cpu, actor, 1);
             revive_arrival[i].requested = 0;
             return held;
         }
+        guest.r[0] = actor;
+        F_00132B94(&guest);
+        if (!guest.r[0]) {
+            place_reviving_player(&guest, actor, i);
+            revive_visibility(cpu, actor, 1);
+            revive_arrival[i].requested = 0;
+            return held;
+        }
+        place_reviving_player(&guest, actor, i);
         guest.r[0] = demo_player;
         guest.r[1] = PWING_LAND_ACTION;
         guest.r[14] = 0;
         F_00225C44(&guest);
+        revive_visibility(cpu, actor, 1);
         revive_arrival[i].started = now;
         if (trace_positions) msr_receipt("2P test: %s starts the P-Wing revival landing at %.2fs",
                                         player_name(actor), now / 1e9);
@@ -563,7 +597,7 @@ static struct {
     u64 time;
 } revive_prompt;
 
-#define PORTAL_CUE_NS 420000000ull
+#define PORTAL_CUE_NS 500000000ull
 static struct {
     float from[3], to[3], screen[2][2];
     unsigned course;
@@ -913,14 +947,19 @@ static void deaths_frame(Cpu* cpu) {
         if (down[i]) star_end(i);   // again while down (it does nothing once the star is past 15)
         if (ready != i || !(revive_pressed & (1u << i))) continue;
         float p[3];
-        if (!player_position(other, p)) continue;
+        u32 controller = rd32(actor + PLAYER_CLIMB_CONTROLLER);
+        if (!in_heap(controller) || !player_position(other, p)) continue;
         make_big(cpu, actor);
         if (wait_state[i] && player_state(actor) != wait_state[i]) set_player_state(actor, wait_state[i] + 0xC);
-        queue_move(actor, p[0] + 70.0f, p[1], p[2]);
+        // Wait for the native landing hold before placing the new model at ground height.
+        p[0] += 70.0f;
+        revive_visibility(cpu, actor, 0);
         down[i] = 0;
         revive_arrival[i].course = COURSE_ID;
         revive_arrival[i].requested = now;
         revive_arrival[i].started = 0;
+        memcpy(revive_arrival[i].landing, p, sizeof p);
+        revive_arrival_hold(cpu, actor, 0);
         msr_receipt("2P: %s is back beside %s at %.2fs", player_name(actor), player_name(other), now / 1e9);
     }
 }
@@ -1695,6 +1734,110 @@ static u32 tree_contact_player(u32 sender) {
     return rd32(actor) == PLAYER_VTABLE ? actor : 0;
 }
 
+// BalanceTruck has a single signed weight input at +0x90. Keep a short native-style
+// contact timeout for each player so the last collision message cannot decide for both.
+enum { TRUCK_VT = 0x3C6BDC, TRUCK_CONTACTS = 0xB4, TRUCK_CONFLICT = 0xB6, TRUCK_DUAL_LIGHTS = 0xB7,
+       TRUCK_DUAL_CLIP = 0xB8, TRUCK_DRIVE = 0x88, TRUCK_SIDE = 0x90, TRUCK_SPEED = 0x9C,
+       TRUCK_FRONT = 0x26D8B4, TRUCK_BACK = 0x26D8C0, TRUCK_WAIT = 0x26D8C8,
+       CANM_DICTIONARY = 0x28, CANM_TREE_SIZE = 0x3C, CGFX_ENTRY_SIZE = 0x10 };
+
+int msr_coop_truck_press(u32 truck, u32 sender, float distance) {
+    u32 actor = tree_contact_player(sender);
+    if (!actor) return 0;
+    u32 contact = truck + TRUCK_CONTACTS + (actor == luigi);
+    s8 held = (s8)g_mem[contact];
+    if (distance > 25.0f || (distance >= -25.0f && held > 0)) wr8(contact, 3);
+    else if (distance < -25.0f || held < 0) wr8(contact, (u8)-3);
+    return 1;
+}
+
+void msr_coop_truck_weight(u32 truck) {
+    if (!msr_coop_has_players() || rd32(truck) != TRUCK_VT) return;
+    int forward = 0, backward = 0;
+    for (unsigned i = 0; i < 2; ++i) {
+        u32 contact = truck + TRUCK_CONTACTS + i;
+        s8 held = (s8)g_mem[contact];
+        forward |= held > 0;
+        backward |= held < 0;
+        wr8(contact, held - (held > 0) + (held < 0));
+    }
+    wr32(truck + TRUCK_SIDE, (u32)(forward - backward));
+    int opposed = forward && backward;
+    if (trace_positions && opposed != g_mem[truck + TRUCK_CONFLICT])
+        msr_receipt("2P test: opposite balance platform inputs %s at %.2fs",
+                    opposed ? "engaged" : "released", sched_now_ns() / 1e9);
+    wr8(truck + TRUCK_CONFLICT, opposed);
+    if (!opposed) return;
+    wr32(truck + TRUCK_DRIVE, 0);
+    float speed;
+    memcpy(&speed, g_mem + truck + TRUCK_SPEED, sizeof speed);
+    speed = fabsf(speed) < 0.15f ? 0.0f : speed * 0.8f;
+    memcpy(g_mem + truck + TRUCK_SPEED, &speed, sizeof speed);
+}
+
+static u32 truck_find_material_action(Cpu* guest, u32 actions, u32 name) {
+    guest->r[0] = actions;
+    guest->r[1] = name;
+    guest->r[14] = 0;
+    msr_call_indirect(guest, 0x24E5D8u);
+    return guest->r[0];
+}
+
+static int truck_make_dual_clip(u32 clip, u32 front, u32 back) {
+    if (!in_heap(front) || !in_heap(back)) return 0;
+    if (rd32(front) != 0x4D4E4143u || rd32(back) != 0x4D4E4143u ||
+        rd32(front + 0x1C) != 0xC || rd32(back + 0x1C) != 0xC) return 0;
+    u32 front_tree = front + CANM_DICTIONARY, back_tree = back + CANM_DICTIONARY;
+    if (rd32(front_tree) != 0x54434944u || rd32(back_tree) != 0x54434944u ||
+        rd32(front_tree + 4) != CANM_TREE_SIZE || rd32(back_tree + 4) != CANM_TREE_SIZE ||
+        rd32(front_tree + 8) != 2u || rd32(back_tree + 8) != 2u) return 0;
+    memcpy(g_mem + clip, g_mem + front, CANM_DICTIONARY + CANM_TREE_SIZE);
+    // Front animates Constant0 on, Back animates Constant1 on. The new dictionary
+    // keeps both lit curves. Each relative link is based on the address of its field.
+    const unsigned links[] = {8, 12, CANM_DICTIONARY + 0x24u, CANM_DICTIONARY + 0x28u,
+                              CANM_DICTIONARY + 0x24u + CGFX_ENTRY_SIZE,
+                              CANM_DICTIONARY + 0x28u + CGFX_ENTRY_SIZE};
+    for (unsigned i = 0; i < sizeof links / sizeof links[0]; ++i) {
+        unsigned offset = links[i];
+        u32 source = (i == 5 ? back : front) + offset;
+        wr32(clip + offset, source + rd32(source) - (clip + offset));
+    }
+    return 1;
+}
+
+void msr_coop_truck_lights(Cpu* cpu, u32 truck) {
+    if (!msr_coop_has_players() || rd32(truck) != TRUCK_VT) return;
+    int opposed = g_mem[truck + TRUCK_CONFLICT];
+    if (opposed == g_mem[truck + TRUCK_DUAL_LIGHTS]) return;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    u32 action = TRUCK_FRONT, front_entry = 0, front_clip = 0;
+    if (opposed) {
+        u32 material = rd32(rd32(rd32(truck + 0x28)) + 0x28u);
+        if (!in_heap(material)) return;
+        u32 table = rd32(material + 4);
+        if (!in_heap(table)) return;
+        front_entry = truck_find_material_action(&guest, table, TRUCK_FRONT);
+        u32 back_entry = truck_find_material_action(&guest, table, TRUCK_BACK);
+        if (!in_heap(front_entry) || !in_heap(back_entry)) return;
+        front_clip = rd32(front_entry + 4);
+        if (!truck_make_dual_clip(truck + TRUCK_DUAL_CLIP, front_clip, rd32(back_entry + 4))) return;
+        wr32(front_entry + 4, truck + TRUCK_DUAL_CLIP);
+    } else {
+        s32 side = (s32)rd32(truck + TRUCK_SIDE);
+        action = side > 0 ? TRUCK_FRONT : side < 0 ? TRUCK_BACK : TRUCK_WAIT;
+    }
+    guest.r[0] = truck;
+    guest.r[1] = action;
+    guest.r[14] = 0;
+    msr_call_indirect(&guest, 0x2687FCu);  // material animation only
+    if (front_entry) wr32(front_entry + 4, front_clip);
+    if (guest.r[0]) {
+        wr8(truck + TRUCK_DUAL_LIGHTS, opposed);
+        if (opposed && trace_positions) msr_receipt("2P test: both balance platform lights at %.2fs", sched_now_ns() / 1e9);
+    }
+}
+
 u32 msr_coop_brick_is_small(u32 original, u32 sender) {
     u32 actor = tree_contact_player(sender);
     if (!actor) return original;
@@ -2013,7 +2156,7 @@ static struct {
     u32 entrance, receiver, first, second;
     u64 deadline;
     float first_start[3], exit_dx, exit_dz;
-    int warp, started, wait_for_other, first_inside, entering_second, departed, forced;
+    int warp, started, wait_for_other, first_inside, entering_second, departed, forced, previewed;
     PortalExitCall exit_calls[12];
     unsigned queued, played;
 } portal;
@@ -2058,6 +2201,7 @@ int msr_coop_portal_touch(Cpu* cpu, u32 entrance, u32 sender, u32 receiver, int 
     if (!in_heap(controller)) return 0;
     if (portal_active()) {
         portal.second = controller;
+        if (portal.previewed) portal_cue.started = 0;
     } else {
         memset(&portal, 0, sizeof portal);
         portal.course = COURSE_ID;
@@ -2103,26 +2247,31 @@ static u32 portal_bind_player(Cpu* cpu, u32 actor, u32 receiver) {
     return controller;
 }
 
+static void portal_preview(void) {
+    u32 other = other_player(pipe_rider);
+    float pos[3];
+    if (!player_position(other, pos)) return;
+    portal.previewed = 1;
+    memset(&portal_cue, 0, sizeof portal_cue);
+    memcpy(portal_cue.from, pos, sizeof pos);
+    memcpy(portal_cue.to, portal.first_start, sizeof portal_cue.to);
+    portal_cue.from[1] += player_head_height(other);
+    portal_cue.to[1] += 52.0f;
+    portal_cue.character = (other == luigi) ^ p1_is_luigi;
+    portal_cue.course = COURSE_ID;
+    portal_cue.started = sched_now_ns();
+}
+
 static void portal_attach_other(Cpu* cpu, int catch_up) {
     u32 other = other_player(pipe_rider);
-    float old_position[3];
-    int show_cue = catch_up && player_position(other, old_position);
     portal.second = portal_bind_player(cpu, other, portal.receiver);
     if (!portal.second) return;
     if (catch_up) {
         Cpu guest = *cpu;
         guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
         place_bound_player(&guest, portal.second, portal.first_start);
-    }
-    if (show_cue) {
-        memset(&portal_cue, 0, sizeof portal_cue);
-        memcpy(portal_cue.from, old_position, sizeof portal_cue.from);
-        memcpy(portal_cue.to, portal.first_start, sizeof portal_cue.to);
-        portal_cue.from[1] += player_head_height(other);
-        portal_cue.to[1] += 52.0f;
-        portal_cue.character = (other == luigi) ^ p1_is_luigi;
-        portal_cue.course = COURSE_ID;
-        portal_cue.started = sched_now_ns();
+    } else if (portal.previewed) {
+        portal_cue.started = 0;
     }
     portal.forced = catch_up;
     if (trace_positions) {
@@ -2328,9 +2477,16 @@ u32 msr_coop_portal_entry_done(Cpu* cpu, u32 done, u32 entrance) {
             if (trace_positions) msr_receipt("2P test: %s grace period started at %.2fs", name, now / 1e9);
         }
     }
-    if (!portal.second && portal.deadline && player_alive(cpu, other_player(pipe_rider))) {
-        if (now < portal.deadline) return 0;
-        portal_attach_other(cpu, 1);
+    if (!portal.second && portal.deadline) {
+        if (player_alive(cpu, other_player(pipe_rider))) {
+            if (now < portal.deadline) {
+                if (!portal.previewed && portal.deadline - now <= PORTAL_CUE_NS) portal_preview();
+                return 0;
+            }
+            portal_attach_other(cpu, 1);
+        } else if (portal.previewed) {
+            portal_cue.started = 0;
+        }
     }
     if (portal.second && !portal.entering_second) {
         portal.entering_second = 1;
@@ -2558,6 +2714,12 @@ static u32 guest_call0(Cpu* cpu, u32 fn) {
     u32 result = cpu->r[0];
     *cpu = saved;
     return result;
+}
+
+int msr_coop_solo_uses_mario(Cpu* cpu, u32 save_record) {
+    // Retain the saved co-op preference for the next two-player session.
+    return !test_enabled() && in_heap(save_record) && g_mem[save_record + 0x10] &&
+           !guest_call0(cpu, 0x326F2Cu);
 }
 
 static void p2_forms_write(void) {

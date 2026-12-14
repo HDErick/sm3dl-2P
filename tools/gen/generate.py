@@ -263,6 +263,17 @@ PRE_PATCHES = {
     # player-one helper 0x27863C. The pipe's message handler keeps the sender's sensor in r6.
     0x278648: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_player(u32, u32);',
                         '  if (rd32(r13 + 4u) == 0x2f5720u) r0 = msr_coop_tree_player(r0, r6); }', '#endif']),
+    # BalanceTruck keeps both ground contacts next to the native actor's fields.
+    0x3966E4: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', 'r0 += 0x68u;', '#endif']),
+    0x135498: ('pop', ['#if defined(_WIN32) || defined(__SWITCH__)', 'wr32(r0 + 0xB4u, 0);', '#endif']),
+    0x13427C: ('vldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern int msr_coop_truck_press(u32, u32, float); SYNC_OUT;',
+                        '  if (msr_coop_truck_press(r4, r6, sf(c, 0))) goto L_001342BC; }', '#endif']),
+    0x26D6B8: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern void msr_coop_truck_weight(u32); msr_coop_truck_weight(r0); }', '#endif']),
+    **{address: ('vldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                          '{ extern void msr_coop_truck_lights(Cpu*, u32); SYNC_OUT; msr_coop_truck_lights(c, r4); }', '#endif'])
+       for address in (0x1343B8, 0x134E44, 0x1351CC)},
     # Brick attacks check whether the player is Small. The brick's message keeps the actual
     # attacking sensor in r7, so use its owner's form for both native break paths.
     **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_brick_is_small(u32, u32);',
@@ -376,6 +387,13 @@ PRE_PATCHES = {
     0x15A86C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15A86Cu); }', '#endif']),
     0x15AD00: ('ldrb', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15AD00u); }', '#endif']),
     0x277CE4: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_brother_override; if (msr_coop_brother_override >= 0) { r0 = (u32)msr_coop_brother_override; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    # Allow the map's character button in co-op without changing the native unlock flag.
+    **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                         '{ extern int msr_coop_map_can_swap(int); r0 = msr_coop_map_can_swap(r0); }', '#endif'])
+       for address in (0x17C010, 0x17C258, 0x17C5D8, 0x32B2F8)},
+    0x277D0C: ('b', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                     '{ extern int msr_coop_solo_uses_mario(Cpu*, u32); SYNC_OUT;',
+                     '  if (msr_coop_solo_uses_mario(c, r0)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     # 2P: player two's power-up kept like player one's (coop_test.c "Player two's power-up"): the
     # course status's form (course end, miss, cleared), the save record's (set, reset), and his
     # start form in a course (0x27381C, as player one's is given).
