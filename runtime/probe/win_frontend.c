@@ -94,12 +94,12 @@ static void pace_vblank(void) {
 }
 
 // The caller holds lcd_lock so the paint and touch coordinates use the same layout.
-static void display_rects(HWND hwnd, RECT lcd[2]) {
+static void display_rects(HWND hwnd, RECT lcd[2], int picker_visible) {
     RECT client;
     GetClientRect(hwnd, &client);
     int width = client.right, height = client.bottom;
     int rows = stacked ? 2 : 1;
-    int visible = menu_visible || pause_visible || manual_touch || msr_player_picker_selection() ? 1 : 0;
+    int visible = menu_visible || pause_visible || manual_touch || picker_visible;
     int aspect_width = stacked ? TOP_WIDTH : lcd_widths[visible];
     if (width * rows * LCD_HEIGHT > height * aspect_width)
         width = height * aspect_width / (rows * LCD_HEIGHT);
@@ -226,9 +226,9 @@ static void draw_client(HWND hwnd, HDC dc) {
     RECT lcd[2];
     AcquireSRWLockShared(&lcd_lock);
     int loading = boot_display, course_hud = !stacked && bottom_kind == BK_HUD;
-    int picker = msr_player_picker_selection();
+    u32 picker = msr_player_picker_frame();
     if (!loading) {
-        display_rects(hwnd, lcd);
+        display_rects(hwnd, lcd, picker != 0);
         for (int i = 0; i < 2; i++)
             if (!IsRectEmpty(&lcd[i]) || (i == 1 && course_hud)) memcpy(paint_pixels[i], lcd_pixels[i], sizeof paint_pixels[i]);
     }
@@ -353,7 +353,7 @@ static void poll_input(void) {
     if (!key_down(VK_LBUTTON) || !GetCursorPos(&point) || !ScreenToClient(window, &point)) return;
     RECT lcd[2];
     AcquireSRWLockShared(&lcd_lock);
-    display_rects(window, lcd);
+    display_rects(window, lcd, msr_player_picker_selection() != 0);
     ReleaseSRWLockShared(&lcd_lock);
     const RECT* touch = &lcd[1];
     if (!PtInRect(touch, point)) return;

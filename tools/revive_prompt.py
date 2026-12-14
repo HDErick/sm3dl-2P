@@ -211,9 +211,7 @@ def write_revive_art(romfs_path, header):
               f'#define REVIVE_ART_WIDTH {width}\n#define REVIVE_ART_HEIGHT {height}\n',
               'static const unsigned char revive_art[2][REVIVE_ART_HEIGHT][REVIVE_ART_WIDTH][4] = {\n']
     for face in faces:
-        badge = [[(18, 21, 24, 212) if
-                  (x - min(max(x, 4), width - 5)) ** 2 + (y - min(max(y, 4), height - 5)) ** 2 <= 16
-                  else (0, 0, 0, 0) for x in range(width)] for y in range(height)]
+        badge = [[(0, 0, 0, 0)] * width for _ in range(height)]
         for image, left in ((face, 3), (button, face_w + 6)):
             blend_icon(badge, image, left, (height - len(image)) // 2)
         append_sprite(output, badge)
@@ -223,7 +221,7 @@ def write_revive_art(romfs_path, header):
     output.append(f'#define PORTAL_FACE_SIZE {size}\n')
     output.append('static const unsigned char portal_face_art[2][PORTAL_FACE_SIZE][PORTAL_FACE_SIZE][4] = {\n')
     for face in faces:
-        badge = [[(18, 21, 24, 232) if (x - center) ** 2 + (y - center) ** 2 < center ** 2
+        badge = [[(255, 255, 255, 255) if (x - center) ** 2 + (y - center) ** 2 < center ** 2
                   else (0, 0, 0, 0) for x in range(size)] for y in range(size)]
         blend_icon(badge, face, (size - len(face[0])) // 2, (size - len(face)) // 2)
         append_sprite(output, badge)

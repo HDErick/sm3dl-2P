@@ -364,7 +364,7 @@ static void hid_section_header(u32 sec, u32 index, u64* ticks) {
 int msr_player_picker_poll(u32 buttons, s16 x, s16 y, int touch, u16 tx, u16 ty);
 #endif
 #ifdef __SWITCH__
-u32 msr_nx_coop_buttons(u32 primary);
+void msr_nx_update_coop_input(u32 primary, int picker_owns_input);
 #endif
 
 static void hid_update(void) {
@@ -377,11 +377,12 @@ static void hid_update(void) {
     s16 x = msr_circle_x, y = msr_circle_y;
     int touch = msr_touch_down;
     u16 tx = msr_touch_x, ty = msr_touch_y;
-#ifdef __SWITCH__
-    b = msr_nx_coop_buttons(b);
-#endif
 #if defined(MSR_WINDOWS_FRONTEND) || defined(__SWITCH__)
-    if (msr_player_picker_poll(b, x, y, touch, tx, ty)) {
+    int picker_owns_input = msr_player_picker_poll(b, x, y, touch, tx, ty);
+#ifdef __SWITCH__
+    msr_nx_update_coop_input(b, picker_owns_input);
+#endif
+    if (picker_owns_input) {
         b = 0;
         x = y = 0;
         touch = 0;
@@ -851,6 +852,7 @@ static void gx_run_queue(void) {
 // takes it at the next vblank and clears dirty. The renderer will read msr_fb[].
 MsrFramebuffer msr_fb[2];
 unsigned msr_top_swaps(void) { return msr_fb[0].swaps; }
+unsigned msr_bottom_swaps(void) { return msr_fb[1].swaps; }
 
 unsigned msr_top_new;   // top-screen latches that show a different framebuffer: the game's own frame rate
 // Called after a VBlank latched a new picture on either screen (main_nx.c: present it now).

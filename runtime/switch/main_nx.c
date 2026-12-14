@@ -662,8 +662,9 @@ static void present(void) {
     // only convert the screens when the game showed a new picture on one of them; the menu (open,
     // or just closed) and a layout change redraw the output from the last pictures
     static unsigned seen[2] = {~0u, ~0u};
-    static int last_layout = -1, menu_was_open, last_picker;
-    int picker = msr_player_picker_selection();
+    static int last_layout = -1, menu_was_open;
+    static u32 last_picker;
+    u32 picker = msr_player_picker_frame();
     int fresh = picker != last_picker || msr_fb[0].swaps != seen[0] || msr_fb[1].swaps != seen[1];
     int redraw = g_menu_open || menu_was_open || last_layout != g_set.layout;
     {   // the new top picture's in-between picture is still on its way (drawn on its own thread): the
@@ -1249,26 +1250,72 @@ static void audio_start(void) {
 }
 
 static PadState g_pad, g_pad_two;
-static atomic_uint g_coop_pad;
+enum { COOP_STICK_CENTER = (156u << 21) | (156u << 12) };
+static atomic_uint g_coop_pad = COOP_STICK_CENTER;
 extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
 int msr_coop_has_players(void);
 void msr_coop_set_revive_a(unsigned held);
+void msr_coop_switch_set_buttons(u32 buttons);
 
 // Called on the game thread with the latest player-two sample from the Switch input loop.
-u32 msr_nx_coop_buttons(u32 primary) {
-    if (!msr_coop_has_players()) return primary;
-    u32 sample = atomic_load_explicit(&g_coop_pad, memory_order_relaxed);
+void msr_nx_update_coop_input(u32 primary, int picker_owns_input) {
+    int playing = !picker_owns_input && msr_coop_has_players();
+    u32 sample = playing ? atomic_load_explicit(&g_coop_pad, memory_order_relaxed) : COOP_STICK_CENTER;
     u32 actions = sample & 0xFFFu;
     msr_luigi_circle_x = (int)((sample >> 12) & 0x1FFu) - 156;
     msr_luigi_circle_y = (int)((sample >> 21) & 0x1FFu) - 156;
-    msr_coop_set_revive_a((primary & 1u) | ((actions & 1u) << 1));
-    return primary | actions;
+    msr_coop_switch_set_buttons(actions);
+    msr_coop_set_revive_a(playing ? ((primary & 1u) | ((actions & 1u) << 1)) : 0);
+}
+
+static void input_update_primary_pad(void) {
+    static int players = 1;
+    int count = msr_player_picker_players();
+    if (players != count) {
+        players = count;
+        if (count == 2) padInitialize(&g_pad, HidNpadIdType_No1);
+        else padInitializeDefault(&g_pad);
+    }
+    padUpdate(&g_pad);
+}
+
+// Single Joy-Cons report their physical buttons and stick axes in upright orientation.
+static u64 input_pad_controls(const PadState* pad, HidAnalogStickState* stick) {
+    u64 held = padGetButtons(pad);
+    u32 style = padGetStyleSet(pad);
+    *stick = padGetStickPos(pad, 0);
+    if (style != HidNpadStyleTag_NpadJoyLeft && style != HidNpadStyleTag_NpadJoyRight) return held;
+
+    u64 buttons = held & (HidNpadButton_Plus | HidNpadButton_Minus);
+    if (held & HidNpadButton_AnySL) buttons |= HidNpadButton_L;
+    if (held & HidNpadButton_AnySR) buttons |= HidNpadButton_R;
+    if (style == HidNpadStyleTag_NpadJoyLeft) {
+        *stick = (HidAnalogStickState){-stick->y, stick->x};
+        if (held & HidNpadButton_StickL) buttons |= HidNpadButton_StickL;
+        if (held & HidNpadButton_Down) buttons |= HidNpadButton_A;
+        if (held & HidNpadButton_Right) buttons |= HidNpadButton_B;
+        if (held & HidNpadButton_Left) buttons |= HidNpadButton_X;
+        if (held & HidNpadButton_Up) buttons |= HidNpadButton_Y;
+    } else {
+        HidAnalogStickState right = padGetStickPos(pad, 1);
+        *stick = (HidAnalogStickState){right.y, -right.x};
+        if (held & HidNpadButton_StickR) buttons |= HidNpadButton_StickL;
+        if (held & HidNpadButton_X) buttons |= HidNpadButton_A;
+        if (held & HidNpadButton_A) buttons |= HidNpadButton_B;
+        if (held & HidNpadButton_Y) buttons |= HidNpadButton_X;
+        if (held & HidNpadButton_B) buttons |= HidNpadButton_Y;
+    }
+    return buttons;
 }
 
 static void input_poll_second_pad(void) {
     padUpdate(&g_pad_two);
-    u64 held = !g_menu_open ? padGetButtons(&g_pad_two) : 0;
-    HidAnalogStickState stick = g_menu_open ? (HidAnalogStickState){0} : padGetStickPos(&g_pad_two, 0);
+    if (g_menu_open) {
+        atomic_store_explicit(&g_coop_pad, COOP_STICK_CENTER, memory_order_relaxed);
+        return;
+    }
+    HidAnalogStickState stick;
+    u64 held = input_pad_controls(&g_pad_two, &stick);
     int x = stick.x * 156 / 32767, y = stick.y * 156 / 32767;
     int dx = !!(held & HidNpadButton_Right) - !!(held & HidNpadButton_Left);
     int dy = !!(held & HidNpadButton_Up) - !!(held & HidNpadButton_Down);
@@ -1280,6 +1327,28 @@ static void input_poll_second_pad(void) {
     u32 actions = port_menu_player_two_actions(held);
     u32 sample = (u32)(y + 156) << 21 | (u32)(x + 156) << 12 | actions;
     atomic_store_explicit(&g_coop_pad, sample, memory_order_relaxed);
+}
+
+static void input_configure_coop(void) {
+    HidLaControllerSupportArg arg;
+    HidLaControllerSupportResultInfo result = {0};
+    hidLaCreateControllerSupportArg(&arg);
+    arg.hdr.player_count_min = arg.hdr.player_count_max = 2;
+    // Ask for a fresh assignment even if two controllers were already connected.
+    arg.hdr.enable_take_over_connection = 0;
+
+    extern volatile int sched_pause_request;
+    msr_buttons = 0;
+    msr_circle_x = msr_circle_y = 0;
+    msr_touch_down = 0;
+    atomic_store_explicit(&g_coop_pad, COOP_STICK_CENTER, memory_order_relaxed);
+    sched_pause_request = 1;
+    Result rc = hidLaShowControllerSupport(&result, &arg);
+    int confirmed = R_SUCCEEDED(rc) && result.player_count == 2;
+    msr_player_picker_finish_controller_setup(confirmed);
+    sched_pause_request = 0;
+    msr_receipt("controller setup: %s, %d controllers (result %X)",
+                confirmed ? "assigned players 1 and 2" : "returned to player picker", result.player_count, rc);
 }
 static char g_run_dir[128];
 // The shader pack, built into msr.nro by tools/switch/nxbuild.sh when the build has one.
@@ -1375,10 +1444,11 @@ static void vsync_stop(void) {
 static void shown_signal(void) { ueventSignal(&g_shown_ev); }
 
 static void input_poll(void) {
-    padUpdate(&g_pad);
-    u64 k = padGetButtons(&g_pad);
-    input_poll_second_pad();
+    input_update_primary_pad();
+    HidAnalogStickState s;
+    u64 k = input_pad_controls(&g_pad, &s);
     u32 b = port_menu_input(k);   // the port menu's button mapping (0 while the menu is open)
+    input_poll_second_pad();
     // ZL + ZR + minus held for a second: capture the next frame for the reference renderer
     {
         static unsigned long long held_since;
@@ -1408,12 +1478,10 @@ static void input_poll(void) {
     }
     last_b = b;
     msr_buttons = b;
-    HidAnalogStickState s = padGetStickPos(&g_pad, 0);
     msr_circle_x = g_menu_open ? 0 : (s16)(s.x * 156 / 32767);
     msr_circle_y = g_menu_open ? 0 : (s16)(s.y * 156 / 32767);
     if (g_set.scheme && !g_menu_open) {   // Switch control scheme: the D-pad moves too (a full tilt of the Circle Pad)
-        u64 dh = padGetButtons(&g_pad);
-        int dxp = !!(dh & HidNpadButton_Right) - !!(dh & HidNpadButton_Left), dyp = !!(dh & HidNpadButton_Up) - !!(dh & HidNpadButton_Down);
+        int dxp = !!(k & HidNpadButton_Right) - !!(k & HidNpadButton_Left), dyp = !!(k & HidNpadButton_Up) - !!(k & HidNpadButton_Down);
         if (dxp || dyp) { int k = dxp && dyp ? 110 : 156; msr_circle_x = (s16)(dxp * k); msr_circle_y = (s16)(dyp * k); }
     }
     {   // motion: the controller in use (the console in handheld, a Pro Controller, the right
@@ -1751,6 +1819,7 @@ int main(int argc, char** argv) {
     }
     port_menu_init(DIR "/settings.ini");
     padConfigureInput(2, HidNpadStyleSet_NpadStandard);
+    hidSetNpadJoyHoldType(HidNpadJoyHoldType_Horizontal);
     padInitializeDefault(&g_pad);
     padInitialize(&g_pad_two, HidNpadIdType_No2);
     msr_player_picker_enable();
@@ -1875,7 +1944,19 @@ int main(int argc, char** argv) {
             next_report = g_start_ns + 5000000000ull;
             if (g_debug) shot_at = g_start_ns + 5000000000ull;
         }
-        if (pad_hold) { padUpdate(&g_pad); if (!padGetButtons(&g_pad)) pad_hold = 0; }
+        if (msr_player_picker_take_controller_request()) {
+            input_configure_coop();
+            pad_hold = 2;
+        }
+        if (pad_hold) {
+            input_update_primary_pad();
+            u64 held = padGetButtons(&g_pad);
+            if (pad_hold == 2) {
+                padUpdate(&g_pad_two);
+                held |= padGetButtons(&g_pad_two);
+            }
+            if (!held) pad_hold = 0;
+        }
         unsigned port_menu_clock_test(void);
         port_menu_clock_test();
         if (!pad_hold) input_poll();

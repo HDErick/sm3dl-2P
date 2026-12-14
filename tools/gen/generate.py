@@ -205,8 +205,8 @@ PRE_PATCHES = {
                          '  SYNC_OUT; msr_coop_create(c, r4, rd32(r4 + 0x84u), r8, r13 + 0x38u, r13 + 0x5cu); }', '#endif']),
     0x270B00: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_spawn_position(u32, u32); msr_coop_spawn_position(r13, r4); }', '#endif']),
     # Use the native suspended update for both players until the course intro releases them.
-    0x132A68: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_entrance_hold(u32, u32);',
-                       '  r0 = msr_coop_entrance_hold(r4, r0); }', '#endif']),
+    0x132A68: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_entrance_hold(Cpu*, u32, u32);',
+                       '  SYNC_OUT; r0 = msr_coop_entrance_hold(c, r4, r0); }', '#endif']),
     # The native form transition still needs its own update to finish. A paused teammate
     # skips the movement update and keeps their current action and velocity.
     0x132AF0: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_freeze_movement(u32);',
@@ -215,6 +215,14 @@ PRE_PATCHES = {
     # r4 is the player's input object. Substitute Luigi's Circle Pad before it is transformed.
     # It also runs pending 2P moves, which call the game with this thread's registers.
     0x13381C: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_player_stick(Cpu*, u32, u32*, u32*); SYNC_OUT; msr_coop_player_stick(c, r4, &r0, &r1); }', '#endif']),
+    # The CTR pad is updated once per game input frame. Its public action queries read
+    # pressed at +0 and held at +0x10C. Route those queries to pad two in its player's callbacks.
+    0x1326FC: ('push', ['#ifdef __SWITCH__',
+                       '{ extern int msr_coop_switch_player_movement(Cpu*, u32); SYNC_OUT; if (msr_coop_switch_player_movement(c, r0)) return; }', '#endif']),
+    0x2D9674: ('ldr', ['#ifdef __SWITCH__',
+                       '{ extern void msr_coop_switch_latch_buttons(u32); msr_coop_switch_latch_buttons(r4); }', '#endif']),
+    0x24CA8C: ('ands', ['#ifdef __SWITCH__',
+                        '{ extern u32 msr_coop_switch_buttons(Cpu*, u32, u32, int); r0 = msr_coop_switch_buttons(c, r4, r0, 1); }', '#endif']),
     # TreeA owns two adjacent climb states in co-op. Construct, start and step the second one
     # alongside the original, then run its transform update in TreeA's movement callback.
     0x2F9F64: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_size(u32); r0 = msr_coop_tree_size(r0); }', '#endif']),
@@ -222,7 +230,9 @@ PRE_PATCHES = {
     0x2F9DC4: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_tree_start(Cpu*, u32); SYNC_OUT; msr_coop_tree_start(c, rd32(r4 + 0x60u)); }', '#endif']),
     0x2F9E90: ('blx', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_tree_update(Cpu*, u32); SYNC_OUT; msr_coop_tree_update(c, r0); }', '#endif']),
     0x177B64: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_tree_position(Cpu*, u32); SYNC_OUT; msr_coop_tree_position(c, r4); }', '#endif']),
-    0x250F20: ('ands', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_directions(Cpu*, u32); r0 = msr_coop_tree_directions(c, r0); }', '#endif']),
+    0x250F20: ('ands', ['#ifdef __SWITCH__',
+                        '{ extern u32 msr_coop_switch_buttons(Cpu*, u32, u32, int); r0 = msr_coop_switch_buttons(c, r4, r0, 0); }', '#endif',
+                        '#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_directions(Cpu*, u32); r0 = msr_coop_tree_directions(c, r0); }', '#endif']),
     # TreeA forwards sensor messages to its climb state. r2 is the sender's hit sensor.
     0x2F95C0: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_slot(u32, u32); r0 = msr_coop_tree_slot(r0, r7); }', '#endif']),
     0x2F9668: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_slot(u32, u32); r0 = msr_coop_tree_slot(r0, r7); }', '#endif']),
@@ -247,6 +257,8 @@ PRE_PATCHES = {
     0x148884: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 0); }', '#endif']),
     0x148898: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 2); }', '#endif']),
     0x1488B4: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 3); }', '#endif']),
+    0x1482F8: ('cmp', ['#ifdef __SWITCH__',
+                       '{ extern u32 msr_coop_switch_note_jump(u32, u32); r0 = msr_coop_switch_note_jump(r4, r0); }', '#endif']),
     # Pipes check that the player asking to enter stands upright on them (0x2F571C) with the
     # player-one helper 0x27863C. The pipe's message handler keeps the sender's sensor in r6.
     0x278648: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_player(u32, u32);',
@@ -276,6 +288,17 @@ PRE_PATCHES = {
        for address in (0x3454A0, 0x3191C4)},
     0x31906C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_warp_show_entry(u32);',
                        '  if (msr_coop_warp_show_entry(r4)) goto L_00319070; }', '#endif']),
+    # Keep WarpPorter's native rider and mirror its travel and release for their partner.
+    0x127C7C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_mystery_has_rider(u32, u32, u32);',
+                       '  if (msr_coop_mystery_has_rider(r0, r1, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    **{address: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern void msr_coop_mystery_move(Cpu*, u32, u32, u32, int); SYNC_OUT;',
+                        f'  msr_coop_mystery_move(c, r4, r0, r1, {entering}); }}', '#endif'])
+       for address, entering in ((0x3549D8, 1), (0x3548E8, 0))},
+    0x354748: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_mystery_room_release(Cpu*, u32);',
+                       '  SYNC_OUT; msr_coop_mystery_room_release(c, r0); }', '#endif']),
     **{address: (op, ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_portal_mirror(Cpu*, u32, u32, u32, u32); SYNC_OUT;',
                        f'  msr_coop_portal_mirror(c, r0, r1, r14, 0x{address:X}u); }}', '#endif'])
        for address, op in ((0x273048, 'ldr'), (0x2695B0, 'ldr'), (0x2179B8, 'ldr'), (0x2697F4, 'ldr'),
@@ -417,9 +440,9 @@ PRE_PATCHES = {
     0x12C3C0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
                        '{ extern int msr_coop_cosmic_reject(u32, u32); if (msr_coop_cosmic_reject(r0, r2)) { SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     0x189168: ('pop', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_player_one(Cpu*, u32, u32); r0 = msr_coop_player_one(c, r0, r13); }', '#endif']),
-    # Scope player target reads to each enemy's own movement and control callbacks.
-    **{site: ('blx', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_enemy_step(Cpu*, u32, u32, u32); SYNC_OUT;',
-                      f'  if (msr_coop_enemy_step(c, r0, r1, 0x{site + 4:X}u)) {{',
+    # Scope enemy targeting and player-two input to each actor's movement and control callbacks.
+    **{site: ('blx', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_actor_step(Cpu*, u32, u32, u32); SYNC_OUT;',
+                      f'  if (msr_coop_actor_step(c, r0, r1, 0x{site + 4:X}u)) {{',
                       f'    if (c->pc != 0x{site + 4:X}u) {{ msr_unwind(c, 0x{site:X}u, 0x{site + 4:X}u); return; }}',
                       f'    SYNC_IN; goto L_{site + 4:08X}; }} }}', '#endif'])
        for site in (0x3368E8, 0x3368FC)},
@@ -465,6 +488,15 @@ PRE_PATCHES = {
     0x354044: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_player_picker_confirm(Cpu*, u32);',
                        '  if (r0) { SYNC_OUT; if (!msr_player_picker_confirm(c, rd32(r4 + 0x50u))) goto L_00354090; }',
                        '}', '#endif']),
+    # WipeHolder's bottom black and white fade actors, and their Appear state (0x3F0350).
+    0x1840A4: ('str', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern void msr_player_picker_set_wipe(u32, int); msr_player_picker_set_wipe(r0 ? rd32(r0 + 4u) : 0, 0); }', '#endif']),
+    0x1840D4: ('str', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern void msr_player_picker_set_wipe(u32, int); msr_player_picker_set_wipe(r0 ? rd32(r0 + 4u) : 0, 1); }', '#endif']),
+    0x35A12C: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern void msr_player_picker_update_wipe(u32, int); msr_player_picker_update_wipe(r4, 0); }', '#endif']),
+    0x35A13C: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern void msr_player_picker_update_wipe(u32, int); msr_player_picker_update_wipe(r4, 1); }', '#endif']),
     # The file cache across scene changes (runtime/os/file_cache.c): the clear keeps resident-heap
     # files, new requests reuse emptied slots, and the second-resident step's heap is noted.
     # The frame's draw (F_001CF3F0): the top screen's left image (0x1CF468 to 0x1CF498), its right
