@@ -301,7 +301,33 @@ PRE_PATCHES = {
     # Hold the players inside after the entry, before the native transition to the exit.
     **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_portal_entry_done(Cpu*, u32, u32); SYNC_OUT;',
                           '  r0 = msr_coop_portal_entry_done(c, r0, r4); }', '#endif'])
-       for address in (0x3454A0, 0x3191C4)},
+       for address in (0x3454A0, 0x3191C4, 0x34DD28, 0x34CF70)},
+    # WarpDoor and the one-way WarpDoorKinopio used for a house's goal.
+    **{address: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                           '{ extern int msr_coop_house_door_contact(Cpu*, u32, u32, u32, u32, int); SYNC_OUT;',
+                           f'  int accepted = msr_coop_house_door_contact(c, r0, r1, r2, r3, {goal_door});',
+                           '  if (accepted >= 0) { c->r[0] = accepted; c->pc = r14; return; } }', '#endif'])
+       for address, goal_door in ((0x319474, 0), (0x315728, 1))},
+    **{address: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                         '{ extern int msr_coop_house_door_begin(Cpu*, u32, u32, u32, int); SYNC_OUT;',
+                         f'  if (msr_coop_house_door_begin(c, r4, {sender}, r7, {goal_door})) goto L_{address + 4:08X}; }}', '#endif'])
+       for address, sender, goal_door in ((0x319510, 'r5', 0), (0x3157B4, 'r6', 1))},
+    # Repeat the native WarpDoor exit sequence after the lead player has stepped out.
+    0x319A60: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_house_door_keep_exit_camera(u32);',
+                       '  if (msr_coop_house_door_keep_exit_camera(r4)) goto L_00319A88; }', '#endif']),
+    0x34DDA4: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_house_door_exit_wait(Cpu*, u32); SYNC_OUT;',
+                       '  if (msr_coop_house_door_exit_wait(c, r4)) goto L_0034DE44; }', '#endif']),
+    0x34DDDC: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                      '{ extern void msr_coop_house_door_exit_offset(Cpu*, u32); SYNC_OUT;',
+                      '  msr_coop_house_door_exit_offset(c, r4); }', '#endif']),
+    0x34DDE8: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                      '{ extern int msr_coop_house_door_exit_released(Cpu*, u32); SYNC_OUT;',
+                      '  if (msr_coop_house_door_exit_released(c, r4)) goto L_0034DE44; }', '#endif']),
+    0x17F764: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern u32 msr_coop_house_exit_area(Cpu*, u32); SYNC_OUT;',
+                       '  r0 = msr_coop_house_exit_area(c, r0); }', '#endif']),
     0x31906C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_warp_show_entry(u32);',
                        '  if (msr_coop_warp_show_entry(r4)) goto L_00319070; }', '#endif']),
     # WarpPorter has its own entry, wipe, and ten-second room countdown.
@@ -329,6 +355,13 @@ PRE_PATCHES = {
                        f'  msr_coop_portal_mirror(c, r0, r1, r14, 0x{address:X}u); }}', '#endif'])
        for address, op in ((0x273048, 'ldr'), (0x2695B0, 'ldr'), (0x2179B8, 'ldr'), (0x2697F4, 'ldr'),
                            (0x2CF114, 'ldr'), (0x21E758, 'ldr'), (0x273000, 'push'), (0x26F9A8, 'push'))},
+    # A dead player keeps its native death animation without processing sensor hits.
+    0x1302C4: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_ignore_dead_contact(Cpu*, u32); SYNC_OUT;',
+                       '  if (msr_coop_ignore_dead_contact(c, r0)) { c->r[0] = 0; c->pc = r14; return; } }', '#endif']),
+    0x130430: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_ignore_dead_contact(Cpu*, u32); SYNC_OUT;',
+                       '  if (msr_coop_ignore_dead_contact(c, r0)) { c->pc = r14; return; } }', '#endif']),
     # Each player's star expires independently. Only stop the shared cue when both have timed out.
     0x19F860: ('str', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_star_started(u32); msr_coop_star_started(r4); }', '#endif']),
     **{address: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_star_keep_music(u32);',
@@ -472,7 +505,7 @@ PRE_PATCHES = {
     0x129470: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
                        '{ extern void msr_coop_cosmic_note_model(u32); msr_coop_cosmic_note_model(r0); }', '#endif']),
     0x1E83C0: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                       '{ extern void msr_coop_cosmic_model(u32, u32); msr_coop_cosmic_model(r4, r7); }', '#endif']),
+                       '{ extern void msr_coop_cosmic_model(Cpu*, u32, u32); SYNC_OUT; msr_coop_cosmic_model(c, r4, r7); }', '#endif']),
     0x12C3C0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
                        '{ extern int msr_coop_cosmic_reject(u32, u32); if (msr_coop_cosmic_reject(r0, r2)) { SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     0x189168: ('pop', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_player_one(Cpu*, u32, u32); r0 = msr_coop_player_one(c, r0, r13); }', '#endif']),
@@ -586,6 +619,10 @@ PRE_PATCHES = {
     # (F_002776xx): s0 the angle it turns toward, from the D-pad, +-30 degrees; the camera eases to it
     # and is turned about the player by it) gets the port's own angle added (os/hle_hid_gsp.c
     # msr_cam_target); the camera's reset (F_00140558) starts it over.
+    0x2776A0: ('ldrb', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern void msr_coop_portal_camera_cut(u32); msr_coop_portal_camera_cut(r4); }', '#endif']),
+    0x148F00: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern u32 msr_coop_portal_camera_blend(u32); r6 = msr_coop_portal_camera_blend(r6); }', '#endif']),
     0x140408: ('push', ['{ extern void msr_course_frame(Cpu*); extern void msr_cam_pitch(u32); SYNC_OUT; msr_course_frame(c); msr_cam_pitch(r1); }',
                         '#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_camera_frame(u32); msr_coop_camera_frame(r1); }', '#endif']),
     0x140530: ('pop', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_hud_camera(u32); msr_coop_hud_camera(r5); }', '#endif']),
