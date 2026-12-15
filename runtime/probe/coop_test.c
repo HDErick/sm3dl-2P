@@ -12,7 +12,6 @@
 
 void F_002932A8(Cpu* c);
 void F_002768A4(Cpu* c);
-void F_00131AB4(Cpu* c);
 void F_00177D90(Cpu* c);
 void F_001779E0(Cpu* c);
 void F_001E2DA8(Cpu* c);
@@ -38,6 +37,7 @@ s16 msr_luigi_circle_x, msr_luigi_circle_y;
 static Cpu* luigi_tree_input;
 static int enabled = -1;
 static int spawning, entered_course, course_entrance, trace_positions;
+static int hint_spawn;
 static u32 mario, luigi;
 static unsigned last_second;
 static u64 boot_right_until;
@@ -49,6 +49,8 @@ static unsigned course_runs;
 static unsigned player_scene;
 extern int msr_draw_this_frame;
 static u32 demo_one, demo_two;
+static u32 game_over_one, game_over_two;
+static unsigned game_over_scene;
 static unsigned demo_scene;
 
 // MSR_COOP_ENTER_W1_1 (with MSR_COOP_TRACE): scripted tests press through the menus into
@@ -449,6 +451,8 @@ static int deaths_armed;         // both players seen standing in this course ru
 static u32 judged_state[2];      // the state last judged, and the verdict
 static int judged_dead[2];
 static unsigned revive_a_held, revive_a_previous;
+static int map_recovery_player = -1;
+static int map_recovery_slot = -1;
 static struct {
     unsigned course;
     u64 requested, started;
@@ -492,10 +496,68 @@ static int player_alive(Cpu* cpu, u32 actor) {
            !player_dead(cpu, actor);
 }
 
+enum { SAVE_LIVES = 0x3E, RECORD_SIZE = 0x60, RECOVERY_LIVES = 5 };
+
+static u32 active_save_record(void) {
+    // GameData::instance and its active SaveData, as used by the native lives counter.
+    static const u16 links[] = {0x14, 0x1C, 0x90, 0x1B0, 0x20};
+    u32 p = rd32(0x3E23C4u);
+    for (unsigned i = 0; i < sizeof links / sizeof links[0]; i++) {
+        if (!in_heap(p)) return 0;
+        p = rd32(p + links[i]);
+    }
+    if (!in_heap(p)) return 0;
+    u32 base = rd32(p + 4), slot = rd32(p + 8);
+    if (!in_heap(base) || slot >= 8) return 0;
+    u32 record = base + slot * RECORD_SIZE;
+    return in_heap(record) ? record : 0;
+}
+
 static int revive_ready(u64 now) {
     if (!msr_coop_has_players() || deaths_scene != COURSE_ID || down[0] == down[1]) return -1;
     int i = down[1];
-    return now - down_at[i] >= REVIVE_NS && player_alive(NULL, i ? mario : luigi) ? i : -1;
+    if (now - down_at[i] < REVIVE_NS || !player_alive(NULL, i ? mario : luigi)) return -1;
+    u32 record = active_save_record();
+    return record && (s16)rd16(record + SAVE_LIVES) >= 1 ? i : -1;
+}
+
+static struct {
+    unsigned course;
+    u64 time;
+    float dx, dy;
+} spotlight;
+
+// GameSpotlight projects the lead at chest height, then passes the layout position to 0x25F7BC.
+// Use the same native world-to-layout projection for the partner.
+void msr_coop_spotlight(Cpu* cpu, u32 lead_xy) {
+    spotlight.time = 0;
+    if (!msr_coop_has_players() || !player_alive(NULL, mario) || !player_alive(NULL, luigi)) return;
+    float partner[3], projected[2], lead[2];
+    if (!player_position(luigi, partner)) return;
+    partner[1] += 100.0f;
+    Cpu guest = *cpu;
+    u32 scratch = (guest.r[13] - 0x30u) & ~7u;
+    guest.r[13] = scratch - 0x200u;
+    guest.r[14] = 0;
+    guest.r[0] = scratch;
+    guest.r[1] = scratch + 0x10;
+    memcpy(g_mem + guest.r[1], partner, sizeof partner);
+    msr_call_indirect(&guest, 0x2711A0u);
+    memcpy(projected, g_mem + scratch, sizeof projected);
+    memcpy(lead, g_mem + lead_xy, sizeof lead);
+    spotlight.dx = projected[0] - lead[0];
+    spotlight.dy = projected[1] - lead[1];
+    if (!(fabsf(spotlight.dx) < 1000.0f && fabsf(spotlight.dy) < 1000.0f)) return;
+    spotlight.course = COURSE_ID;
+    spotlight.time = sched_now_ns();
+}
+
+int msr_coop_spotlight_offset(float* dx, float* dy) {
+    if (!spotlight.time || spotlight.course != COURSE_ID ||
+        sched_now_ns() - spotlight.time > 200000000ull) return 0;
+    *dx = spotlight.dx;
+    *dy = spotlight.dy;
+    return *dx * *dx + *dy * *dy >= 1.0f;
 }
 
 void F_00132B94(Cpu* cpu);
@@ -919,6 +981,10 @@ static void deaths_frame(Cpu* cpu) {
     }
     if (!deaths_armed) {
         deaths_armed = wait_state[0] && wait_state[1];
+        if (deaths_armed && trace_positions) {
+            u32 record = active_save_record();
+            if (record) msr_receipt("2P test: shared lives at %08X = %d", record + SAVE_LIVES, (s16)rd16(record + SAVE_LIVES));
+        }
         memset(area_death, 0, sizeof area_death);
         return;
     }
@@ -1119,6 +1185,10 @@ static struct VoiceOwner voice_owner(u32 request) {
             if (owns_model_sound(demo_model(demo_one), keeper)) return (struct VoiceOwner){1, (int)rd32(demo_one + 0x80)};
             if (owns_model_sound(demo_model(demo_two), keeper)) return (struct VoiceOwner){2, (int)rd32(demo_two + 0x80)};
         }
+        if (game_over_two && game_over_scene == msr_scene_changes) {
+            if (owns_model_sound(demo_model(game_over_one), keeper)) return (struct VoiceOwner){1, (int)rd32(game_over_one + 0x80)};
+            if (owns_model_sound(demo_model(game_over_two), keeper)) return (struct VoiceOwner){2, (int)rd32(game_over_two + 0x80)};
+        }
     }
     return (struct VoiceOwner){0, -1};
 }
@@ -1204,7 +1274,8 @@ u32 msr_coop_lives_icon(u32 head) {
 // with the same arguments. Every item's appear (0x2805B0) tells the two items apart for the split.
 // Coins, 1-Ups and poison mushrooms come out once.
 enum { ITEM_PART_APPEAR = 0x146B68, ITEM_HOLDER_VT = 0x3CDF2C, ITEM_HOLDER_APPEAR = 0x186D68,
-       ITEM_FIRST_POWER = 0x0D, ITEM_LAST_POWER = 0x17 };   // KinokoSuper .. SuperStar (0x277F00's names)
+       ITEM_FIRST_POWER = 0x0D, ITEM_LAST_POWER = 0x17,
+       ITEM_ASSIST_LEAF = 0x1B };   // AssistItem is the Invincibility Leaf. PatapataWing (0x1A) stays single.
 #define SECOND_ITEM_DELAY_NS 200000000ull
 #define SPLIT_START_NS 150000000ull       // after the second item appears
 #define SPLIT_LENGTH_NS 350000000ull
@@ -1229,11 +1300,27 @@ static void second_item_note(u32 fn, u32 a0, u32 a1, u32 type) {
 void msr_coop_item_part(u32 part, u32 arg) {   // 0x146B68
     if (!in_heap(part)) return;
     u32 type = rd32(part + 0x10);
-    if (type >= ITEM_FIRST_POWER && type <= ITEM_LAST_POWER) second_item_note(ITEM_PART_APPEAR, part, arg, type);
+    if ((type >= ITEM_FIRST_POWER && type <= ITEM_LAST_POWER) || type == ITEM_ASSIST_LEAF)
+        second_item_note(ITEM_PART_APPEAR, part, arg, type);
 }
 
 void msr_coop_item_appear(u32 holder) {   // 0x186D68
     if (in_heap(holder) && rd32(holder) == ITEM_HOLDER_VT) second_item_note(ITEM_HOLDER_APPEAR, holder, 0, ~0u);
+}
+
+// The AssistItem pool normally fits only one leaf per block. Expand its empty array before
+// the native constructor loop fills it, so the second appearance gets a different actor.
+u32 msr_coop_assist_capacity(Cpu* cpu, u32 pool, u32 capacity) {
+    if (!test_enabled() || !capacity || capacity > 1024) return capacity;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    guest.r[0] = capacity * 2 * sizeof(u32);
+    F_002932A8(&guest);
+    if (!in_heap(guest.r[0])) return capacity;
+    wr32(pool + 8, guest.r[0]);
+    wr32(pool + 4, capacity * 2);
+    return capacity * 2;
 }
 
 void msr_coop_item_spawned(u32 item) {   // 0x2805B0, every item's appear
@@ -1292,6 +1379,7 @@ static void items_frame(Cpu* cpu) {
     msr_call_indirect(cpu, fn);
     second_running = 0;
     *cpu = saved;
+    if (split_item[0] && split_item[0] == split_item[1]) split_item[1] = 0;   // the pool had no unused item
     msr_receipt("2P: second power-up from the block at %.2fs (items %08X %08X)", sched_now_ns() / 1e9, split_item[0], split_item[1]);
 }
 
@@ -1333,9 +1421,30 @@ static int enemy_type(u32 vtable) {
 
 static u32 enemy_target;
 static Cpu* enemy_thread;
+static Cpu* player_two_cpu;
+
+// The original getter returns the single physics table chosen when Player 1 was created.
+// Use the other brother's native table for the second player's own update and initialization.
+u32 msr_coop_player_two_physics(Cpu* cpu) {
+    if (cpu != player_two_cpu) return 0;
+    u32 table = p1_is_luigi ? 0x3EFF50u : 0x3EFF54u;
+    return rd32(table) ? table : 0;
+}
+
+static void player_two_step(Cpu* cpu, u32 method) {
+    Cpu* previous = player_two_cpu;
+    player_two_cpu = cpu;
+    msr_call_indirect(cpu, method);
+    player_two_cpu = previous;
+}
+
+int msr_coop_player_movement(Cpu* cpu, u32 actor) {
+    if (!msr_coop_has_players() || actor != luigi || player_two_cpu == cpu) return 0;
+    player_two_step(cpu, 0x1326FCu);
+    return 1;
+}
 
 #ifdef __SWITCH__
-static Cpu* switch_player_two_cpu;
 static u32 switch_pad_actions, switch_pad_held, switch_pad_pressed;
 
 void msr_coop_switch_set_buttons(u32 actions) {
@@ -1357,32 +1466,18 @@ void msr_coop_switch_latch_buttons(u32 controller) {
 }
 
 u32 msr_coop_switch_buttons(Cpu* cpu, u32 slot, u32 fallback, int pressed) {
-    if (slot || (cpu != switch_player_two_cpu && cpu != luigi_tree_input)) return fallback;
+    if (slot || (cpu != player_two_cpu && cpu != luigi_tree_input)) return fallback;
     return pressed ? switch_pad_pressed : switch_pad_held;
 }
 
-static void switch_player_two_step(Cpu* cpu, u32 method) {
-    Cpu* previous = switch_player_two_cpu;
-    switch_player_two_cpu = cpu;
-    msr_call_indirect(cpu, method);
-    switch_player_two_cpu = previous;
-}
-
-int msr_coop_switch_player_movement(Cpu* cpu, u32 actor) {
-    if (!msr_coop_has_players() || actor != luigi || switch_player_two_cpu == cpu) return 0;
-    switch_player_two_step(cpu, 0x1326FCu);
-    return 1;
-}
 #endif
 
 int msr_coop_actor_step(Cpu* cpu, u32 actor, u32 method, u32 resume) {
-#ifdef __SWITCH__
     if (msr_coop_has_players() && actor == luigi) {
         cpu->r[14] = resume;
-        switch_player_two_step(cpu, method);
+        player_two_step(cpu, method);
         return 1;
     }
-#endif
     if (!msr_coop_has_players() || !in_heap(actor) || !enemy_type(rd32(actor))) return 0;
     float pos[3], one[3], two[3];
     if (!player_position(actor, pos)) return 0;
@@ -1433,18 +1528,18 @@ static int cosmic_index(u32 ghost) {
     return -1;
 }
 
-// Use the game's preloaded Luigi silhouette mesh with the clone's native
-// actor, action table and skeletal animations. The stock clone mesh is Mario.
+// Capture Luigi's native small form before the course initializes its
+// clones. Its archive can be loaded earlier when Luigi is player one.
+enum { COSMIC_LUIGI_MESH = 0x3DFBBD };
 static u32 cosmic_luigi_model;
 static unsigned cosmic_luigi_scene;
 
-void msr_coop_cosmic_note_model(u32 cgfx) {
-    if (!test_enabled() || !in_heap(cgfx) || rd32(cgfx) != 0x58464743u) return;
-    u32 dict = cgfx + 0x20 + rd32(cgfx + 0x20);
-    if (!in_heap(dict) || rd32(dict) != 0x54434944u || rd32(dict + 8) != 1) return;
-    u32 name = dict + 0x24 + rd32(dict + 0x24);
-    if (!in_heap(name) || memcmp(g_mem + name, "LuigiSilhouette", 16)) return;
-    u32 model = dict + 0x28 + rd32(dict + 0x28);
+void msr_coop_cosmic_note_model(u32 wrapper) {
+    if (!test_enabled() || !in_heap(wrapper) ||
+        rd32(wrapper + 4) != COSMIC_LUIGI_MESH) return;
+    u32 core = rd32(wrapper);
+    if (!in_heap(core)) return;
+    u32 model = rd32(core + 0xc);
     if (!in_heap(model) || rd32(model + 4) != 0x4C444D43u) return;
     cosmic_luigi_model = model;
     cosmic_luigi_scene = msr_scene_changes;
@@ -1457,7 +1552,10 @@ void msr_coop_cosmic_model(u32 ghost, u32 wrapper) {
     u32 model = rd32(wrapper);
     if (!in_heap(model)) return;
     wr32(model + 0xc, cosmic_luigi_model);
-    if (trace_positions) msr_receipt("2P test: Cosmic Clone %08X uses Luigi's silhouette mesh %08X",
+    // The renderer batches by the wrapper name and reuses the first model's
+    // material layout. Give Luigi's different mesh its own group.
+    wr32(wrapper + 4, COSMIC_LUIGI_MESH);
+    if (trace_positions) msr_receipt("2P test: Cosmic Clone %08X uses Luigi's mesh %08X",
                                      ghost, cosmic_luigi_model);
 }
 
@@ -2140,11 +2238,12 @@ void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn)
 // Dokan and WarpCube have one controller slot. Run their native entry states for each rider,
 // holding the first inside before using the same exit sequence for both.
 enum { PORTAL_CONTROLLER = 0x60, PORTAL_DESTINATION = 0x64, PIPE_ENTER = 0x3F270C,
-       BOX_ENTER = 0x3F2CF8, BOX_PREPARE_EXIT = 0x3F2D0C, PLAYER_BOUND_SENSOR = 0x8C,
+       BOX_ENTER = 0x3F2CF8, BOX_PREPARE_EXIT = 0x3F2D0C, MYSTERY_ENTER = 0x3F2D3C, PLAYER_BOUND_SENSOR = 0x8C,
        PLAYER_BIND_SENSOR = 0x90, BOUND_STATE_VT = 0x3CC2BC, BOUND_TO_WAIT_STATE = 0xA0,
        BOUND_STATE_INTERFACE = 0x28,
        PIPE_RELEASE = 0x2F5DF8, PIPE_SIDE_RELEASE = 0x2F5D34, BOX_RELEASE = 0x319314 };
 #define PIPE_EXIT_DELAY_NS 800000000ull
+enum PortalKind { PORTAL_PIPE, PORTAL_WARP_BOX, PORTAL_MYSTERY_BOX };
 typedef struct {
     u64 due;
     u32 fn, arg, value[4];
@@ -2156,7 +2255,8 @@ static struct {
     u32 entrance, receiver, first, second;
     u64 deadline;
     float first_start[3], exit_dx, exit_dz;
-    int warp, started, wait_for_other, first_inside, entering_second, departed, forced, previewed;
+    enum PortalKind kind;
+    int started, wait_for_other, first_inside, entering_second, departed, forced, previewed;
     PortalExitCall exit_calls[12];
     unsigned queued, played;
 } portal;
@@ -2166,6 +2266,10 @@ void F_00273000(Cpu* c);
 
 static int portal_active(void) {
     return pipe_rider && portal.course == COURSE_ID && msr_coop_has_players();
+}
+
+static const char* portal_name(void) {
+    return portal.kind == PORTAL_MYSTERY_BOX ? "mystery box" : portal.kind == PORTAL_WARP_BOX ? "warp box" : "pipe";
 }
 
 int msr_coop_portal_reject(u32 entrance, u32 message, u32 sender) {
@@ -2191,6 +2295,21 @@ static u32 portal_bind(Cpu* cpu, u32 receiver, u32 sender) {
     return guest.r[0];
 }
 
+static void portal_begin(Cpu* cpu, u32 entrance, u32 receiver, u32 controller, u32 actor,
+                         enum PortalKind kind, const float start[3]) {
+    memset(&portal, 0, sizeof portal);
+    portal.course = COURSE_ID;
+    portal.first = controller;
+    portal.entrance = entrance;
+    portal.receiver = receiver;
+    portal.kind = kind;
+    portal.wait_for_other = player_alive(cpu, other_player(actor));
+    memcpy(portal.first_start, start, sizeof portal.first_start);
+    pipe_rider = camera_leader = actor;
+    leader_scene = COURSE_ID;
+    lost_since = 0;
+}
+
 int msr_coop_portal_touch(Cpu* cpu, u32 entrance, u32 sender, u32 receiver, int warp) {
     u32 actor = tree_contact_player(sender);
     if (!actor || !in_heap(rd32(entrance + PORTAL_DESTINATION))) return 0;
@@ -2203,20 +2322,10 @@ int msr_coop_portal_touch(Cpu* cpu, u32 entrance, u32 sender, u32 receiver, int 
         portal.second = controller;
         if (portal.previewed) portal_cue.started = 0;
     } else {
-        memset(&portal, 0, sizeof portal);
-        portal.course = COURSE_ID;
-        portal.first = controller;
-        portal.entrance = entrance;
-        portal.receiver = receiver;
-        portal.warp = warp;
-        portal.wait_for_other = player_alive(cpu, other_player(actor));
-        memcpy(portal.first_start, start, sizeof start);
-        pipe_rider = camera_leader = actor;
-        leader_scene = COURSE_ID;
-        lost_since = 0;
+        portal_begin(cpu, entrance, receiver, controller, actor, warp ? PORTAL_WARP_BOX : PORTAL_PIPE, start);
     }
     if (trace_positions) msr_receipt("2P test: %s reached the %s at %.2fs", player_name(actor),
-                                     warp ? "warp box" : "pipe", sched_now_ns() / 1e9);
+                                     portal_name(), sched_now_ns() / 1e9);
     return 1;
 }
 
@@ -2277,15 +2386,62 @@ static void portal_attach_other(Cpu* cpu, int catch_up) {
     if (trace_positions) {
         const char* action = catch_up ? "brought to" : "reached";
         msr_receipt("2P test: %s %s the %s at %.2fs%s", player_name(other), action,
-                    portal.warp ? "warp box" : "pipe", sched_now_ns() / 1e9, catch_up ? "" : " (by contact)");
+                    portal_name(), sched_now_ns() / 1e9, catch_up ? "" : " (by contact)");
     }
 }
 
-// A second contact during WarpPorter's entry would overwrite its rider and send the
-// box straight to the exit state, skipping the room and countdown.
-int msr_coop_mystery_has_rider(u32 box, u32 message, u32 sender) {
-    return (message == 0x37 || message == 0x38) && tree_contact_player(sender) &&
-           in_heap(rd32(box + PORTAL_CONTROLLER));
+static int portal_wait_for_partner(Cpu* cpu, u64 now) {
+    if (!portal.first_inside) {
+        portal.first_inside = 1;
+        if (portal.wait_for_other && !portal.second && player_alive(cpu, other_player(pipe_rider))) {
+            portal.deadline = now + COOP_GRACE_NS;
+            if (trace_positions) msr_receipt("2P test: %s grace period started at %.2fs", portal_name(), now / 1e9);
+        }
+    }
+    if (portal.second || !portal.deadline) return 0;
+    if (player_alive(cpu, other_player(pipe_rider))) {
+        if (now < portal.deadline) {
+            if (!portal.previewed && portal.deadline - now <= PORTAL_CUE_NS) portal_preview();
+            return 1;
+        }
+        portal_attach_other(cpu, 1);
+    } else if (portal.previewed) {
+        portal_cue.started = 0;
+    }
+    return 0;
+}
+
+static int mystery_entry(u32 box) {
+    return portal_active() && portal.kind == PORTAL_MYSTERY_BOX && portal.entrance == box && !portal.departed;
+}
+
+// Preserve WarpPorter's native rider slot until the other player's entry animation begins.
+// Its ordinary second bind starts the return trip, so route the partner through the entry instead.
+int msr_coop_mystery_contact(Cpu* cpu, u32 box, u32 message, u32 sender, u32 receiver) {
+    if (message != 0x37 && message != 0x38) return -1;
+    u32 actor = tree_contact_player(sender);
+    if (!actor) return -1;
+    if (msr_coop_portal_reject(box, message, sender)) return 0;
+    if (!in_heap(rd32(box + PORTAL_CONTROLLER))) return -1;
+    if (!mystery_entry(box) || receiver != portal.receiver) return 0;
+    if (message == 0x37) return 1;
+    portal.second = portal_bind(cpu, receiver, sender);
+    if (!in_heap(portal.second)) {
+        portal.second = 0;
+        return 0;
+    }
+    if (portal.previewed) portal_cue.started = 0;
+    if (trace_positions) msr_receipt("2P test: %s reached the mystery box at %.2fs (by contact)",
+                                     player_name(actor), sched_now_ns() / 1e9);
+    return 1;
+}
+
+void msr_coop_mystery_begin(Cpu* cpu, u32 box, u32 sender, u32 receiver) {
+    u32 actor = tree_contact_player(sender), controller = rd32(box + PORTAL_CONTROLLER);
+    float pos[3];
+    if (!actor || g_mem[box + 0x90] || !in_heap(controller) || !player_position(actor, pos)) return;
+    portal_begin(cpu, box, receiver, controller, actor, PORTAL_MYSTERY_BOX, pos);
+    if (trace_positions) msr_receipt("2P test: %s reached the mystery box at %.2fs", player_name(actor), sched_now_ns() / 1e9);
 }
 
 static u32 mystery_rider(u32 controller) {
@@ -2309,6 +2465,7 @@ static void mystery_release(Cpu* guest, u32 controller, u32 params) {
 void msr_coop_mystery_move(Cpu* cpu, u32 box, u32 primary_controller, u32 velocity, int entering) {
     u32 rider = mystery_rider(primary_controller);
     if (!rider) return;
+    if (entering && portal_active() && portal.kind == PORTAL_MYSTERY_BOX && portal.entrance == box && !portal.second) return;
     u32 partner = other_player(rider);
     u32 receiver = rd32(rider + PLAYER_BOUND_SENSOR);
     float pos[3];
@@ -2354,6 +2511,8 @@ void msr_coop_mystery_move(Cpu* cpu, u32 box, u32 primary_controller, u32 veloci
 }
 
 void msr_coop_mystery_room_release(Cpu* cpu, u32 controller_slot) {
+    if (portal_active() && portal.kind == PORTAL_MYSTERY_BOX &&
+        controller_slot == portal.entrance + PORTAL_CONTROLLER) pipe_rider = 0;
     u32 rider = mystery_rider(rd32(controller_slot));
     if (!rider) return;
     u32 partner = other_player(rider);
@@ -2372,8 +2531,38 @@ static void portal_state(Cpu* cpu, u32 actor, u32 state) {
     F_00280608(cpu);
 }
 
+int msr_coop_mystery_delay_wipe(u32 box) {
+    return mystery_entry(box);
+}
+
+u32 msr_coop_mystery_entry_done(Cpu* cpu, u32 done, u32 box) {
+    if (!done || !mystery_entry(box)) return done;
+    u64 now = sched_now_ns();
+    if ((!portal.first_inside || portal.entering_second) && trace_positions)
+        msr_receipt("2P test: %s is inside the mystery box at %.2fs",
+                    player_name(portal.entering_second ? other_player(pipe_rider) : pipe_rider), now / 1e9);
+    if (portal_wait_for_partner(cpu, now)) return 0;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    if (portal.second && !portal.entering_second) {
+        portal.entering_second = 1;
+        wr32(box + PORTAL_CONTROLLER, portal.second);
+        portal_state(&guest, box, MYSTERY_ENTER);
+        return 0;
+    }
+    wr32(box + PORTAL_CONTROLLER, portal.first);
+    portal.departed = 1;
+    guest.r[0] = 0x3BFC5Cu;
+    guest.r[1] = 10;
+    msr_call_indirect(&guest, 0x257A34u);  // WarpPorter's native departure wipe
+    if (trace_positions) msr_receipt("2P test: mystery box travel started at %.2fs (%s)", now / 1e9,
+                                     portal.second ? portal.forced ? "catch-up" : "both arrived" : "one rider");
+    return 1;
+}
+
 static void portal_look_for_warp_partner(Cpu* cpu) {
-    if (!portal.warp || !portal.first_inside || !portal.deadline || portal.second || portal.departed ||
+    if (portal.kind == PORTAL_PIPE || !portal.first_inside || !portal.deadline || portal.second || portal.departed ||
         sched_now_ns() >= portal.deadline) return;
     u32 other = other_player(pipe_rider);
     float pos[3], box[3];
@@ -2386,7 +2575,7 @@ static void portal_look_for_warp_partner(Cpu* cpu) {
 }
 
 static void portal_finish(void) {
-    if (trace_positions) msr_receipt("2P test: %s ride completed at %.2fs", portal.warp ? "warp box" : "pipe",
+    if (trace_positions) msr_receipt("2P test: %s ride completed at %.2fs", portal_name(),
                                      sched_now_ns() / 1e9);
     pipe_rider = 0;
 }
@@ -2399,7 +2588,7 @@ static void portal_exit_offset(float pos[3]) {
 static void portal_play_exit(Cpu* cpu, const PortalExitCall* call) {
     Cpu guest = *cpu;
     guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
-    if (call->release && !portal.warp) {
+    if (call->release && portal.kind == PORTAL_PIPE) {
         float pos[3];
         if (player_position(other_player(pipe_rider), pos)) {
             portal_exit_offset(pos);
@@ -2422,12 +2611,16 @@ static void portal_play_exit(Cpu* cpu, const PortalExitCall* call) {
     msr_call_indirect(&guest, call->fn);
     if (trace_positions && call->fn == 0x2695B0u)
         msr_receipt("2P test: %s appears at the %s exit at %.2fs",
-                    player_name(other_player(pipe_rider)), portal.warp ? "warp box" : "pipe", sched_now_ns() / 1e9);
+                    player_name(other_player(pipe_rider)), portal_name(), sched_now_ns() / 1e9);
     if (call->release) portal_finish();
 }
 
 static void portal_frame(Cpu* cpu) {
     if (!portal_active()) return;
+    if (portal.kind == PORTAL_MYSTERY_BOX) {
+        portal_look_for_warp_partner(cpu);
+        return;
+    }
     if (portal.started) {
         portal_look_for_warp_partner(cpu);
         u64 now = sched_now_ns();
@@ -2442,14 +2635,14 @@ static void portal_frame(Cpu* cpu) {
     guest.r[0] = portal.entrance;
     guest.r[14] = 0;
     F_0027A154(&guest);
-    if (portal.warp) {
+    if (portal.kind == PORTAL_WARP_BOX) {
         u32 exit = rd32(portal.entrance + PORTAL_DESTINATION);
         guest.r[0] = exit;
         guest.r[14] = 0;
         F_0027A154(&guest);
         portal_state(&guest, exit, BOX_PREPARE_EXIT);
     }
-    portal_state(&guest, portal.entrance, portal.warp ? BOX_ENTER : PIPE_ENTER);
+    portal_state(&guest, portal.entrance, portal.kind == PORTAL_WARP_BOX ? BOX_ENTER : PIPE_ENTER);
 }
 
 int msr_coop_warp_show_entry(u32 entrance) {
@@ -2459,7 +2652,7 @@ int msr_coop_warp_show_entry(u32 entrance) {
 u32 msr_coop_portal_entry_done(Cpu* cpu, u32 done, u32 entrance) {
     if (!done || !portal_active() || portal.entrance != entrance || portal.departed) return done;
     u64 now = sched_now_ns();
-    const char* name = portal.warp ? "warp box" : "pipe";
+    const char* name = portal_name();
     Cpu guest = *cpu;
     guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
     guest.r[14] = 0;
@@ -2470,31 +2663,14 @@ u32 msr_coop_portal_entry_done(Cpu* cpu, u32 done, u32 entrance) {
                                          player_name(portal.entering_second ? other_player(pipe_rider) : pipe_rider),
                                          name, now / 1e9);
     }
-    if (!portal.first_inside) {
-        portal.first_inside = 1;
-        if (portal.wait_for_other && !portal.second && player_alive(cpu, other_player(pipe_rider))) {
-            portal.deadline = now + COOP_GRACE_NS;
-            if (trace_positions) msr_receipt("2P test: %s grace period started at %.2fs", name, now / 1e9);
-        }
-    }
-    if (!portal.second && portal.deadline) {
-        if (player_alive(cpu, other_player(pipe_rider))) {
-            if (now < portal.deadline) {
-                if (!portal.previewed && portal.deadline - now <= PORTAL_CUE_NS) portal_preview();
-                return 0;
-            }
-            portal_attach_other(cpu, 1);
-        } else if (portal.previewed) {
-            portal_cue.started = 0;
-        }
-    }
+    if (portal_wait_for_partner(cpu, now)) return 0;
     if (portal.second && !portal.entering_second) {
         portal.entering_second = 1;
         wr32(entrance + PORTAL_CONTROLLER, portal.second);
-        portal_state(&guest, entrance, portal.warp ? BOX_ENTER : PIPE_ENTER);
+        portal_state(&guest, entrance, portal.kind == PORTAL_WARP_BOX ? BOX_ENTER : PIPE_ENTER);
         return 0;
     }
-    if (!portal.warp && portal.second && pipe_rider == luigi) {
+    if (portal.kind == PORTAL_PIPE && portal.second && pipe_rider == luigi) {
         u32 first = portal.first;
         portal.first = portal.second;
         portal.second = first;
@@ -2521,7 +2697,7 @@ u32 msr_coop_portal_entry_done(Cpu* cpu, u32 done, u32 entrance) {
 }
 
 u32 msr_coop_warp_primary_position(u32 controller, u32 pos, u32 caller, u32 sp) {
-    if (caller != 0x34DBE8 || !portal_active() || !portal.warp || !portal.second ||
+    if (caller != 0x34DBE8 || !portal_active() || portal.kind != PORTAL_WARP_BOX || !portal.second ||
         controller != portal.first || pipe_rider != luigi) return pos;
     float shifted[3];
     memcpy(shifted, g_mem + pos, sizeof shifted);
@@ -2532,7 +2708,7 @@ u32 msr_coop_warp_primary_position(u32 controller, u32 pos, u32 caller, u32 sp) 
 }
 
 void msr_coop_portal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn) {
-    if (!portal_active() || !portal.departed) return;
+    if (!portal_active() || !portal.departed || portal.kind == PORTAL_MYSTERY_BOX) return;
     int release = caller == PIPE_RELEASE || caller == PIPE_SIDE_RELEASE || caller == BOX_RELEASE;
     if (controller != (release ? portal.entrance + PORTAL_CONTROLLER : portal.first)) return;
     if (!in_heap(portal.second)) {
@@ -2559,7 +2735,7 @@ void msr_coop_portal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 f
     PortalExitCall call = {.fn = fn, .arg = arg, .size = size, .release = release};
     if (size) {
         memcpy(call.value, g_mem + arg, size);
-        if (fn == 0x2698A4u && portal.warp && pipe_rider == mario) {
+        if (fn == 0x2698A4u && portal.kind == PORTAL_WARP_BOX && pipe_rider == mario) {
             float shifted[3];
             memcpy(shifted, call.value, sizeof shifted);
             portal_exit_offset(shifted);
@@ -2569,8 +2745,8 @@ void msr_coop_portal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 f
     u64 now = sched_now_ns();
     if (trace_positions && fn == 0x2695B0u)
         msr_receipt("2P test: %s appears at the %s exit at %.2fs", player_name(pipe_rider),
-                    portal.warp ? "warp box" : "pipe", now / 1e9);
-    if (portal.warp) {
+                    portal_name(), now / 1e9);
+    if (portal.kind == PORTAL_WARP_BOX) {
         portal_play_exit(cpu, &call);
     } else if (portal.queued < sizeof portal.exit_calls / sizeof portal.exit_calls[0]) {
         // Native pipe exit calls use temporary vectors. Replay their values after the lead player.
@@ -2694,7 +2870,7 @@ u32 msr_coop_rope_toucher(u32 player_one, u32 caller, u32 r7, u32 r4) {
 // the world map from 0x25B784 while his map model is built.
 #define P2_SLOTS 8
 #define P2_FILE_MAGIC "SM3DLP2F"
-enum { GAME_DATA_GET = 0x2913C4, COURSE_STATUS_GET = 0x25BB58, START_FORM_GET = 0x25B784, RECORD_SIZE = 0x60,
+enum { GAME_DATA_GET = 0x2913C4, COURSE_STATUS_GET = 0x25BB58, START_FORM_GET = 0x25B784,
        SELECTED_BROTHER_GET = 0x277CE4,
        GOAL_COURSES = 256, MARIO_CLEAR_KEY = 0x16B5BC, LUIGI_CLEAR_KEY = 0x16B5AC, SET_COURSE_FLAG = 0x25B824 };
 extern char msr_save_dir[512];
@@ -2773,9 +2949,22 @@ static int current_slot(Cpu* cpu) {
     return k < P2_SLOTS ? (int)k : -1;
 }
 
+static void recover_lives_on_clear(Cpu* cpu, u32 record) {
+    if (!msr_coop_has_players() || deaths_scene != COURSE_ID || !deaths_armed ||
+        record != active_save_record() || rd16(record + SAVE_LIVES) != 0) return;
+    int one_alive = player_alive(cpu, mario), two_alive = player_alive(cpu, luigi);
+    if (one_alive == two_alive) return;
+    map_recovery_slot = record_slot(cpu, record);
+    map_recovery_player = one_alive ? 1 : 0;
+    wr16(record + SAVE_LIVES, RECOVERY_LIVES);
+    msr_receipt("2P: %s cleared with no lives left; restored %d lives", player_name(one_alive ? mario : luigi),
+                RECOVERY_LIVES);
+}
+
 // The native save already tracks each brother's clear separately. Set both switches for a joint
 // clear, leaving the normal save, unlocks and score update to run once.
 u32 msr_coop_goal_credit(Cpu* cpu, u32 record, u32 course, u32 original_key) {
+    if (in_heap(record)) recover_lives_on_clear(cpu, record);
     u32 winner = goal_rider();
     if (!winner || !in_heap(record)) return original_key;
     int winner_luigi = actor_is_luigi(winner);
@@ -2875,6 +3064,8 @@ extern int msr_coop_brother_override;   // 0x277CE4's answer while set (below)
 static u32 map_one, map_two;
 static unsigned map_scene;
 static int map_busy;
+static u32 map_landing_model, map_landing_resume, map_action;
+static u64 map_landing_since;
 
 static u32 map_guest_call(Cpu* cpu, u32 fn, u32 self) {
     Cpu saved = *cpu;
@@ -2900,7 +3091,7 @@ static u32 map_guest_call(Cpu* cpu, u32 fn, u32 self) {
 u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the ring, r2 the holder
     // The directly loaded World 8 finale also has no preloaded holder for the extra brother.
     int castle_test = spawning && final_world == WORLD_8_FINAL_COURSE_LIST && !holder;
-    if ((!map_busy && !castle_test) || !in_heap(ring)) return holder;
+    if ((!map_busy && !castle_test && !(spawning && hint_spawn)) || !in_heap(ring)) return holder;
     u32 array = rd32(ring), capacity = rd32(ring + 4), start = rd32(ring + 8), count = rd32(ring + 12);
     if (!in_heap(array) || !count || !capacity || count > capacity) return holder;
     for (u32 k = 0; k < count; k++)
@@ -2911,7 +3102,7 @@ u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the 
     if (told != msr_scene_changes) {
         told = msr_scene_changes;
         msr_receipt("2P: player two's %s archives go into the scene's holder %08X (not %08X)",
-                    castle_test ? "final castle" : "map", last, holder);
+                    castle_test ? "final castle" : hint_spawn ? "Hint Room" : "map", last, holder);
     }
     return last;
 }
@@ -2934,6 +3125,8 @@ int msr_coop_map_init(Cpu* cpu, u32 obj) {   // 1: done here
     map_one = obj;
     map_two = two;
     map_scene = msr_scene_changes;
+    map_landing_model = map_landing_resume = map_action = 0;
+    if (map_recovery_slot != current_slot(cpu)) map_recovery_player = -1;
     if (final_world && !entered_course) final_map_ready = sched_now_ns();
     msr_receipt("2P: world map with both brothers (map players %08X %08X, models %08X %08X, power-up %d)",
                 obj, two, rd32(obj + 8), rd32(two + 8), form);
@@ -2953,10 +3146,45 @@ static int map_models(u32* one, u32* two) {
            in_heap(rd32(*one + 0x14)) && in_heap(rd32(*two + 0x14));
 }
 
+static u32 map_landing_call(Cpu* cpu, u32 fn, u32 model, u32 action) {
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    guest.r[0] = model;
+    guest.r[1] = action;
+    guest.r[2] = 0;
+    map_busy = 1;
+    msr_call_indirect(&guest, fn);
+    map_busy = 0;
+    return guest.r[0];
+}
+
+static void map_recovery_landing(Cpu* cpu, u32 one, u32 two) {
+    u64 now = sched_now_ns();
+    if (map_landing_model) {
+        if (now - map_landing_since < REVIVE_ARRIVAL_LIMIT_NS &&
+            !map_landing_call(cpu, 0x3307D0u, map_landing_model, 0)) return;
+        if (map_landing_resume) map_landing_call(cpu, START_ACTION, map_landing_model, map_landing_resume);
+        map_landing_model = 0;
+        return;
+    }
+    if (map_recovery_player < 0 || g_mem[one + 0x59]) return;
+    // The map's landing begins with the first visible frame of the brothers' models.
+    u32 model = map_recovery_player ? two : one;
+    int player = map_recovery_player;
+    map_recovery_player = map_recovery_slot = -1;
+    // Start the exact skeletal track used by the in-course P-Wing revival.
+    if (!map_landing_call(cpu, 0x24FD44u, model, PWING_LAND_ACTION)) return;
+    map_landing_model = model;
+    map_landing_since = now;
+    map_landing_resume = map_action ? map_action : 0x3B169Cu;   // Wait
+    msr_receipt("2P: player %d starts the P-Wing revival landing on the world map at %.2fs", player + 1, now / 1e9);
+}
+
 void msr_coop_model_control(Cpu* cpu, u32 model) {   // 0x133E60
-    (void)cpu;
     u32 one, two;
     if (map_busy || !map_models(&one, &two) || model != one) return;
+    map_recovery_landing(cpu, one, two);
     u32 a = rd32(one + 0x14), b = rd32(two + 0x14);
     float p[6];   // the position, then the rotation in degrees
     memcpy(p, g_mem + a + 4, sizeof p);
@@ -2978,19 +3206,14 @@ void msr_coop_map_run_rate(Cpu* cpu) {
     F_00243934(&guest);
 }
 
-void msr_coop_start_action(Cpu* cpu, u32 actor, u32 name) {   // 0x27F23C
+int msr_coop_start_action(Cpu* cpu, u32 actor, u32 name) {   // 0x27F23C
     u32 one, two;
-    if (map_busy || !map_models(&one, &two) || actor != one) return;
-    Cpu saved = *cpu;
-    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
-    cpu->r[14] = 0;
-    cpu->r[0] = two;
-    cpu->r[1] = name;
-    map_busy = 1;
-    msr_call_indirect(cpu, START_ACTION);
-    map_busy = 0;
-    *cpu = saved;
+    if (map_busy || !map_models(&one, &two) || actor != one) return 0;
+    map_action = name;
+    if (map_landing_model) map_landing_resume = name;
+    if (map_landing_model != two) map_landing_call(cpu, START_ACTION, two, name);
     if (trace_positions) msr_receipt("2P test: map action \"%.32s\" at %.2fs", name >= 0x100000u && name < 0x17fffe00u ? (const char*)(g_mem + name) : "?", sched_now_ns() / 1e9);
+    return map_landing_model == one;
 }
 
 // Course intros. A castle's or airship's start event plays a demo stage whose player is a model
@@ -3005,11 +3228,12 @@ void msr_coop_start_action(Cpu* cpu, u32 actor, u32 name) {   // 0x27F23C
 // beside the first player (castles) or behind him (airships). While a course's start intro plays
 // (a demo player whose first action is DemoCourseStart..., from its init to its appear call, slot
 // 1, as the course starts; at most INTRO_MAX_NS) the co-op camera leaves the demo's camera alone:
-// framing both players pulled the airship intro's camera into the ground. A course makes other
-// demo players as it loads (DemoGameOver) that wait unused.
+// framing both players pulled the airship intro's camera into the ground. The Game Over demo
+// also has its own pair, since it can coexist with a course intro.
 enum { DEMO_PLAYER_VT = 0x3CA050, DEMO_PLAYER_SIZE = 0x94, DEMO_INIT = 0x15A9D0, GAME_NEW = 0x2932A8 };
 #define DEMO_BESIDE 85.0f
 #define DEMO_BEHIND 130.0f
+#define GAME_OVER_BESIDE 120.0f
 int msr_coop_brother_override = -1;
 static int demo_kind, demo_busy;   // 1 a castle, 2 an airship
 #define INTRO_MAX_NS 30000000000ull
@@ -3063,21 +3287,29 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
     }
     int kind = demo_first_action(dp, "DemoCourseStartShip") ? 2 :
                demo_first_action(dp, "DemoCourseStartFortress") || demo_first_action(dp, "DemoCourseStartCastleBig") ? 1 : 0;
-    if (!kind) return 1;
-    demo_kind = kind;
-    demo_scene = msr_scene_changes;
+    int game_over = demo_first_action(dp, "DemoGameOver");
+    if (!kind && !game_over) return 1;
     u32 two = demo_guest_call(cpu, GAME_NEW, DEMO_PLAYER_SIZE, 0, 0);
     if (!in_heap(two)) return 1;
     memcpy(g_mem + two, fresh, DEMO_PLAYER_SIZE);
-    int form = p2_start_form(cpu);
+    int form = game_over ? -1 : p2_start_form(cpu);
     if (form >= 0) wr32(two + 0x80, (u32)form);   // the constructor's r1 (0x15ADEC), from 0x25B784
     msr_coop_brother_override = !guest_call0(cpu, SELECTED_BROTHER_GET);
     demo_guest_call(cpu, DEMO_INIT, two, 0, 0);
     msr_coop_brother_override = -1;
-    demo_one = dp;
-    demo_two = two;
-    msr_receipt("2P: %s intro with both brothers (demo players %08X %08X, models %08X %08X)",
-                kind == 2 ? "airship" : "castle", dp, two, rd32(dp + 0x3C), rd32(two + 0x3C));
+    if (game_over) {
+        game_over_one = dp;
+        game_over_two = two;
+        game_over_scene = msr_scene_changes;
+    } else {
+        demo_kind = kind;
+        demo_scene = msr_scene_changes;
+        demo_one = dp;
+        demo_two = two;
+    }
+    msr_receipt("2P: %s with both brothers (demo players %08X %08X, models %08X %08X)",
+                game_over ? "Game Over demo" : kind == 2 ? "airship intro" : "castle intro",
+                dp, two, rd32(dp + 0x3C), rd32(two + 0x3C));
     return 1;
 }
 
@@ -3087,19 +3319,22 @@ void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
         demo_active = 0;
         if (trace_positions) msr_receipt("2P test: demo player %08X appears at %.2fs", dp, sched_now_ns() / 1e9);
     }
-    if (!demo_two || dp != demo_one) return;
-    if (demo_scene != msr_scene_changes || rd32(demo_two) != DEMO_PLAYER_VT) { demo_two = 0; return; }
+    int game_over = game_over_two && dp == game_over_one && game_over_scene == msr_scene_changes;
+    u32 two = game_over ? game_over_two : demo_two;
+    if ((!game_over && (dp != demo_one || demo_scene != msr_scene_changes)) ||
+        !two || rd32(two) != DEMO_PLAYER_VT) return;
     if (fn == 0x15AD34u) {
         float m[12];
         memcpy(m, g_mem + dp + 0xC, sizeof m);
-        if (demo_kind == 1) {          // beside: along the first player's own x axis
-            m[3] += m[0] * DEMO_BESIDE; m[7] += m[4] * DEMO_BESIDE; m[11] += m[8] * DEMO_BESIDE;
+        if (game_over || demo_kind == 1) {   // beside: along the first player's own x axis
+            float beside = game_over ? GAME_OVER_BESIDE : DEMO_BESIDE;
+            m[3] += m[0] * beside; m[7] += m[4] * beside; m[11] += m[8] * beside;
         } else {                       // behind: back along his z axis (the way he faces)
             m[3] -= m[2] * DEMO_BEHIND; m[7] -= m[6] * DEMO_BEHIND; m[11] -= m[10] * DEMO_BEHIND;
         }
-        memcpy(g_mem + demo_two + 0xC, m, sizeof m);
+        memcpy(g_mem + two + 0xC, m, sizeof m);
     }
-    demo_guest_call(cpu, fn, demo_two, 0, 0);
+    demo_guest_call(cpu, fn, two, 0, 0);
 }
 
 void msr_coop_item_collector(u32 sender) {   // 0: the question answered
@@ -3452,6 +3687,7 @@ void msr_coop_death_area(u32 inside, u32 pos, u32 caller) {
 void msr_coop_create(Cpu* cpu, u32 primary, u32 scene, u32 heap, u32 spawn, u32 config) {
     if (!test_enabled() || spawning || !in_heap(primary) || rd32(primary) != PLAYER_VTABLE) return;
     map_one = map_two = 0;
+    map_recovery_player = map_recovery_slot = -1;
     if (primary == mario && player_scene == COURSE_ID) {
         // The course made again (a restart after a miss): Luigi's old actor is gone with it.
         course_runs = (course_runs + 1) & 63u;
@@ -3491,7 +3727,7 @@ void msr_coop_create(Cpu* cpu, u32 primary, u32 scene, u32 heap, u32 spawn, u32 
             cpu->r[0] = secondary;
             cpu->r[1] = spawn;
             cpu->r[2] = cfg;
-            F_00131AB4(cpu);
+            player_two_step(cpu, 0x131AB4u);
             luigi = secondary;
             u32 manager = rd32(SCENE_MANAGER);
             if (in_heap(manager)) wr32(manager + 0x5c, primary);
@@ -3507,6 +3743,13 @@ void msr_coop_create(Cpu* cpu, u32 primary, u32 scene, u32 heap, u32 spawn, u32 
     if (!luigi) msr_receipt("2P test: the course could not allocate Luigi");
     *cpu = initial;
     spawning = 0;
+}
+
+void msr_coop_hint_create(Cpu* cpu, u32 primary, u32 room, u32 spawn, u32 config) {
+    if (!test_enabled()) return;
+    hint_spawn = 1;
+    msr_coop_create(cpu, primary, rd32(primary + 0x84), room, spawn, config);
+    hint_spawn = 0;
 }
 
 void msr_coop_poll_input(void) {

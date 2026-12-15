@@ -218,7 +218,82 @@ static void shade(u32 index, PicaVertex* out) {
     pica_map_outputs(o, out);
 }
 
-static void assemble_and_draw(const PicaVertex* v, unsigned n) {
+#if defined(_WIN32) || defined(__SWITCH__)
+static int spotlight_draw(const u32* r, unsigned n, float offset[2]) {
+    if (n < 4 || n > 6 || (r[0x80] & 7) != 1 || (r[0x82] & 0x07FF07FFu) != ((128u << 16) | 128u) ||
+        (r[0x8E] & 15) != 11)
+        return 0;
+    int msr_coop_spotlight_offset(float*, float*);
+    if (!msr_coop_spotlight_offset(offset, offset + 1)) return 0;
+    const u8* mask = pica_ptr(r[0x85] << 3);
+    if (!mask) return 0;
+    // The USA Rev 1 GameSpotlight layout uses one tiled 128x128 A4 mask.
+    u64 hash = 1469598103934665603ull ^ ((128ull << 40) | (128ull << 20) | 11ull);
+    for (unsigned k = 0; k < 8192; k++) hash = (hash ^ mask[k]) * 1099511628211ull;
+    return hash == 0x5882F3258D1E886Bull;
+}
+
+static float spotlight_span(const PicaVertex* v, unsigned n, int axis) {
+    for (unsigned i = 1; i < n; i++) {
+        float uv = v[i].uv0[axis] - v[0].uv0[axis];
+        if (fabsf(uv) < 0.5f || fabsf(v[i].uv0[!axis] - v[0].uv0[!axis]) > 0.001f) continue;
+        float x = (v[i].pos.x / v[i].pos.w - v[0].pos.x / v[0].pos.w) * pica_f24(g_pica.reg[0x41]);
+        float y = (v[i].pos.y / v[i].pos.w - v[0].pos.y / v[0].pos.w) * pica_f24(g_pica.reg[0x43]);
+        return sqrtf(x * x + y * y) / fabsf(uv);
+    }
+    return 0.0f;
+}
+
+// Split the quad at the line equidistant from both players. Each side samples the original mask
+// centered on its nearer player. This keeps the game's edge and fade without blending darkness twice.
+static void draw_spotlight(const PicaVertex* v, unsigned n, const float offset[2]) {
+    float width = spotlight_span(v, n, 0), height = spotlight_span(v, n, 1);
+    if (!(width > 0.0f && height > 0.0f) || n > 6) {
+        pica_draw_triangles(v, n);
+        return;
+    }
+    float u = offset[0] / width, t = offset[1] / height;
+    PicaVertex triangles[24];
+    unsigned count = 0;
+    for (unsigned i = 0; i < n; i += 3) {
+        float d[3];
+        for (int j = 0; j < 3; j++)
+            d[j] = (v[i + j].uv0[0] - 0.5f - 0.5f * u) * width * offset[0] +
+                   (v[i + j].uv0[1] - 0.5f - 0.5f * t) * height * offset[1];
+        for (int side = 0; side < 2; side++) {
+            PicaVertex poly[4];
+            unsigned corners = 0;
+            for (int j = 0, prev = 2; j < 3; prev = j++) {
+                const PicaVertex* a = &v[i + prev], *b = &v[i + j];
+                int inside = side ? d[j] >= 0.0f : d[j] <= 0.0f;
+                int inside_prev = side ? d[prev] >= 0.0f : d[prev] <= 0.0f;
+                if (inside != inside_prev) {
+                    float f = d[prev] / (d[prev] - d[j]);
+                    PicaVertex cut = *a;
+                    cut.pos.x += (b->pos.x - a->pos.x) * f;
+                    cut.pos.y += (b->pos.y - a->pos.y) * f;
+                    cut.uv0[0] += (b->uv0[0] - a->uv0[0]) * f;
+                    cut.uv0[1] += (b->uv0[1] - a->uv0[1]) * f;
+                    poly[corners++] = cut;
+                }
+                if (inside) poly[corners++] = *b;
+            }
+            if (side) for (unsigned j = 0; j < corners; j++) {
+                poly[j].uv0[0] -= u;
+                poly[j].uv0[1] -= t;
+            }
+            for (unsigned j = 1; j + 1 < corners; j++) {
+                triangles[count++] = poly[0];
+                triangles[count++] = poly[j];
+                triangles[count++] = poly[j + 1];
+            }
+        }
+    }
+    pica_draw_triangles(triangles, count);
+}
+#endif
+
+static void assemble_and_draw(const PicaVertex* v, unsigned n, const float* spotlight) {
     u32 mode = (g_pica.reg[0x25E] >> 8) & 3;
     unsigned t = 0;
     if (mode == 0 || mode == 3) {          // triangle list (3: geometry shader primitives)
@@ -235,7 +310,16 @@ static void assemble_and_draw(const PicaVertex* v, unsigned n) {
             g_tris[t++] = v[0]; g_tris[t++] = v[i]; g_tris[t++] = v[i + 1];
         }
     }
-    if (t) pica_draw_triangles(g_tris, t);
+    if (!t) return;
+#if defined(_WIN32) || defined(__SWITCH__)
+    if (spotlight) {
+        draw_spotlight(g_tris, t, spotlight);
+        return;
+    }
+#else
+    (void)spotlight;
+#endif
+    pica_draw_triangles(g_tris, t);
 }
 
 // MSR_VFETCH_CHECK: compares the renderer-side vertex fetch (pica_vertex_layout + pica_fetch_attr)
@@ -926,7 +1010,12 @@ static void draw_inner(int indexed) {
     if (pica_vtime) vtime_draw(indexed);
     if (g_vfc < 0) g_vfc = getenv("MSR_VFETCH_CHECK") ? 1 : 0;
     if (g_vfc) vfetch_check(indexed);
-    if (pica_draw_hook) { MSR_PERF_BEGIN(PERF_HOOK); int dn = pica_draw_hook(indexed); MSR_PERF_END(PERF_HOOK); if (dn) { g_pica.vertices += n; if (indexed) g_pica.draws_indexed++; return; } }
+    const float* spotlight = NULL;
+#if defined(_WIN32) || defined(__SWITCH__)
+    float offset[2];
+    if (spotlight_draw(r, n, offset)) spotlight = offset;
+#endif
+    if (!spotlight && pica_draw_hook) { MSR_PERF_BEGIN(PERF_HOOK); int dn = pica_draw_hook(indexed); MSR_PERF_END(PERF_HOOK); if (dn) { g_pica.vertices += n; if (indexed) g_pica.draws_indexed++; return; } }
     if (indexed) g_pica.draws_indexed++;
     g_pica.vertices += n;
     if ((r[0x229] & 3) == 2) g_pica.gs_draws++;
@@ -1011,7 +1100,7 @@ static void draw_inner(int indexed) {
                 g_verts[0].pos.x, g_verts[0].pos.y, g_verts[0].pos.z, g_verts[0].pos.w,
                 g_verts[0].color.x, g_verts[0].color.y, g_verts[0].color.z, g_verts[0].color.w, g_verts[0].uv0[0], g_verts[0].uv0[1]);
     }
-    assemble_and_draw(g_verts, n);
+    assemble_and_draw(g_verts, n, spotlight);
 }
 
 // Immediate mode: attributes written through GPUREG_FIXEDATTRIB_DATA with index 0xF.
@@ -1080,7 +1169,7 @@ static void flush_immediate(void) {
                 g_verts[0].pos.x, g_verts[0].pos.y, g_verts[0].pos.z, g_verts[0].pos.w, g_verts[1].pos.x, g_verts[1].pos.y, g_verts[2].pos.x, g_verts[2].pos.y, g_verts[3].pos.x, g_verts[3].pos.y,
                 g_verts[0].color.x, g_verts[0].color.y, g_verts[0].color.z, g_verts[0].color.w); } }
     if (!run_) { g_imm_n = 0; return; }
-    if (!imm_as_arrays()) assemble_and_draw(g_verts, g_imm_n);
+    if (!imm_as_arrays()) assemble_and_draw(g_verts, g_imm_n, NULL);
     eye_draw_done();
     g_imm_n = 0;
 }

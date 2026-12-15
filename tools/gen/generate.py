@@ -203,6 +203,8 @@ PRE_PATCHES = {
     # r8 is the course allocator and sp+0x38 / sp+0x5c hold the player spawn and resource parameters.
     0x12355C: ('nop', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_create(Cpu*, u32, u32, u32, u32, u32);',
                          '  SYNC_OUT; msr_coop_create(c, r4, rd32(r4 + 0x84u), r8, r13 + 0x38u, r13 + 0x5cu); }', '#endif']),
+    0x17F3B4: ('nop', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_hint_create(Cpu*, u32, u32, u32, u32);',
+                         '  SYNC_OUT; msr_coop_hint_create(c, r5, r4, r13 + 0x78u, r13 + 0xa0u); }', '#endif']),
     0x270B00: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_spawn_position(u32, u32); msr_coop_spawn_position(r13, r4); }', '#endif']),
     # Use the native suspended update for both players until the course intro releases them.
     0x132A68: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_entrance_hold(Cpu*, u32, u32);',
@@ -217,8 +219,11 @@ PRE_PATCHES = {
     0x13381C: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_player_stick(Cpu*, u32, u32*, u32*); SYNC_OUT; msr_coop_player_stick(c, r4, &r0, &r1); }', '#endif']),
     # The CTR pad is updated once per game input frame. Its public action queries read
     # pressed at +0 and held at +0x10C. Route those queries to pad two in its player's callbacks.
-    0x1326FC: ('push', ['#ifdef __SWITCH__',
-                       '{ extern int msr_coop_switch_player_movement(Cpu*, u32); SYNC_OUT; if (msr_coop_switch_player_movement(c, r0)) return; }', '#endif']),
+    0x1326FC: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_player_movement(Cpu*, u32); SYNC_OUT; if (msr_coop_player_movement(c, r0)) return; }', '#endif']),
+    0x26E1D4: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern u32 msr_coop_player_two_physics(Cpu*); u32 params = msr_coop_player_two_physics(c);',
+                       '  if (params) { r0 = params; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     0x2D9674: ('ldr', ['#ifdef __SWITCH__',
                        '{ extern void msr_coop_switch_latch_buttons(u32); msr_coop_switch_latch_buttons(r4); }', '#endif']),
     0x24CA8C: ('ands', ['#ifdef __SWITCH__',
@@ -299,10 +304,20 @@ PRE_PATCHES = {
        for address in (0x3454A0, 0x3191C4)},
     0x31906C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_warp_show_entry(u32);',
                        '  if (msr_coop_warp_show_entry(r4)) goto L_00319070; }', '#endif']),
-    # Keep WarpPorter's native rider and mirror its travel and release for their partner.
+    # WarpPorter has its own entry, wipe, and ten-second room countdown.
     0x127C7C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                       '{ extern int msr_coop_mystery_has_rider(u32, u32, u32);',
-                       '  if (msr_coop_mystery_has_rider(r0, r1, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+                       '{ extern int msr_coop_mystery_contact(Cpu*, u32, u32, u32, u32); SYNC_OUT;',
+                       '  int accepted = msr_coop_mystery_contact(c, r0, r1, r2, r3);',
+                       '  if (accepted >= 0) { c->r[0] = accepted; c->pc = r14; return; } }', '#endif']),
+    0x127CE0: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_mystery_begin(Cpu*, u32, u32, u32); SYNC_OUT;',
+                       '  msr_coop_mystery_begin(c, r4, r6, r7); }', '#endif']),
+    0x354B0C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_mystery_delay_wipe(u32);',
+                       '  if (msr_coop_mystery_delay_wipe(r4)) goto L_00354B10; }', '#endif']),
+    0x354B18: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern u32 msr_coop_mystery_entry_done(Cpu*, u32, u32); SYNC_OUT;',
+                       '  r0 = msr_coop_mystery_entry_done(c, r0, r4); }', '#endif']),
     **{address: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
                         '{ extern void msr_coop_mystery_move(Cpu*, u32, u32, u32, int); SYNC_OUT;',
                         f'  msr_coop_mystery_move(c, r4, r0, r1, {entering}); }}', '#endif'])
@@ -340,6 +355,8 @@ PRE_PATCHES = {
     # (r0 the item), which tells which items those are.
     0x186D68: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_appear(u32); msr_coop_item_appear(r0); }', '#endif']),
     0x146B68: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_part(u32, u32); msr_coop_item_part(r0, r1); }', '#endif']),
+    0x11C138: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_assist_capacity(Cpu*, u32, u32); SYNC_OUT;',
+                      '  r7 = msr_coop_assist_capacity(c, r6, r7); }', '#endif']),
     0x2805B0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_spawned(u32); msr_coop_item_spawned(r0); }', '#endif']),
     # 2P: a tightrope has one rider and one sensor position. Make a second native Rope in the
     # factory allocation, initialize it from the same stage entry, and hide it and skip its posts.
@@ -408,10 +425,11 @@ PRE_PATCHES = {
     0x188DA8: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_map_init(Cpu*, u32); SYNC_OUT; if (msr_coop_map_init(c, r0)) { c->pc = r14; return; } }', '#endif']),
     0x25B784: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_start_form(void); int f_ = msr_coop_start_form(); if (f_ >= 0) { r0 = (u32)f_; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     0x133E60: ('ldrb', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_model_control(Cpu*, u32); SYNC_OUT; msr_coop_model_control(c, r0); }', '#endif']),
+    0x2173A4: ('vstr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_spotlight(Cpu*, u32); SYNC_OUT; msr_coop_spotlight(c, r13); }', '#endif']),
     # CourseSelectPlayer's RunCourseSelect update sets the skeletal animation rate in s0.
     0x212CE0: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
                        '{ extern void msr_coop_map_run_rate(Cpu*); SYNC_OUT; msr_coop_map_run_rate(c); }', '#endif']),
-    0x27F23C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_start_action(Cpu*, u32, u32); SYNC_OUT; msr_coop_start_action(c, r0, r1); }', '#endif']),
+    0x27F23C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_start_action(Cpu*, u32, u32); SYNC_OUT; if (msr_coop_start_action(c, r0, r1)) { c->pc = r14; return; } }', '#endif']),
     # Peach's animation sound cues already have Mario and Luigi recordings in the audio archive.
     # Choose between the paired IDs when the game builds the request, before the audio thread.
     0x1C25E4: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_peach_voice(Cpu*, u32);',
@@ -451,10 +469,10 @@ PRE_PATCHES = {
                       '{ extern u32 msr_coop_cosmic_position(u32, u32); r0 = msr_coop_cosmic_position(r4, r0); }', '#endif']),
     0x12C8D4: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)',
                       '{ extern u32 msr_coop_cosmic_history(u32, u32); r0 = msr_coop_cosmic_history(r4, r0); }', '#endif']),
-    0x27267C: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                      '{ extern void msr_coop_cosmic_note_model(u32); msr_coop_cosmic_note_model(r0); }', '#endif']),
-    0x1E8404: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                       '{ extern void msr_coop_cosmic_model(u32, u32); msr_coop_cosmic_model(r4, r0); }', '#endif']),
+    0x129470: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_cosmic_note_model(u32); msr_coop_cosmic_note_model(r0); }', '#endif']),
+    0x1E83C0: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_cosmic_model(u32, u32); msr_coop_cosmic_model(r4, r7); }', '#endif']),
     0x12C3C0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
                        '{ extern int msr_coop_cosmic_reject(u32, u32); if (msr_coop_cosmic_reject(r0, r2)) { SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     0x189168: ('pop', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_player_one(Cpu*, u32, u32); r0 = msr_coop_player_one(c, r0, r13); }', '#endif']),
