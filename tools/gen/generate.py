@@ -199,6 +199,9 @@ PRE_PATCHES = {
                        '  if (msr_coop_final_castle_active()) goto L_00123DC8; }', '#endif']),
     0x123E80: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_final_castle_postfight(void);',
                        '  msr_coop_final_castle_postfight(); }', '#endif']),
+    # The World 8 test enters the final castle through a World 1 course slot.
+    0x257378: ('push', ['#ifdef _WIN32', '{ extern int msr_coop_final_test_ending(u32, u32);',
+                       '  if (msr_coop_final_test_ending(r0, r14)) { r0 = 1; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     # 2P debug build: after the normal course creates and registers its player. r4 is the actor,
     # r8 is the course allocator and sp+0x38 / sp+0x5c hold the player spawn and resource parameters.
     0x12355C: ('nop', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_create(Cpu*, u32, u32, u32, u32, u32);',
@@ -414,6 +417,10 @@ PRE_PATCHES = {
     0x317E00: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_goal_frame(Cpu*, u32); SYNC_OUT; msr_coop_goal_frame(c, r0); }', '#endif']),
     0x317ECC: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_goal_probe_position(u32, u32); r0 = msr_coop_goal_probe_position(r0, r4); }', '#endif']),
     0x317EE4: ('vldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_goal_probe_position(u32, u32); r0 = msr_coop_goal_probe_position(r0, r4); }', '#endif']),
+    0x317054: ('vsub.f32', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern float msr_coop_goal_flag_height(u32, float);',
+                           '  set_sf(c, 0, msr_coop_goal_flag_height(r4, sf(c, 0))); }', '#endif']),
+    0x34D60C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_goal_top_controller(u32, u32);',
+                        '  r0 = msr_coop_goal_top_controller(r4, r0); }', '#endif']),
     # The pole's flag emblem and the character-clear switches are independent of the save's lead.
     **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_goal_flag_color(u32, u32); r0 = msr_coop_goal_flag_color(r0, r4); }', '#endif'])
        for address in (0x31FA8C, 0x31FD20)},
@@ -423,6 +430,9 @@ PRE_PATCHES = {
                          '  u32 flag = msr_coop_goal_map_flag(c, r4, (int)r5); if (flag) { r0 = flag; goto L_0025B0D0; } }', '#endif'])
        for address in (0x25B0CC, 0x25B0D4, 0x25B0E4, 0x25B0EC)},
     # Mirror the goal sequence's rider-only animation and facing calls for the other controller.
+    0x31744C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_goal_mirror(Cpu*, u32, u32, u32, u32); SYNC_OUT;',
+                       '  msr_coop_goal_mirror(c, r0, r1, 0x317450u, 0x273098u); }', '#endif']),
     **{address: (op, ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_goal_mirror(Cpu*, u32, u32, u32, u32);',
                        '  extern void msr_coop_portal_mirror(Cpu*, u32, u32, u32, u32); SYNC_OUT;',
                        f'  msr_coop_goal_mirror(c, r0, r1, r14, 0x{address:X}u);',
@@ -436,6 +446,16 @@ PRE_PATCHES = {
     0x15AD34: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15AD34u); }', '#endif']),
     0x15A86C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15A86Cu); }', '#endif']),
     0x15AD00: ('ldrb', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15AD00u); }', '#endif']),
+    0x15ABF4: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_credits_animation_table(u32, u32);',
+                       '  r5 = msr_coop_credits_animation_table(r4, r5); }', '#endif']),
+    0x140C10: ('add', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_credits_frame(Cpu*, u32); SYNC_OUT;',
+                        '  msr_coop_credits_frame(c, r4); }', '#endif']),
+    0x361A38: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_credits_transform(Cpu*, u32, u32);',
+                        '  SYNC_OUT; msr_coop_credits_transform(c, r0, r1); }', '#endif']),
+    0x361A10: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_credits_sprint(Cpu*, u32);',
+                         '  SYNC_OUT; msr_coop_credits_sprint(c, r4); }', '#endif']),
+    0x140B64: ('str', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_credits_depart(u32);',
+                        '  msr_coop_credits_depart(r0); }', '#endif']),
     0x277CE4: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_brother_override; if (msr_coop_brother_override >= 0) { r0 = (u32)msr_coop_brother_override; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
     # Allow the map's character button in co-op without changing the native unlock flag.
     **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',

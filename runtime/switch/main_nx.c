@@ -1254,12 +1254,13 @@ enum { COOP_STICK_CENTER = (156u << 21) | (156u << 12) };
 static atomic_uint g_coop_pad = COOP_STICK_CENTER;
 extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
 int msr_coop_has_players(void);
+int msr_coop_credits_steering(void);
 void msr_coop_set_revive_a(unsigned held);
 void msr_coop_switch_set_buttons(u32 buttons);
 
 // Called on the game thread with the latest player-two sample from the Switch input loop.
 void msr_nx_update_coop_input(u32 primary, int picker_owns_input) {
-    int playing = !picker_owns_input && msr_coop_has_players();
+    int playing = !picker_owns_input && (msr_coop_has_players() || msr_coop_credits_steering());
     u32 sample = playing ? atomic_load_explicit(&g_coop_pad, memory_order_relaxed) : COOP_STICK_CENTER;
     u32 actions = sample & 0xFFFu;
     msr_luigi_circle_x = (int)((sample >> 12) & 0x1FFu) - 156;

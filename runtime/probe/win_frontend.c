@@ -29,6 +29,7 @@ int msr_coop_boot_pending(void);
 void msr_coop_top_frame(const u32* bgrx, int screen);
 void msr_coop_set_revive_a(unsigned held);
 int msr_coop_has_players(void);
+int msr_coop_credits_steering(void);
 void msr_coop_note_world_map(const u32* pixels);
 
 enum { LCD_HEIGHT = 240, TOP_WIDTH = 400, BOTTOM_WIDTH = 320 };
@@ -306,7 +307,8 @@ static void poll_input(void) {
         return;
     }
 
-    int coop = msr_coop_has_players();
+    int credits_steering = msr_coop_credits_steering();
+    int coop = msr_coop_has_players() || credits_steering;
     XINPUT_STATE pads[2] = {0};
     unsigned connected = 0;
     for (DWORD i = 0; i < XUSER_MAX_COUNT && connected < (coop ? 2u : 1u); i++) {
@@ -333,6 +335,14 @@ static void poll_input(void) {
         int length = x && y ? 110 : 156;
         msr_luigi_circle_x = (s16)(x * length);
         msr_luigi_circle_y = (s16)(y * length);
+        if (credits_steering && !x && !y) {
+            x = pads[1].Gamepad.sThumbLX;
+            y = pads[1].Gamepad.sThumbLY;
+            if ((s64)x * x + (s64)y * y > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE * XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) {
+                msr_luigi_circle_x = (s16)(x * 156 / 32768);
+                msr_luigi_circle_y = (s16)(y * 156 / 32768);
+            }
+        }
     }
 
     int x = key_down('D') - key_down('A'), y = key_down('W') - key_down('S');

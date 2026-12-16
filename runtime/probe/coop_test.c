@@ -50,6 +50,7 @@ static unsigned player_scene;
 static unsigned house_course;
 extern int msr_draw_this_frame;
 static u32 demo_one, demo_two;
+static int credits_loading;
 static u32 game_over_one, game_over_two;
 static unsigned game_over_scene;
 static unsigned demo_scene;
@@ -2064,22 +2065,27 @@ u32 msr_coop_brick_is_small(u32 original, u32 sender) {
 enum { GOAL_RIDER = 0x68, GOAL_VELOCITY = 0x84, GOAL_CAUGHT = 0xB8, GOAL_SENDER = 0xF0,
        GOAL_START_STATE = 0x3F16AC, GOAL_HOLD_ACTION = 0x3B7260, GOAL_JUMP_PLACEMENT_RETURN = 0x317620,
        GOAL_FLAG_ACTOR = 0xC8, GOAL_TYPE = 0x64, GOAL_TYPE_LAST = 2,
+       GOAL_TOP_PLACEMENT_RETURN = 0x317194, GOAL_TOP_ACTION = 0x317308,
+       GOAL_SLIDE_ACTION_RETURN = 0x3169F4,
        GOAL_JUMP_ACTION = 0x317664, GOAL_LAST_JUMP_RETURN = 0x3173E8,
        GOAL_LAND_ACTION = 0x317684, GOAL_LAST_LAND_RETURN = 0x317614,
        GOAL_POSE_ACTION = 0x3B72C4, GOAL_LAST_POSE_RETURN = 0x3177E4, GAME_STRING_VT = 0x3D9C3C };
 #define COOP_GRACE_NS 5000000000ull
 #define LAST_GOAL_JUMP_DELAY_NS 10000000000ull
 #define GOAL_HEIGHT_TIE_EPSILON 0.05f
+enum { GOAL_NO_TOP, GOAL_AT_TOP, GOAL_SLIDING_FROM_TOP };
 typedef struct {
     u64 due;
-    u32 fn, arg[3];
+    u32 fn, arg[4];
 } GoalRiderCall;
 static struct {
     unsigned course, ending_scene;
+    u32 ending_course;
     u32 pole, first, first_sensor, first_controller, second_controller;
+    u32 flag_winner;
     u64 deadline;
-    int started, jumping, ending_names_luigi;
-    float base[3], hold[3], velocity[3], height_offset, screen_right[2], side[2];
+    int started, jumping, ending_names_luigi, top_phase;
+    float base[3], hold[3], velocity[3], flag_height, height_offset, top_height, screen_right[2], side[2];
     // The native jump and landing are fewer than 60 updates, with up to two
     // transforms per update. Keep the guest stack arguments by value.
     GoalRiderCall dismount[192];
@@ -2096,6 +2102,26 @@ static int goal_in_progress(void) {
 
 static u32 goal_rider(void) {
     return goal.started && goal_in_progress() ? goal.first : 0;
+}
+
+int msr_coop_final_test_ending(u32 course, u32 caller) {
+    if (final_world != WORLD_8_FINAL_COURSE_LIST || !course) return 0;
+    switch (caller) {
+    case 0x183428:  // Course clear chooses its next scene.
+        if (!goal_rider() || goal.ending_scene != msr_scene_changes) return 0;
+        // The launcher loads the final castle through World 1-1.
+        goal.ending_course = course;
+        msr_receipt("2P test: World 8 flagpole clear starts the native ending");
+        return 1;
+    case 0x18B178:  // Ending initialization chooses the credits or the letter.
+        return course == goal.ending_course;
+    case 0x3692F0:  // Save the ending after the credits finish.
+        if (course != goal.ending_course) return 0;
+        goal.ending_course = 0;
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 static int actor_is_luigi(u32 actor) {
@@ -2131,8 +2157,14 @@ u32 msr_coop_peach_voice(Cpu* cpu, u32 sound) {
 }
 
 u32 msr_coop_goal_flag_color(u32 game_luigi, u32 flag) {
-    u32 winner = goal_rider();
+    u32 winner = goal_rider() ? goal.flag_winner : 0;
     return winner && flag == rd32(goal.pole + GOAL_FLAG_ACTOR) ? (u32)actor_is_luigi(winner) : game_luigi;
+}
+
+float msr_coop_goal_flag_height(u32 pole, float height) {
+    if (!goal_rider() || goal.pole != pole || goal.first == goal.flag_winner ||
+        rd32(pole + GOAL_TYPE) != GOAL_TYPE_LAST) return height;
+    return goal.flag_height;
 }
 
 static void goal_camera_frame(u32 cam) {
@@ -2187,6 +2219,9 @@ static void play_goal_rider_call(Cpu* cpu, const GoalRiderCall* call) {
     guest.r[14] = 0;
     memcpy(g_mem + guest.r[1], call->arg, sizeof call->arg);
     msr_call_indirect(&guest, call->fn);
+    if (trace_positions && call->fn == 0x273098u)
+        msr_receipt("2P test: %s receives the native goal jump direction at %.2fs",
+            player_name(other_player(goal.first)), sched_now_ns() / 1e9);
     if (trace_positions && call->fn == 0x27303Cu && goal.recorded)
         msr_receipt("2P test: %s plays %s at the final goal at %.2fs",
             player_name(other_player(goal.first)), (const char*)g_mem + call->arg[1], sched_now_ns() / 1e9);
@@ -2220,25 +2255,33 @@ int msr_coop_goal_touch(Cpu* cpu, u32 pole, u32 sender, u32 receiver) {
         goal.first = actor;
         goal.first_sensor = sender;
         goal.first_controller = controller;
+        goal.flag_winner = actor;
+        goal.flag_height = pos[1];
         if (player_alive(cpu, other_player(actor))) goal.deadline = sched_now_ns() + COOP_GRACE_NS;
         memcpy(goal.base, base, sizeof base);
         memcpy(goal.hold, pos, sizeof pos);
     } else {
+        float gap = pos[1] - goal.hold[1];
+        int higher = gap > GOAL_HEIGHT_TIE_EPSILON;
+        if (higher) {
+            goal.flag_winner = actor;
+            goal.flag_height = pos[1];
+        }
+        // Mario takes the rescue jump in a joint finale. Flag credit still follows the higher grab.
+        int takes_lead = rd32(pole + GOAL_TYPE) == GOAL_TYPE_LAST ? !actor_is_luigi(actor) : higher;
         goal.second_controller = controller;
-        goal.height_offset = pos[1] - goal.hold[1];
-        if (fabsf(goal.height_offset) < 90.0f)
-            goal.height_offset = goal.height_offset < 0.0f || goal.hold[1] >= base[1] + 570.0f ? -90.0f : 90.0f;
-        if (pos[1] > goal.hold[1] + GOAL_HEIGHT_TIE_EPSILON) {
-            // The higher grab drives the native height, score and flag. On a tie the first keeps it.
+        if (takes_lead) {
             goal.second_controller = goal.first_controller;
             goal.first = actor;
             goal.first_sensor = sender;
             goal.first_controller = controller;
-            goal.height_offset = -fmaxf(goal.height_offset, 90.0f);
             memcpy(goal.hold, pos, sizeof pos);
-        } else {
-            pos[1] = goal.hold[1] + goal.height_offset;
+            gap = -gap;
         }
+        if (fabsf(gap) < 90.0f)
+            gap = gap < 0.0f || goal.hold[1] >= base[1] + 570.0f ? -90.0f : 90.0f;
+        goal.height_offset = gap;
+        if (!takes_lead) pos[1] = goal.hold[1] + goal.height_offset;
     }
     if (actor == goal.first) {
         u32 data = rd32(actor + 0x74);
@@ -2285,8 +2328,33 @@ void msr_coop_goal_frame(Cpu* cpu, u32 pole) {
     guest.r[1] = GOAL_START_STATE;
     guest.r[14] = 0;
     F_00280608(&guest);
-    if (trace_positions) msr_receipt("2P test: %s goal sequence at %.2fs (%s's flag)",
-                                     goal.second_controller ? "joint" : "solo", now / 1e9, player_name(goal.first));
+    if (trace_positions) msr_receipt("2P test: %s goal sequence at %.2fs (%s leads, %s's flag at height %.2f)",
+                                     goal.second_controller ? "joint" : "solo", now / 1e9,
+                                     player_name(goal.first), player_name(goal.flag_winner), goal.flag_height - goal.base[1]);
+}
+
+static void goal_top_positions(u32 native_position, float other[3]) {
+    float lead[3];
+    memcpy(lead, other, sizeof lead);
+    int lead_at_top = goal.flag_winner == goal.first;
+    float* lower = lead_at_top ? other : lead;
+    // The pole supplies a single trajectory from its top. Keep the lower
+    // rider at their own grab point, then apply only the downward travel.
+    float lower_height = goal.hold[1] + (lead_at_top ? goal.height_offset : 0.0f);
+    if (goal.top_phase == GOAL_AT_TOP) {
+        lower[0] = goal.base[0];
+        lower[2] = goal.base[2];
+    } else {
+        lower_height += fminf(0.0f, other[1] - goal.top_height);
+    }
+    lower[1] = fmaxf(goal.base[1] + 90.0f, lower_height);
+    if (!lead_at_top) memcpy(g_mem + native_position, lead, sizeof lead);
+}
+
+u32 msr_coop_goal_top_controller(u32 pole, u32 native_controller) {
+    if (goal_rider() && goal.pole == pole && goal.top_phase == GOAL_AT_TOP && goal.flag_winner != goal.first)
+        return goal.second_controller;
+    return native_controller;
 }
 
 void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn) {
@@ -2298,6 +2366,10 @@ void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn)
         if (caller == GOAL_JUMP_PLACEMENT_RETURN) goal.jumping = 1;
         float pos[3];
         memcpy(pos, g_mem + arg, sizeof pos);
+        if (caller == GOAL_TOP_PLACEMENT_RETURN) {
+            goal.top_phase = GOAL_AT_TOP;
+            goal.top_height = pos[1];
+        }
         if (goal.jumping) {
             float dx = pos[0] - goal.base[0], dz = pos[2] - goal.base[2];
             float distance = sqrtf(dx * dx + dz * dz);
@@ -2314,16 +2386,28 @@ void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn)
             float blend = fminf(distance / 145.0f, 1.0f);
             pos[0] += goal.side[0] * 150.0f * blend;
             pos[2] += goal.side[1] * 150.0f * blend;
-            pos[1] += goal.height_offset * (1.0f - blend);
+            if (goal.top_phase == GOAL_NO_TOP) pos[1] += goal.height_offset * (1.0f - blend);
+        } else if (goal.top_phase != GOAL_NO_TOP) {
+            goal_top_positions(arg, pos);
         } else {
             pos[1] = fmaxf(goal.base[1] + 45.0f, fminf(goal.base[1] + 700.0f, pos[1] + goal.height_offset));
         }
         memcpy(call.arg, pos, sizeof pos);
-    } else if (fn == 0x26AA80u) {
-        memcpy(call.arg, g_mem + arg, sizeof call.arg);
+    } else if (fn == 0x26AA80u || fn == 0x273098u) {
+        // Match the lead rider's rotation. Only the position above is displaced.
+        size_t size = fn == 0x26AA80u ? 4 * sizeof(float) : 3 * sizeof(float);
+        memcpy(call.arg, g_mem + arg, size);
     } else {
         call.arg[0] = rd32(arg);
         call.arg[1] = rd32(arg + 4);
+        if (fn == 0x27303Cu && call.arg[1] == GOAL_TOP_ACTION) {
+            if (goal.flag_winner == goal.first) return;
+            // The final pole still binds Mario as the rescue rider.
+            // Send its top animation to Luigi when he earned the top grab.
+            wr32(arg + 4, GOAL_HOLD_ACTION);
+        }
+        if (fn == 0x27303Cu && caller == GOAL_SLIDE_ACTION_RETURN && goal.top_phase == GOAL_AT_TOP)
+            goal.top_phase = GOAL_SLIDING_FROM_TOP;
         if (final_pole && fn == 0x27303Cu) {
             if (caller == GOAL_LAST_LAND_RETURN) call.arg[1] = GOAL_LAND_ACTION;
             if (caller == GOAL_LAST_POSE_RETURN) call.arg[1] = GOAL_POSE_ACTION;
@@ -3235,7 +3319,7 @@ static void recover_lives_on_clear(Cpu* cpu, u32 record) {
 // clear, leaving the normal save, unlocks and score update to run once.
 u32 msr_coop_goal_credit(Cpu* cpu, u32 record, u32 course, u32 original_key) {
     if (in_heap(record)) recover_lives_on_clear(cpu, record);
-    u32 winner = goal_rider();
+    u32 winner = goal_rider() ? goal.flag_winner : 0;
     if (!winner || !in_heap(record)) return original_key;
     int winner_luigi = actor_is_luigi(winner);
     if (goal.second_controller) {
@@ -3361,7 +3445,7 @@ static u32 map_guest_call(Cpu* cpu, u32 fn, u32 self) {
 u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the ring, r2 the holder
     // The directly loaded World 8 finale also has no preloaded holder for the extra brother.
     int castle_test = spawning && final_world == WORLD_8_FINAL_COURSE_LIST && !holder;
-    if ((!map_busy && !castle_test && !(spawning && hint_spawn)) || !in_heap(ring)) return holder;
+    if ((!map_busy && !castle_test && !credits_loading && !(spawning && hint_spawn)) || !in_heap(ring)) return holder;
     u32 array = rd32(ring), capacity = rd32(ring + 4), start = rd32(ring + 8), count = rd32(ring + 12);
     if (!in_heap(array) || !count || !capacity || count > capacity) return holder;
     for (u32 k = 0; k < count; k++)
@@ -3372,7 +3456,7 @@ u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the 
     if (told != msr_scene_changes) {
         told = msr_scene_changes;
         msr_receipt("2P: player two's %s archives go into the scene's holder %08X (not %08X)",
-                    castle_test ? "final castle" : hint_spawn ? "Hint Room" : "map", last, holder);
+                    castle_test ? "final castle" : hint_spawn ? "Hint Room" : credits_loading ? "credits" : "map", last, holder);
     }
     return last;
 }
@@ -3500,12 +3584,21 @@ int msr_coop_start_action(Cpu* cpu, u32 actor, u32 name) {   // 0x27F23C
 // 1, as the course starts; at most INTRO_MAX_NS) the co-op camera leaves the demo's camera alone:
 // framing both players pulled the airship intro's camera into the ground. The Game Over demo
 // also has its own pair, since it can coexist with a course intro.
-enum { DEMO_PLAYER_VT = 0x3CA050, DEMO_PLAYER_SIZE = 0x94, DEMO_INIT = 0x15A9D0, GAME_NEW = 0x2932A8 };
+enum { DEMO_PLAYER_VT = 0x3CA050, DEMO_PLAYER_SIZE = 0x94, DEMO_INIT = 0x15A9D0, GAME_NEW = 0x2932A8,
+       DEMO_CREDITS = 3, TANOOKI_FORM = 3, GAME_ANIMATIONS = 0x3B95A4, TANOOKI_FLIGHT = 0x1B8ED4,
+       GAME_SPRINT = 0x3C2434, CREDITS_JUMP_FRAME = 175, IDENTITY_PLACEMENT = 0x430A88 };
 #define DEMO_BESIDE 85.0f
 #define DEMO_BEHIND 130.0f
 #define GAME_OVER_BESIDE 120.0f
 int msr_coop_brother_override = -1;
-static int demo_kind, demo_busy;   // 1 a castle, 2 an airship
+static int demo_kind, demo_busy;   // 1 a castle, 2 an airship, 3 the credits
+enum { CREDITS_TAKEOFF, CREDITS_STEER, CREDITS_DEPART, CREDITS_OFFSCREEN };
+static struct {
+    u32 player;
+    int phase, facing, sprinting;
+    u32 run_root;
+    float offset[2], speed[2];
+} credits_flight;
 #define INTRO_MAX_NS 30000000000ull
 static u32 demo_active;
 static unsigned demo_active_scene;
@@ -3541,11 +3634,23 @@ static int demo_first_action(u32 dp, const char* name) {
     return !strncmp((const char*)(g_mem + text), name, strlen(name));
 }
 
+u32 msr_coop_credits_animation_table(u32 dp, u32 table) {
+    if (demo_scene == msr_scene_changes && dp == credits_flight.player) return GAME_ANIMATIONS;
+    if (test_enabled() && msr_coop_brother_override < 0 && demo_first_action(dp, "DemoEndRollA")) {
+        credits_loading = 1;
+        msr_coop_brother_override = 0;  // Mario carries Peach in the co-op credits.
+    }
+    return table;
+}
+
 int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
     if (!test_enabled() || demo_busy || rd32(dp) != DEMO_PLAYER_VT) return 0;
     u8 fresh[DEMO_PLAYER_SIZE];
     memcpy(fresh, g_mem + dp, DEMO_PLAYER_SIZE);
+    int previous_brother = msr_coop_brother_override;
     demo_guest_call(cpu, DEMO_INIT, dp, 0, 0);
+    credits_loading = 0;
+    msr_coop_brother_override = previous_brother;
     if (demo_first_action(dp, "DemoCourseStart")) {
         demo_active = dp;
         demo_active_scene = msr_scene_changes;
@@ -3555,16 +3660,18 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
         u32 list = rd32(dp + 4), text = in_heap(list) ? rd32(list) : 0;
         msr_receipt("2P test: demo player %08X (%.40s) at %.2fs", dp, text >= 0x100000u && text < 0x17fffe00u ? (const char*)(g_mem + text) : "-", sched_now_ns() / 1e9);
     }
-    int kind = demo_first_action(dp, "DemoCourseStartShip") ? 2 :
+    int kind = demo_first_action(dp, "DemoEndRollA") ? DEMO_CREDITS :
+               demo_first_action(dp, "DemoCourseStartShip") ? 2 :
                demo_first_action(dp, "DemoCourseStartFortress") || demo_first_action(dp, "DemoCourseStartCastleBig") ? 1 : 0;
     int game_over = demo_first_action(dp, "DemoGameOver");
     if (!kind && !game_over) return 1;
     u32 two = demo_guest_call(cpu, GAME_NEW, DEMO_PLAYER_SIZE, 0, 0);
     if (!in_heap(two)) return 1;
     memcpy(g_mem + two, fresh, DEMO_PLAYER_SIZE);
-    int form = game_over ? -1 : p2_start_form(cpu);
+    int form = game_over || kind == DEMO_CREDITS ? -1 : p2_start_form(cpu);
     if (form >= 0) wr32(two + 0x80, (u32)form);   // the constructor's r1 (0x15ADEC), from 0x25B784
-    msr_coop_brother_override = !guest_call0(cpu, SELECTED_BROTHER_GET);
+    credits_loading = kind == DEMO_CREDITS;
+    msr_coop_brother_override = kind == DEMO_CREDITS || !guest_call0(cpu, SELECTED_BROTHER_GET);
     demo_guest_call(cpu, DEMO_INIT, two, 0, 0);
     msr_coop_brother_override = -1;
     if (game_over) {
@@ -3577,10 +3684,169 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
         demo_one = dp;
         demo_two = two;
     }
+    if (kind == DEMO_CREDITS) {
+        // Use the regular action bank for Luigi's sprint and steerable glide.
+        memset(&credits_flight, 0, sizeof credits_flight);
+        u32 fly = demo_guest_call(cpu, GAME_NEW, DEMO_PLAYER_SIZE, 0, 0);
+        if (in_heap(fly)) {
+            credits_flight.player = fly;
+            memcpy(g_mem + fly, fresh, DEMO_PLAYER_SIZE);
+            wr32(fly + 0x80, 0);  // The run starts in normal form.
+            msr_coop_brother_override = 1;
+            demo_guest_call(cpu, DEMO_INIT, fly, 0, 0);
+            msr_coop_brother_override = -1;
+            demo_guest_call(cpu, 0x27AE7Cu, demo_model(fly), 0, 0);
+        }
+    }
+    credits_loading = 0;
     msr_receipt("2P: %s with both brothers (demo players %08X %08X, models %08X %08X)",
-                game_over ? "Game Over demo" : kind == 2 ? "airship intro" : "castle intro",
+                game_over ? "Game Over demo" : kind == DEMO_CREDITS ? "credits" :
+                kind == 2 ? "airship intro" : "castle intro",
                 dp, two, rd32(dp + 0x3C), rd32(two + 0x3C));
     return 1;
+}
+
+static void credits_follower_offset(float matrix[12]) {
+    for (int row = 0; row < 12; row += 4)
+        matrix[row + 3] -= 120.0f * matrix[row] + 180.0f * matrix[row + 2];
+    matrix[7] += 35.0f;
+}
+
+static int credits_current(void) {
+    return demo_kind == DEMO_CREDITS && demo_scene == msr_scene_changes;
+}
+
+int msr_coop_credits_steering(void) {
+    return credits_current() && credits_flight.phase == CREDITS_STEER;
+}
+
+static void credits_change_form(Cpu* cpu, u32 player, u32 form) {
+    // The native cast wrapper reads its DemoPlayer from the slot at +0x34.
+    u32 cast_for_luigi = (cpu->r[13] - 0x40u) & ~7u;
+    wr32(cast_for_luigi + 0x34, player);
+    demo_guest_call(cpu, 0x2708A8u, cast_for_luigi, form, 1);
+}
+
+void msr_coop_credits_transform(Cpu* cpu, u32 cast, u32 form) {
+    if (!credits_current() || rd32(cast + 0x34) != demo_one) return;
+    credits_change_form(cpu, demo_two, form);
+    if (trace_positions)
+        msr_receipt("2P test: brothers take Tanooki form together at %.2fs", sched_now_ns() / 1e9);
+}
+
+void msr_coop_credits_sprint(Cpu* cpu, u32 stage) {
+    if (!credits_current() || credits_flight.phase != CREDITS_TAKEOFF || !credits_flight.player) return;
+    u32 cast = rd32(stage + 8);
+    if (!in_heap(cast) || rd32(cast + 0x34) != demo_one) return;
+    u32 nerve = demo_guest_call(cpu, rd32(rd32(stage)), stage, 0, 0);
+    if (!in_heap(nerve)) return;
+    u32 step = rd32(nerve + 0xC);
+    u32 runner = demo_model(credits_flight.player);
+    if (!in_heap(runner)) return;
+    if (step >= CREDITS_JUMP_FRAME) {
+        if (credits_flight.sprinting) {
+            demo_guest_call(cpu, 0x27AE7Cu, runner, 0, 0);
+            demo_guest_call(cpu, 0x26A9F4u, demo_model(demo_two), 0, 0);
+            credits_flight.sprinting = 0;
+            if (trace_positions)
+                msr_receipt("2P test: Luigi switches from his sprint to the credits jump at %.2fs", sched_now_ns() / 1e9);
+        }
+        return;
+    }
+    if (!step) return;
+    if (!credits_flight.sprinting) {
+        // Follow the authored root path while the regular Dash clip animates Luigi's body.
+        u32 root_name = (cpu->r[13] - 0x40u) & ~7u;
+        memcpy(g_mem + root_name, "AllRoot", sizeof "AllRoot");
+        credits_flight.run_root = demo_guest_call(cpu, 0x2519A0u, demo_model(demo_one), root_name, 1);
+        if (!in_heap(credits_flight.run_root)) return;
+        demo_guest_call(cpu, 0x27AE7Cu, demo_model(demo_two), 0, 0);
+        demo_guest_call(cpu, 0x26A9F4u, runner, 0, 0);
+        demo_guest_call(cpu, 0x27F23Cu, runner, GAME_SPRINT, 1);
+        credits_flight.sprinting = 1;
+        if (trace_positions)
+            msr_receipt("2P test: Luigi starts his regular sprint at %.2fs", sched_now_ns() / 1e9);
+    }
+    float matrix[12], placement[12];
+    memcpy(matrix, g_mem + credits_flight.run_root, sizeof matrix);
+    memcpy(placement, g_mem + demo_one + 0xC, sizeof placement);
+    for (int row = 0; row < 12; row += 4)
+        matrix[row + 3] -= 120.0f * placement[row] + 180.0f * placement[row + 2];
+    memcpy(g_mem + credits_flight.player + 0xC, matrix, sizeof matrix);
+    demo_guest_call(cpu, 0x15AD34u, credits_flight.player, IDENTITY_PLACEMENT, 1);
+}
+
+static int credits_follower_action(Cpu* cpu, u32 action) {
+    if (!in_heap(credits_flight.player)) return 0;
+    u32 model = demo_model(credits_flight.player);
+    if (!in_heap(model)) return 0;
+    if (action == 1 && credits_flight.phase == CREDITS_TAKEOFF) {
+        demo_guest_call(cpu, 0x27AE7Cu, demo_model(demo_two), 0, 0);
+        credits_change_form(cpu, credits_flight.player, TANOOKI_FORM);
+        model = demo_model(credits_flight.player);
+        demo_guest_call(cpu, 0x26A9F4u, model, 0, 0);
+        demo_guest_call(cpu, 0x27F23Cu, model, TANOOKI_FLIGHT, 1);
+        credits_flight.phase = CREDITS_STEER;
+        credits_flight.facing = -1;
+        if (trace_positions)
+            msr_receipt("2P test: Luigi starts the Tanooki credits flight at %.2fs", sched_now_ns() / 1e9);
+    }
+    if (action == 2 && credits_flight.phase != CREDITS_TAKEOFF && credits_flight.phase != CREDITS_OFFSCREEN) {
+        demo_guest_call(cpu, 0x27AE7Cu, model, 0, 0);
+        credits_flight.phase = CREDITS_OFFSCREEN;
+        if (trace_positions)
+            msr_receipt("2P test: Luigi leaves the credits shot at x=%+.1f, %.2fs",
+                        credits_flight.offset[0], sched_now_ns() / 1e9);
+    }
+    return credits_flight.phase != CREDITS_TAKEOFF;
+}
+
+void msr_coop_credits_depart(u32 flight) {
+    if (!msr_coop_credits_steering() || rd32(flight + 8) != demo_model(demo_one)) return;
+    credits_flight.phase = CREDITS_DEPART;
+    credits_flight.facing = 1;
+    if (trace_positions)
+        msr_receipt("2P test: Luigi starts his rightward credits exit at x=%+.1f, %.2fs",
+                    credits_flight.offset[0], sched_now_ns() / 1e9);
+}
+
+void msr_coop_credits_frame(Cpu* cpu, u32 flight) {
+    if (!credits_current() || rd32(flight + 8) != demo_model(demo_one)) return;
+    if (credits_flight.phase == CREDITS_STEER) {
+        const s16 stick[2] = {msr_luigi_circle_x, msr_luigi_circle_y};
+        const float min[2] = {-630.0f, -230.0f}, max[2] = {370.0f, 210.0f};
+        for (int axis = 0; axis < 2; axis++) {
+            float input = abs(stick[axis]) > 23 ? stick[axis] / 156.0f : 0.0f;
+            float old = credits_flight.offset[axis];
+            credits_flight.speed[axis] += 0.18f * (16.0f * input - credits_flight.speed[axis]);
+            credits_flight.offset[axis] = fminf(max[axis], fmaxf(min[axis], old + credits_flight.speed[axis]));
+            float movement = credits_flight.offset[axis] - old;
+            if (axis == 0 && fabsf(movement) > 0.05f)
+                credits_flight.facing = movement > 0.0f ? 1 : -1;
+            if (credits_flight.offset[axis] == min[axis] || credits_flight.offset[axis] == max[axis])
+                credits_flight.speed[axis] = movement;
+        }
+    } else if (credits_flight.phase == CREDITS_DEPART) {
+        // The native credits controller gives this shot 60 frames to finish.
+        credits_flight.offset[0] += 46.0f;
+        credits_flight.offset[1] += 1.0f;
+    } else {
+        return;
+    }
+    float anchor[3], matrix[12];
+    // Use the flight controller's unsteered placement as the shared flight path.
+    memcpy(anchor, g_mem + flight + 0x10, sizeof anchor);
+    memcpy(matrix, g_mem + demo_one + 0xC, sizeof matrix);
+    for (int axis = 0; axis < 3; axis++) {
+        int row = axis * 4;
+        matrix[row + 3] = anchor[axis] + (credits_flight.offset[0] - 120.0f) * matrix[row]
+                         + (credits_flight.offset[1] + 35.0f) * matrix[row + 1] - 180.0f * matrix[row + 2];
+        float right = matrix[row];
+        matrix[row] = -credits_flight.facing * matrix[row + 2];
+        matrix[row + 2] = credits_flight.facing * right;
+    }
+    memcpy(g_mem + credits_flight.player + 0xC, matrix, sizeof matrix);
+    demo_guest_call(cpu, 0x15AD34u, credits_flight.player, IDENTITY_PLACEMENT, 1);
 }
 
 void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
@@ -3593,10 +3859,15 @@ void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
     u32 two = game_over ? game_over_two : demo_two;
     if ((!game_over && (dp != demo_one || demo_scene != msr_scene_changes)) ||
         !two || rd32(two) != DEMO_PLAYER_VT) return;
+    int credits = !game_over && demo_kind == DEMO_CREDITS;
+    if (credits && fn == 0x15A86Cu && credits_follower_action(cpu, cpu->r[1])) return;
     if (fn == 0x15AD34u) {
+        if (credits && credits_flight.phase != CREDITS_TAKEOFF) return;
         float m[12];
         memcpy(m, g_mem + dp + 0xC, sizeof m);
-        if (game_over || demo_kind == 1) {   // beside: along the first player's own x axis
+        if (credits) {
+            credits_follower_offset(m);
+        } else if (game_over || demo_kind == 1) {   // beside: along the first player's own x axis
             float beside = game_over ? GAME_OVER_BESIDE : DEMO_BESIDE;
             m[3] += m[0] * beside; m[7] += m[4] * beside; m[11] += m[8] * beside;
         } else {                       // behind: back along his z axis (the way he faces)
