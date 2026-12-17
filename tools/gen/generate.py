@@ -188,8 +188,13 @@ PRE_PATCHES = {
     # directly for the test, allocate its resources after the world map is gone.
     0x17C9F4: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_skip_map_preload(void);',
                        '  if (msr_coop_skip_map_preload()) { SYNC_OUT; c->pc = r14; return; } }', '#endif']),
-    0x1E05F4: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_final_castle_subheap(u32);',
-                       '  r1 = msr_coop_final_castle_subheap(r1); }', '#endif']),
+    # Course preload is optional while the world map is still in memory. The heap lookup
+    # below can defer it. Restore the thread's original heap before skipping the preload list.
+    0x1E3198: ('nop', ['#ifdef _WIN32', 'if (!r0) { r5 = 0; goto L_001E31F4; }', '#endif']),
+    0x1E3204: ('add', ['#ifdef _WIN32', 'r0 = r5 != 0;', '#endif']),
+    0x17CADC: ('bl', ['#ifdef _WIN32', 'if (!r0) goto L_0017CAFC;', '#endif']),
+    0x1E05F4: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_scene_subheap(Cpu*, u32, u32, u32);',
+                       '  SYNC_OUT; r1 = msr_coop_scene_subheap(c, r1, r4, r5); }', '#endif']),
     # StartInfo 99 selects the late spawn in the final-flagpole test courses.
     0x1234B4: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_final_start_info(u32);',
                        '  msr_coop_final_start_info(r13); }', '#endif']),
@@ -267,6 +272,12 @@ PRE_PATCHES = {
     0x1488B4: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_note_mirror(Cpu*, u32, int); SYNC_OUT; msr_coop_note_mirror(c, r4, 3); }', '#endif']),
     0x1482F8: ('cmp', ['#ifdef __SWITCH__',
                        '{ extern u32 msr_coop_switch_note_jump(u32, u32); r0 = msr_coop_switch_note_jump(r4, r0); }', '#endif']),
+    # JumpFlipBoard and the jump-driven platforms in the same courses share a
+    # jump predicate. Accept either player's event in both their idle and moving states.
+    **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                          '{ extern u32 msr_coop_flip_jump(Cpu*, u32); SYNC_OUT;',
+                          '  r0 = msr_coop_flip_jump(c, r0); }', '#endif'])
+       for address in (0x311084, 0x34B4FC, 0x34B5DC, 0x34B730, 0x35B274, 0x35B33C)},
     # Pipes check that the player asking to enter stands upright on them (0x2F571C) with the
     # player-one helper 0x27863C. The pipe's message handler keeps the sender's sensor in r6.
     0x278648: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_player(u32, u32);',
@@ -305,29 +316,29 @@ PRE_PATCHES = {
     **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_portal_entry_done(Cpu*, u32, u32); SYNC_OUT;',
                           '  r0 = msr_coop_portal_entry_done(c, r0, r4); }', '#endif'])
        for address in (0x3454A0, 0x3191C4, 0x34DD28, 0x34CF70)},
-    # WarpDoor and the one-way WarpDoorKinopio used for a house's goal.
+    # Linked WarpDoors in courses and the one-way WarpDoorKinopio used for a house's goal.
     **{address: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                           '{ extern int msr_coop_house_door_contact(Cpu*, u32, u32, u32, u32, int); SYNC_OUT;',
-                           f'  int accepted = msr_coop_house_door_contact(c, r0, r1, r2, r3, {goal_door});',
+                           '{ extern int msr_coop_door_contact(Cpu*, u32, u32, u32, u32, int); SYNC_OUT;',
+                           f'  int accepted = msr_coop_door_contact(c, r0, r1, r2, r3, {goal_door});',
                            '  if (accepted >= 0) { c->r[0] = accepted; c->pc = r14; return; } }', '#endif'])
        for address, goal_door in ((0x319474, 0), (0x315728, 1))},
     **{address: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                         '{ extern int msr_coop_house_door_begin(Cpu*, u32, u32, u32, int); SYNC_OUT;',
-                         f'  if (msr_coop_house_door_begin(c, r4, {sender}, r7, {goal_door})) goto L_{address + 4:08X}; }}', '#endif'])
+                         '{ extern int msr_coop_door_begin(Cpu*, u32, u32, u32, int); SYNC_OUT;',
+                         f'  if (msr_coop_door_begin(c, r4, {sender}, r7, {goal_door})) goto L_{address + 4:08X}; }}', '#endif'])
        for address, sender, goal_door in ((0x319510, 'r5', 0), (0x3157B4, 'r6', 1))},
     # Repeat the native WarpDoor exit sequence after the lead player has stepped out.
     0x319A60: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                       '{ extern int msr_coop_house_door_keep_exit_camera(u32);',
-                       '  if (msr_coop_house_door_keep_exit_camera(r4)) goto L_00319A88; }', '#endif']),
+                       '{ extern int msr_coop_door_keep_exit_camera(u32);',
+                       '  if (msr_coop_door_keep_exit_camera(r4)) goto L_00319A88; }', '#endif']),
     0x34DDA4: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                       '{ extern int msr_coop_house_door_exit_wait(Cpu*, u32); SYNC_OUT;',
-                       '  if (msr_coop_house_door_exit_wait(c, r4)) goto L_0034DE44; }', '#endif']),
+                       '{ extern int msr_coop_door_exit_wait(Cpu*, u32); SYNC_OUT;',
+                       '  if (msr_coop_door_exit_wait(c, r4)) goto L_0034DE44; }', '#endif']),
     0x34DDDC: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                      '{ extern void msr_coop_house_door_exit_offset(Cpu*, u32); SYNC_OUT;',
-                      '  msr_coop_house_door_exit_offset(c, r4); }', '#endif']),
+                      '{ extern void msr_coop_door_exit_offset(Cpu*, u32); SYNC_OUT;',
+                      '  msr_coop_door_exit_offset(c, r4); }', '#endif']),
     0x34DDE8: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
-                      '{ extern int msr_coop_house_door_exit_released(Cpu*, u32); SYNC_OUT;',
-                      '  if (msr_coop_house_door_exit_released(c, r4)) goto L_0034DE44; }', '#endif']),
+                      '{ extern int msr_coop_door_exit_released(Cpu*, u32); SYNC_OUT;',
+                      '  if (msr_coop_door_exit_released(c, r4)) goto L_0034DE44; }', '#endif']),
     0x17F764: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
                        '{ extern u32 msr_coop_house_exit_area(Cpu*, u32); SYNC_OUT;',
                        '  r0 = msr_coop_house_exit_area(c, r0); }', '#endif']),
@@ -394,6 +405,19 @@ PRE_PATCHES = {
     0x11C138: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_assist_capacity(Cpu*, u32, u32); SYNC_OUT;',
                       '  r7 = msr_coop_assist_capacity(c, r6, r7); }', '#endif']),
     0x2805B0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_spawned(u32); msr_coop_item_spawned(r0); }', '#endif']),
+    # PropellerBlock is created either by placement or as a question block's hidden pickup.
+    **{address: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_propeller_size(u32);',
+                        '  r0 = msr_coop_propeller_size(r0); }', '#endif'])
+       for address in (0x396EDC, 0x2689A4)},
+    **{address: (op, ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_propeller_construct(Cpu*, u32, u32);',
+                      f'  SYNC_OUT; msr_coop_propeller_construct(c, r0, r13{offset}); }}', '#endif'])
+       for address, op, offset in ((0x396EF8, 'add', ''), (0x2689C8, 'str', ' + 0x10u'))},
+    0x152A6C: ('add', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_propeller_init(Cpu*, u32, u32);',
+                        '  SYNC_OUT; msr_coop_propeller_init(c, r4, r5); }', '#endif']),
+    0x152ACC: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_propeller_appear(Cpu*, u32);',
+                        '  SYNC_OUT; msr_coop_propeller_appear(c, r0); }', '#endif']),
+    0x1528C0: ('str', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_propeller_collected(u32, u32);',
+                        '  msr_coop_propeller_collected(r4, r5); }', '#endif']),
     # 2P: a tightrope has one rider and one sensor position. Make a second native Rope in the
     # factory allocation, initialize it from the same stage entry, and hide it and skip its posts.
     0x397F64: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_rope_size(u32); r0 = msr_coop_rope_size(r0); }', '#endif']),
@@ -506,7 +530,11 @@ PRE_PATCHES = {
        for address in (0x341124, 0x341238, 0x341258, 0x341268, 0x341278, 0x341288)},
     # 2P: the scene resource heap (0x24F33C) takes its size from the scene's settings, 8 MB by
     # default. Some scenes (world maps) ask for less and have no room left for Luigi's models.
-    0x24F438: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_scene_heap(u32); r1 = msr_coop_scene_heap(r1); }', '#endif']),
+    0x24F438: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_scene_heap(u32); r1 = msr_coop_scene_heap(r1); }', '#endif',
+                        '#ifdef _WIN32', '{ extern int msr_coop_defer_map_preload(Cpu*, u32, u32);',
+                        '  if (rd32(r13 + 0x3Cu) == 0x1E3198u) { SYNC_OUT;',
+                        '    if (msr_coop_defer_map_preload(c, r1, r5)) { r0 = 0; goto L_0024F454; } } }',
+                        '#endif']),
     # 2P: the scene's player one (getter 0x189158 returns [0x28E680()]+0x5C), as each caller gets
     # it ([sp+4] is the caller's return address; through 0x27A5C4, player one's position, [sp+12]
     # is who asked for it): the camera's reads get the player in the lead.
@@ -559,9 +587,11 @@ PRE_PATCHES = {
     0x398A5C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_note_actor(int, u32); msr_coop_note_actor(0, r0); }', '#endif']),
     0x397FB4: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_note_actor(int, u32); msr_coop_note_actor(1, r0); }', '#endif']),
     0x398944: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_note_actor(int, u32); msr_coop_note_actor(2, r0); }', '#endif']),
-    # The readiness check only knows the sender in TreeA's caller, which keeps it in r5.
+    # TreeA and WarpDoor keep the sender in r5. WarpDoorKinopio uses r6.
     0x2786F4: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_player(u32, u32);',
-                        '  if (rd32(r13 + 4u) == 0x177274u) r0 = msr_coop_tree_player(r0, r5); }', '#endif']),
+                        '  u32 from = rd32(r13 + 4u);',
+                        '  if (from == 0x177274u || from == 0x3194C8u) r0 = msr_coop_tree_player(r0, r5);',
+                        '  if (from == 0x315770u) r0 = msr_coop_tree_player(r0, r6); }', '#endif']),
     # The game's Mii setup: without the system Mii Data archive (sys_0004009B00010202.romfs, from
     # the user's own 3DS) its resource parser reads an unfilled buffer and crashes. Returning 2 (the
     # function's own "cannot" result, as for null arguments) makes the caller at 0x1EBF60 carry on

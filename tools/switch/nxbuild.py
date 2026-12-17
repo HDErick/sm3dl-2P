@@ -124,7 +124,7 @@ class Build:
             sys.exit('nxbuild: the shaders failed')
 
     def runtime(self, a):
-        """tools/switch/nxbuild.sh: the runtime, the intro, the link and the NRO"""
+        """tools/switch/nxbuild.sh: the runtime, the link and the NRO"""
         print('[3/3] runtime and link', flush=True)
         d = self.dkp
         cflags = ['-O2'] + ARCH + ['-ffunction-sections', '-fdata-sections', '-fno-strict-aliasing', '-ffp-contract=off',
@@ -137,11 +137,6 @@ class Build:
         cmds = [[gcc] + cflags + ['-c', self.rt + '/' + f, '-o', rt + os.path.basename(f)[:-2] + '.o'] for f in RUNTIME]
         cmds.append([gxx] + cflags + ['-fno-exceptions', '-fno-rtti', '-I' + self.rt + '/gpu/dk', '-c',
                                       self.rt + '/gpu/dk/vram_ref.cpp', '-o', rt + 'vram_ref.o'])
-        for f in ('thorhax_intro', 'pl_mpeg_impl'):   # without the runtime's include folders (os/sched.h hides the system's)
-            cmds.append([gxx, '-O2'] + ARCH + ['-ffunction-sections', '-fdata-sections', '-Wall', '-D__SWITCH__',
-                                               '-I' + d + '/libnx/include', '-std=c++17', '-fno-exceptions', '-fno-rtti',
-                                               '-DTHORHAX_INTRO_DIR="%s/switch/thorhax_intro"' % self.rt] + self.maps +
-                        ['-c', self.rt + '/switch/thorhax_intro/%s.cpp' % f, '-o', rt + f + '.o'])
         self.parallel(cmds)
         objs = sorted(rt + os.path.basename(c[-1]) for c in cmds)
         objs += sorted(self.out + '/nxobj/' + f for f in os.listdir(self.out + '/nxobj') if f.endswith('.o'))

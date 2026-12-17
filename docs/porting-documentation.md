@@ -894,7 +894,6 @@ Never left on a user's card.
 
 | File | Effect |
 |---|---|
-| `intro_off.txt` | no intro |
 | `burst.txt` `T N [sum] [off]` | N output pictures (at most 24) from T s, or at each right stick click if T < 0. Sum: 1 draws kept, 2 unusual texture restarts, 4 flash catcher. Off: `MSR_INTERP_OFF`'s sum |
 | `world_swap.txt` `N` or `N a b` | World 1's courses from world N (9 final castle's, 10 to 17 special worlds) |
 | `cpu_mhz.txt` | CPU clock forced and held |

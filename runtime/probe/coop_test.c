@@ -498,6 +498,31 @@ static int player_alive(Cpu* cpu, u32 actor) {
            !player_dead(cpu, actor);
 }
 
+void F_0032CB04(Cpu* c);
+
+u32 msr_coop_flip_jump(Cpu* cpu, u32 primary_jump) {
+    if (!msr_coop_has_players()) return primary_jump;
+    if (primary_jump && player_alive(NULL, mario)) return primary_jump;
+    if (!player_alive(NULL, luigi)) return 0;
+    u32 action = rd32(luigi + 0x98);
+    if (!in_heap(action)) return 0;
+
+    // The native JumpFlipBoard predicate reads a per-player jump event.
+    Cpu guest = *cpu;
+    guest.r[0] = action;
+    guest.r[14] = 0;
+    F_0032CB04(&guest);
+    if (guest.r[0] && trace_positions) {
+        static u64 logged_at;
+        u64 now = sched_now_ns();
+        if (now != logged_at) {
+            logged_at = now;
+            msr_receipt("2P test: %s triggered a flip panel at %.2fs", player_name(luigi), now / 1e9);
+        }
+    }
+    return guest.r[0];
+}
+
 int msr_coop_ignore_dead_contact(Cpu* cpu, u32 actor) {
     if (!msr_coop_has_players() || (actor != mario && actor != luigi)) return 0;
     int i = actor == luigi;
@@ -1408,6 +1433,101 @@ static void items_frame(Cpu* cpu) {
     *cpu = saved;
     if (split_item[0] && split_item[0] == split_item[1]) split_item[1] = 0;   // the pool had no unused item
     msr_receipt("2P: second power-up from the block at %.2fs (items %08X %08X)", sched_now_ns() / 1e9, split_item[0], split_item[1]);
+}
+
+// Propeller boxes are wearable actors. Make a second native actor alongside
+// each stage placement and each hidden pickup owned by a question block.
+enum { PROPELLER_BOX_VT = 0x3C9364, PROPELLER_PARTNER = 0x7C, PROPELLER_STRIDE = 0x80 };
+#define PROPELLER_BOX_SPACING 120.0f
+void F_001534E8(Cpu* c);
+void F_001529A0(Cpu* c);
+void F_00152ACC(Cpu* c);
+void F_0027D0D8(Cpu* c);
+void F_0027F38C(Cpu* c);
+void F_0026E72C(Cpu* c);
+void F_0026E814(Cpu* c);
+
+u32 msr_coop_propeller_size(u32 size) {
+    return test_enabled() ? 2 * PROPELLER_STRIDE : size;
+}
+
+static u32 propeller_partner(u32 box) {
+    if (!test_enabled() || !in_heap(box) || rd32(box) != PROPELLER_BOX_VT) return 0;
+    u32 partner = rd32(box + PROPELLER_PARTNER);
+    return partner == box + PROPELLER_STRIDE && in_heap(partner) && rd32(partner) == PROPELLER_BOX_VT ? partner : 0;
+}
+
+void msr_coop_propeller_construct(Cpu* cpu, u32 box, u32 name) {
+    if (!test_enabled() || !in_heap(box) || rd32(box) != PROPELLER_BOX_VT) return;
+    Cpu guest = *cpu;
+    u32 partner = box + PROPELLER_STRIDE;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = partner;
+    guest.r[1] = name;
+    guest.r[14] = 0;
+    F_001534E8(&guest);
+    wr32(partner + PROPELLER_PARTNER, 0);
+    wr32(box + PROPELLER_PARTNER, partner);
+}
+
+static void place_propeller_partner(Cpu* guest, u32 box, u32 partner, const char* event) {
+    float pos[3], right[3];
+    if (!player_position(box, pos)) return;
+    u32 vector = guest->r[13] + 0x100u;
+    guest->r[0] = vector;
+    guest->r[1] = box;
+    guest->r[14] = 0;
+    F_0027D0D8(guest);   // Native right vector from the box's placement.
+    memcpy(right, g_mem + vector, sizeof right);
+    right[1] = 0.0f;
+    if (!normalize3(right)) return;
+    pos[0] += PROPELLER_BOX_SPACING * right[0];
+    pos[2] += PROPELLER_BOX_SPACING * right[2];
+    memcpy(g_mem + vector, pos, sizeof pos);
+    guest->r[0] = partner;
+    guest->r[1] = vector;
+    guest->r[14] = 0;
+    F_0027F38C(guest);
+    if (trace_positions)
+        msr_receipt("2P test: propeller boxes %08X and %08X %s, partner at %.1f %.1f %.1f",
+                    box, partner, event, pos[0], pos[1], pos[2]);
+}
+
+void msr_coop_propeller_init(Cpu* cpu, u32 box, u32 args) {
+    u32 partner = propeller_partner(box);
+    if (!partner) return;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = partner;
+    guest.r[1] = args;
+    guest.r[14] = 0;
+    F_001529A0(&guest);
+    if (rd32(rd32(args))) place_propeller_partner(&guest, box, partner, "placed");
+}
+
+void msr_coop_propeller_appear(Cpu* cpu, u32 box) {
+    u32 partner = propeller_partner(box);
+    if (!partner || !rd32(partner + 0x78) || rd32(partner + 0x60)) return;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = box;
+    guest.r[14] = 0;
+    F_0026E72C(&guest);
+    guest.r[1] = guest.r[0];
+    guest.r[0] = partner;
+    guest.r[14] = 0;
+    F_0026E814(&guest);
+    place_propeller_partner(&guest, box, partner, "released");
+    guest.r[0] = partner;
+    guest.r[14] = 0;
+    F_00152ACC(&guest);
+}
+
+void msr_coop_propeller_collected(u32 box, u32 sensor) {
+    if (!trace_positions || !msr_coop_has_players() || !in_heap(sensor)) return;
+    u32 actor = rd32(sensor + HIT_SENSOR_ACTOR);
+    if (actor == mario || actor == luigi)
+        msr_receipt("2P test: %s picked up propeller box %08X", player_name(actor), box);
 }
 
 static int camera_read(u32 caller) {
@@ -2439,9 +2559,9 @@ enum { PORTAL_CONTROLLER = 0x60, PORTAL_DESTINATION = 0x64, PIPE_ENTER = 0x3F270
        DOOR_ENTER = 0x3F2D14, DOOR_PREPARE_EXIT = 0x3F2D1C, HOUSE_GOAL_ENTER = 0x3F15EC,
        DOOR_WAIT_ANIMATION = 0x3BFB84 };
 #define PIPE_EXIT_DELAY_NS 800000000ull
-#define HOUSE_DOOR_EXIT_DELAY_NS 100000000ull
+#define DOOR_EXIT_DELAY_NS 100000000ull
 #define PORTAL_CAMERA_CUT_NS 300000000ull
-enum PortalKind { PORTAL_PIPE, PORTAL_WARP_BOX, PORTAL_MYSTERY_BOX, PORTAL_HOUSE_DOOR, PORTAL_HOUSE_GOAL };
+enum PortalKind { PORTAL_PIPE, PORTAL_WARP_BOX, PORTAL_MYSTERY_BOX, PORTAL_WARP_DOOR, PORTAL_HOUSE_GOAL };
 typedef struct {
     u64 due;
     u32 fn, arg, value[4];
@@ -2468,7 +2588,8 @@ static int portal_active(void) {
 
 static const char* portal_name(void) {
     switch (portal.kind) {
-    case PORTAL_HOUSE_DOOR: case PORTAL_HOUSE_GOAL: return "Toad House door";
+    case PORTAL_WARP_DOOR: return "warp door";
+    case PORTAL_HOUSE_GOAL: return "Toad House door";
     case PORTAL_MYSTERY_BOX: return "mystery box";
     case PORTAL_WARP_BOX: return "warp box";
     default: return "pipe";
@@ -2516,7 +2637,7 @@ static void portal_begin(Cpu* cpu, u32 entrance, u32 receiver, u32 controller, u
 // The house checks its outside exit areas independently from its door actors.
 u32 msr_coop_house_exit_area(Cpu* cpu, u32 result) {
     if (!msr_coop_has_players()) return result;
-    if (portal_active() && (portal.kind == PORTAL_HOUSE_DOOR || portal.kind == PORTAL_HOUSE_GOAL)) return 0;
+    if (portal_active() && (portal.kind == PORTAL_WARP_DOOR || portal.kind == PORTAL_HOUSE_GOAL)) return 0;
     if (result || !player_alive(cpu, luigi)) return result;
     u32 pose = rd32(luigi + 0x14);
     if (!in_heap(pose)) return result;
@@ -2532,14 +2653,14 @@ u32 msr_coop_house_exit_area(Cpu* cpu, u32 result) {
     return guest.r[0];
 }
 
-static int house_door_enabled(u32 door, int goal_door) {
-    return msr_coop_has_players() && house_course == COURSE_ID &&
-           (goal_door || in_heap(rd32(door + PORTAL_DESTINATION)));
+static int coop_door_enabled(u32 door, int goal_door) {
+    return msr_coop_has_players() &&
+           (goal_door ? house_course == COURSE_ID : in_heap(rd32(door + PORTAL_DESTINATION)));
 }
 
 // A subsequent bind must leave the first rider's controller in the door.
-int msr_coop_house_door_contact(Cpu* cpu, u32 door, u32 message, u32 sender, u32 receiver, int goal_door) {
-    if (!house_door_enabled(door, goal_door) || (message != 0x37 && message != 0x38)) return -1;
+int msr_coop_door_contact(Cpu* cpu, u32 door, u32 message, u32 sender, u32 receiver, int goal_door) {
+    if (!coop_door_enabled(door, goal_door) || (message != 0x37 && message != 0x38)) return -1;
     u32 actor = tree_contact_player(sender);
     if (!actor) return -1;
     if (!player_alive(cpu, actor) || msr_coop_portal_reject(door, message, sender)) return 0;
@@ -2554,13 +2675,13 @@ int msr_coop_house_door_contact(Cpu* cpu, u32 door, u32 message, u32 sender, u32
     return 1;
 }
 
-int msr_coop_house_door_begin(Cpu* cpu, u32 door, u32 sender, u32 receiver, int goal_door) {
-    if (!house_door_enabled(door, goal_door)) return 0;
+int msr_coop_door_begin(Cpu* cpu, u32 door, u32 sender, u32 receiver, int goal_door) {
+    if (!coop_door_enabled(door, goal_door)) return 0;
     u32 actor = tree_contact_player(sender);
     u32 controller = rd32(door + (goal_door ? 0x64 : PORTAL_CONTROLLER));
     float pos[3];
     if (!actor || !in_heap(controller) || !player_position(actor, pos)) return 0;
-    portal_begin(cpu, door, receiver, controller, actor, goal_door ? PORTAL_HOUSE_GOAL : PORTAL_HOUSE_DOOR, pos);
+    portal_begin(cpu, door, receiver, controller, actor, goal_door ? PORTAL_HOUSE_GOAL : PORTAL_WARP_DOOR, pos);
     portal.started = 1;   // the door's native handler starts the entry and prepares the exit
     if (trace_positions)
         msr_receipt("2P test: %s reached the %s at %.2fs",
@@ -2843,12 +2964,12 @@ static void portal_exit_offset(float pos[3]) {
     pos[2] += 80.0f * portal.exit_dx;
 }
 
-static int house_door_exiting(u32 door) {
-    return portal_active() && portal.kind == PORTAL_HOUSE_DOOR && portal.departed && door == portal.entrance;
+static int warp_door_exiting(u32 door) {
+    return portal_active() && portal.kind == PORTAL_WARP_DOOR && portal.departed && door == portal.entrance;
 }
 
-int msr_coop_house_door_keep_exit_camera(u32 door) {
-    return house_door_exiting(door) && portal.door_next_exit;
+int msr_coop_door_keep_exit_camera(u32 door) {
+    return warp_door_exiting(door) && portal.door_next_exit;
 }
 
 void msr_coop_portal_camera_cut(u32 camera) {
@@ -2869,8 +2990,8 @@ u32 msr_coop_portal_camera_blend(u32 frames) {
     return frames;
 }
 
-void msr_coop_house_door_exit_offset(Cpu* cpu, u32 door) {
-    if (!house_door_exiting(door) || !portal.door_next_exit) return;
+void msr_coop_door_exit_offset(Cpu* cpu, u32 door) {
+    if (!warp_door_exiting(door) || !portal.door_next_exit) return;
     float pos[3];
     if (!player_position(other_player(pipe_rider), pos)) return;
     portal_exit_offset(pos);
@@ -2879,14 +3000,14 @@ void msr_coop_house_door_exit_offset(Cpu* cpu, u32 door) {
     place_bound_player(&guest, portal.second, pos);
 }
 
-int msr_coop_house_door_exit_released(Cpu* cpu, u32 door) {
-    if (!house_door_exiting(door)) return 0;
+int msr_coop_door_exit_released(Cpu* cpu, u32 door) {
+    if (!warp_door_exiting(door)) return 0;
     if (!portal.second || portal.door_next_exit) {
         portal_finish();
         return 0;
     }
     // Keep the exit camera and the door's native scene lock for the second walk-out.
-    portal.door_next_exit = sched_now_ns() + HOUSE_DOOR_EXIT_DELAY_NS;
+    portal.door_next_exit = sched_now_ns() + DOOR_EXIT_DELAY_NS;
     Cpu guest = *cpu;
     guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
     guest.r[0] = rd32(door + PORTAL_DESTINATION);
@@ -2896,8 +3017,8 @@ int msr_coop_house_door_exit_released(Cpu* cpu, u32 door) {
     return 1;
 }
 
-int msr_coop_house_door_exit_wait(Cpu* cpu, u32 door) {
-    if (!house_door_exiting(door) || !portal.door_next_exit || rd32(door + PORTAL_CONTROLLER)) return 0;
+int msr_coop_door_exit_wait(Cpu* cpu, u32 door) {
+    if (!warp_door_exiting(door) || !portal.door_next_exit || rd32(door + PORTAL_CONTROLLER)) return 0;
     if (sched_now_ns() >= portal.door_next_exit) {
         // Run the native exit states again so the door itself opens for the partner.
         Cpu guest = *cpu;
@@ -2940,7 +3061,7 @@ static void portal_play_exit(Cpu* cpu, const PortalExitCall* call) {
 
 static void portal_frame(Cpu* cpu) {
     if (!portal_active()) return;
-    if (portal.kind == PORTAL_HOUSE_GOAL || portal.kind == PORTAL_HOUSE_DOOR) return;
+    if (portal.kind == PORTAL_HOUSE_GOAL || portal.kind == PORTAL_WARP_DOOR) return;
     if (portal.kind == PORTAL_MYSTERY_BOX) {
         portal_look_for_warp_partner(cpu);
         return;
@@ -2993,7 +3114,7 @@ u32 msr_coop_portal_entry_done(Cpu* cpu, u32 done, u32 entrance) {
         u32 state = PIPE_ENTER;
         switch (portal.kind) {
         case PORTAL_WARP_BOX: state = BOX_ENTER; break;
-        case PORTAL_HOUSE_DOOR: state = DOOR_ENTER; break;
+        case PORTAL_WARP_DOOR: state = DOOR_ENTER; break;
         case PORTAL_HOUSE_GOAL: state = HOUSE_GOAL_ENTER; break;
         default: break;
         }
@@ -3043,7 +3164,7 @@ void msr_coop_portal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 f
     if (!portal_active() || !portal.departed || portal.kind == PORTAL_MYSTERY_BOX ||
         portal.kind == PORTAL_HOUSE_GOAL) return;
     if (controller == portal.first && ((portal.kind == PORTAL_PIPE && caller == 0x2F61BC) ||
-        (portal.kind == PORTAL_HOUSE_DOOR && caller == 0x3199EC))) {
+        (portal.kind == PORTAL_WARP_DOOR && caller == 0x3199EC))) {
         portal.camera_cut_pending = 1;
         portal.camera_arrived = sched_now_ns();
         // Teleport the hidden partner on the same frame. The exit animation still
@@ -3056,7 +3177,7 @@ void msr_coop_portal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 f
             place_bound_player(&guest, portal.second, pos);
         }
     }
-    if (portal.kind == PORTAL_HOUSE_DOOR) {
+    if (portal.kind == PORTAL_WARP_DOOR) {
         if (trace_positions && caller == 0x3199B0 && controller == (portal.door_next_exit ? portal.second : portal.first))
             msr_receipt("2P test: %s appears at the %s exit at %.2fs",
                         player_name(portal.door_next_exit ? other_player(pipe_rider) : pipe_rider),
@@ -3443,9 +3564,8 @@ static u32 map_guest_call(Cpu* cpu, u32 fn, u32 self) {
 // which goes with the scene (a longer-lived one would keep textures whose video memory the next
 // scene reuses).
 u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the ring, r2 the holder
-    // The directly loaded World 8 finale also has no preloaded holder for the extra brother.
-    int castle_test = spawning && final_world == WORLD_8_FINAL_COURSE_LIST && !holder;
-    if ((!map_busy && !castle_test && !credits_loading && !(spawning && hint_spawn)) || !in_heap(ring)) return holder;
+    // A course loaded without map preload can also lack a holder for the extra brother.
+    if ((!map_busy && !spawning && !credits_loading) || !in_heap(ring)) return holder;
     u32 array = rd32(ring), capacity = rd32(ring + 4), start = rd32(ring + 8), count = rd32(ring + 12);
     if (!in_heap(array) || !count || !capacity || count > capacity) return holder;
     for (u32 k = 0; k < count; k++)
@@ -3456,7 +3576,7 @@ u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the 
     if (told != msr_scene_changes) {
         told = msr_scene_changes;
         msr_receipt("2P: player two's %s archives go into the scene's holder %08X (not %08X)",
-                    castle_test ? "final castle" : hint_spawn ? "Hint Room" : credits_loading ? "credits" : "map", last, holder);
+                    hint_spawn ? "Hint Room" : credits_loading ? "credits" : spawning ? "course" : "map", last, holder);
     }
     return last;
 }
@@ -4163,6 +4283,53 @@ u32 msr_coop_scene_heap(u32 size) {
     return size + 0x200000u;
 }
 
+#ifdef _WIN32
+static u32 current_heap_largest_block(Cpu* cpu, u32 alignment) {
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    msr_call_indirect(&guest, 0x293080u);
+    u32 heap = guest.r[0];
+    if (!in_heap(heap)) return 0;
+    guest.r[1] = alignment;
+    guest.r[14] = 0;
+    msr_call_indirect(&guest, rd32(rd32(heap) + 0x38));  // Largest block at this alignment.
+    return guest.r[0];
+}
+
+int msr_coop_defer_map_preload(Cpu* cpu, u32 size, u32 stage) {
+    if (!test_enabled()) return 0;
+    u32 available = current_heap_largest_block(cpu, 4);
+    if (available >= ((size + 3u) & ~3u)) return 0;
+    msr_receipt("2P: deferred course preload for %.48s (%u bytes needed, largest block %u bytes)",
+                stage ? (const char*)(g_mem + stage) : "course", size, available);
+    return 1;
+}
+
+static u32 scene_group_subheaps(u32 group, u32 from) {
+    u32 count = rd32(group + 0xC), components = rd32(group + 0x10), subheaps = 0;
+    for (u32 i = from; i < count; i++) {
+        u32 component = rd32(components + 4 * i);
+        if (rd32(rd32(component) + 0xC) == 0x1E0568u)
+            subheaps += rd32(component + 0x24);
+    }
+    return subheaps;
+}
+
+static u32 scene_subheaps_remaining(u32 sp, u32 component, u32 index) {
+    u32 left = rd32(component + 0x24) - index;
+    if (rd32(sp + 0x1Cu) != 0x1E73CCu) return left;
+    // Read the scene group and iterator saved by the component initializer.
+    left += scene_group_subheaps(rd32(sp + 4), rd32(sp + 8) + 1);
+    if (rd32(sp + 0x34u) != 0x1E2060u) return left;
+    // The group initializer likewise saved the scene's group-list iterator.
+    u32 scene = rd32(sp + 0x24u), groups = rd32(scene + 0x20);
+    for (u32 i = rd32(sp + 0x28u) + 1; i < rd32(scene + 0x1C); i++)
+        left += scene_group_subheaps(rd32(groups + 4 * i), 0);
+    return left;
+}
+#endif
+
 int msr_coop_final_castle_active(void) {
     return final_castle_loading && msr_coop_has_players();
 }
@@ -4182,10 +4349,37 @@ void msr_coop_final_castle_postfight(void) {
     msr_receipt("2P test: World 8 final castle set to the post-Bowser state");
 }
 
-u32 msr_coop_final_castle_subheap(u32 size) {
+u32 msr_coop_scene_subheap(Cpu* cpu, u32 size, u32 owner, u32 index) {
     // This test loads the entire finale and both players at once. Leave space for
     // every scene component by using 192 KiB subheaps in the test arena.
-    return msr_coop_final_castle_active() ? 0x30000u : size;
+    if (msr_coop_final_castle_active()) return 0x30000u;
+#ifdef _WIN32
+    if (test_enabled()) {
+        // Leave room in the frame heap for the remaining groups and their bookkeeping.
+        const u32 metadata_per_group = 0x100u;
+        const u32 scene_margin = 0x20000u;
+        u32 left = scene_subheaps_remaining(cpu->r[13], owner, index);
+        u32 available = current_heap_largest_block(cpu, 16);
+        if (left && available > scene_margin) {
+            u32 budget = (available - scene_margin) / left;
+            if (budget >= 0x30000u + metadata_per_group && budget < size + metadata_per_group) {
+                u32 reduced = (budget - metadata_per_group) & ~0xFFFu;
+                static unsigned logged_scene = ~0u;
+                if (trace_positions && logged_scene != msr_scene_changes) {
+                    logged_scene = msr_scene_changes;
+                    msr_receipt("2P test: scene subheaps start at %u bytes (%u groups, %u bytes available)",
+                                reduced, left, available);
+                }
+                return reduced;
+            }
+        }
+    }
+#else
+    (void)cpu;
+    (void)owner;
+    (void)index;
+#endif
+    return size;
 }
 
 void msr_heap_full(u32 heap, u32 size) {
