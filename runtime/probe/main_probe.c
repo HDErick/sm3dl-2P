@@ -121,7 +121,10 @@ static int run_game(const char* data, const char* output, int interactive) {
         extern u64 msr_time_limit_ns;
         extern unsigned msr_frame_every;
         const char* e = getenv("MSR_SECONDS");
-        if (interactive) msr_time_limit_ns = ~(u64)0;
+        if (interactive) {
+            msr_time_limit_ns = ~(u64)0;
+            msr_svc_limit = ~0u;
+        }
         if (e) msr_time_limit_ns = (u64)atoi(e) * 1000000000ull;
         if (getenv("MSR_FPS60")) {   // the port menu's 60 fps (os/sched.c)
             extern volatile u32 msr_frame_limit_ms;

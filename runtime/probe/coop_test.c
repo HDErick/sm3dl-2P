@@ -27,6 +27,7 @@ enum {
     MARIO_VOICE = 0x003f1c80,
     HIT_SENSOR_ACTOR = 0x28,
     PLAYER_INPUT = 0x78,
+    PLAYER_BOUND_SENSOR = 0x8c,
     PLAYER_CLIMB_CONTROLLER = 0x94,
     TREE_CLIMB_STATE = 0x60,
     TREE_CLIMB_STATE_SIZE = 0x24,
@@ -39,6 +40,7 @@ static int enabled = -1;
 static int spawning, entered_course, course_entrance, trace_positions;
 static int hint_spawn;
 static u32 mario, luigi;
+static Cpu* player_two_cpu;
 static unsigned last_second;
 static u64 boot_right_until;
 extern volatile unsigned msr_scene_changes;
@@ -154,6 +156,40 @@ int msr_coop_has_players(void) {
     return luigi && player_scene == COURSE_ID;
 }
 
+// The native resolver looks for a Luigi-specific action before using the shared action.
+// The course's Player actor exposes the shared "Mario" name for its animation bank.
+// Standalone map and demo models instead keep the character's actual model name.
+u32 msr_coop_animation_character(Cpu* cpu, u32 model, u32 selected) {
+    if (!test_enabled() || !in_heap(model)) return selected;
+    if (rd32(model) == PLAYER_VTABLE && player_scene == COURSE_ID) {
+        if (model == mario) return p1_is_luigi;
+        if (model == luigi || (spawning && cpu == player_two_cpu)) return !p1_is_luigi;
+    }
+    if (rd32(model) != 0x3C6A14u) return selected;
+    u32 wrapper = rd32(model + 0x28);
+    u32 name = in_heap(wrapper) ? rd32(wrapper + 4) : 0;
+    if (!in_heap(name) && (name < 0x100000u || name > 0x3DFFF8u)) return selected;
+    const char* character = (const char*)(g_mem + name);
+    if (!strncmp(character, "Luigi", 5)) return 1;
+    if (!strncmp(character, "Mario", 5)) return 0;
+    return selected;
+}
+
+void msr_coop_animation_playback(u32 player, u32 action) {
+    if (!trace_positions || !msr_coop_has_players() || (player != mario && player != luigi) ||
+        action < 0x100000u || action >= 0x17fffe00u) return;
+    const char* name = (const char*)(g_mem + action);
+    unsigned action_bit = !strcmp(name, "Wait") ? 1u : !strcmp(name, "Move") ? 2u :
+                          !strcmp(name, "LuigiWait") ? 4u : !strcmp(name, "LuigiMove") ? 8u : 0;
+    static unsigned scene;
+    static unsigned logged[2];
+    if (scene != COURSE_ID) { scene = COURSE_ID; logged[0] = logged[1] = 0; }
+    unsigned* seen = &logged[player == luigi];
+    if (!action_bit || (*seen & action_bit)) return;
+    *seen |= action_bit;
+    msr_receipt("2P test: player %d (%s) resolved animation %s", 1 + (player == luigi), player_name(player), name);
+}
+
 static u32 revive_arrival_hold(Cpu* cpu, u32 actor, u32 held);
 
 // Both actors are initialized from the same course spawn. The intro only holds the
@@ -236,15 +272,13 @@ static float distance_sq(const float a[3], const float b[3]) {
 // lookup (0x159CB4). Those reads get the leader; everything else still gets Mario.
 // The lead is measured along the camera's own horizontal view direction (into the screen), from
 // its position and look-at point each course frame (0x140408), and changes hands only past a
-// margin. A player left far behind (or falling far below) is put down beside the leader, on the
-// last spot where the leader stood still.
+// margin. A player who falls far behind or below the leader leaves play until they rejoin.
 enum { LEAD_MARGIN = 400, LOST_DISTANCE = 1800, LOST_DROP = 1200 };   // lost: past FRAME_MAX
 static u32 camera_leader;               // the actor the camera follows (0: player one)
 static unsigned leader_scene;
 static float view_x, view_z = -1.0f;    // the camera's horizontal view direction
-static float safe_spot[3], safe_last_y;
-static int safe_valid, safe_frames;
-static u64 lost_since, caught_up_at;
+static u64 lost_since;
+static u32 pending_lost_player;
 
 // MSR_COOP_CAMERA: "both" (the default) frames both players, "leader" follows the leader alone,
 // "mario" leaves the game's camera on Mario.
@@ -261,8 +295,7 @@ static int camera_follows_leader(void) { return camera_mode() != 0; }
 // Both players in frame, as in Super Mario 3D World: the camera's frame data (0x140408 r1, rebuilt
 // by the game every frame: +0x34 the position, +0x40 the look-at point) is moved from the leader to
 // the point halfway between the players, and pulled back along its own line of sight far enough
-// for both to fit. Past FRAME_FULL apart it gives way, by FRAME_MAX, to the leader alone (the
-// leader then changes hands as before, and a player left far behind is brought to the leader).
+// for both to fit. Past FRAME_FULL apart it gives way, by FRAME_MAX, to the leader alone.
 // Both eased, so changes never jump.
 enum { FRAME_FULL = 1100, FRAME_MAX = 1550, FRAME_EDGE = 220, FRAME_BACK_MAX = 1800 };
 static float frame_shift[3], frame_back;
@@ -343,8 +376,8 @@ static int leader_frame(u32 cam) {
     if (!msr_coop_has_players() || leader_scene != COURSE_ID) {
         camera_leader = 0;
         leader_scene = COURSE_ID;
-        safe_valid = 0;
         lost_since = 0;
+        pending_lost_player = 0;
         if (!msr_coop_has_players()) return 0;
     }
     if (cam >= 0x08000000u && cam < 0x18000000u - 0x60u) {
@@ -378,19 +411,13 @@ static int leader_frame(u32 cam) {
         if (camera_leader == luigi && mario_ahead > luigi_ahead + LEAD_MARGIN) next = mario;
         if (next != camera_leader) {
             camera_leader = next;
-            safe_valid = 0;
-            safe_frames = 0;
+            lost_since = 0;
             if (trace_positions) msr_receipt("2P test: the camera follows %s at %.2fs", player_name(next), sched_now_ns() / 1e9);
         }
     }
 
-    // The leader's last still spot: the same height for a third of a second (on the ground).
     float* lead = camera_leader == luigi ? lp : mp;
     float* trail = camera_leader == luigi ? mp : lp;
-    if (fabsf(lead[1] - safe_last_y) < 0.5f) {
-        if (++safe_frames >= 10) { memcpy(safe_spot, lead, 12); safe_valid = 1; }
-    } else safe_frames = 0;
-    safe_last_y = lead[1];
 
     // Airships use the game's offscreen death check instead of bringing a player forward.
     if (airship_course() || goal_in_progress()) { lost_since = 0; return !pipe_rider; }
@@ -401,13 +428,10 @@ static int leader_frame(u32 cam) {
     int lost = !pipe_rider && (dx * dx + dz * dz > (float)LOST_DISTANCE * LOST_DISTANCE || lead[1] - trail[1] > LOST_DROP);
     if (!lost) { lost_since = 0; return !pipe_rider; }
     if (!lost_since) lost_since = now;
-    if (now - lost_since < 750000000ull || !safe_valid || now - caught_up_at < 3000000000ull) return 0;
-    u32 other = camera_leader == luigi ? mario : luigi;
-    queue_move(other, safe_spot[0] + 70.0f, safe_spot[1] + 100.0f, safe_spot[2]);
-    caught_up_at = now;
-    lost_since = 0;
-    msr_receipt("2P: %s brought beside %s at %.0f %.0f %.0f", player_name(other), player_name(camera_leader),
-                safe_spot[0], safe_spot[1], safe_spot[2]);
+    if (now - lost_since >= 750000000ull) {
+        pending_lost_player = camera_leader == luigi ? mario : luigi;
+        lost_since = 0;
+    }
     return 0;
 }
 
@@ -442,9 +466,11 @@ static void trace_states(void) {
 enum { WAIT_STATE_VT = 0x3CC450, DEATH_QUERY = 0x26EAD0, PWING_LAND_ACTION = 0x3AE0C0,
        GUEST_ZERO_VECTOR = 0x4305F8 };
 #define REVIVE_NS 10000000000ull
+#define REJOIN_NS 3000000000ull
 #define REVIVE_ARRIVAL_LIMIT_NS 4000000000ull
 static u32 wait_state[2];        // each player's standing state object, to come back in
 static int down[2];
+static int left_behind[2];
 static u64 down_at[2];
 static int both_down;
 static unsigned deaths_scene;
@@ -502,25 +528,29 @@ void F_0032CB04(Cpu* c);
 
 u32 msr_coop_flip_jump(Cpu* cpu, u32 primary_jump) {
     if (!msr_coop_has_players()) return primary_jump;
-    if (primary_jump && player_alive(NULL, mario)) return primary_jump;
-    if (!player_alive(NULL, luigi)) return 0;
-    u32 action = rd32(luigi + 0x98);
-    if (!in_heap(action)) return 0;
-
-    // The native JumpFlipBoard predicate reads a per-player jump event.
-    Cpu guest = *cpu;
-    guest.r[0] = action;
-    guest.r[14] = 0;
-    F_0032CB04(&guest);
-    if (guest.r[0] && trace_positions) {
-        static u64 logged_at;
-        u64 now = sched_now_ns();
-        if (now != logged_at) {
-            logged_at = now;
-            msr_receipt("2P test: %s triggered a flip panel at %.2fs", player_name(luigi), now / 1e9);
+    u32 jumper = primary_jump && player_alive(NULL, mario) ? mario : 0;
+    if (!jumper && player_alive(NULL, luigi)) {
+        u32 action = rd32(luigi + 0x98);
+        if (in_heap(action)) {
+            Cpu guest = *cpu;
+            guest.r[0] = action;
+            guest.r[14] = 0;
+            F_0032CB04(&guest);
+            if (guest.r[0]) jumper = luigi;
         }
     }
-    return guest.r[0];
+    if (!jumper) return 0;
+
+    // Share the accepted jump across the group, then gate the next one for 500 ms.
+    static unsigned flip_course;
+    static u64 last_flip;
+    u64 now = sched_now_ns();
+    if (flip_course == COURSE_ID && now - last_flip < 500000000ull)
+        return now - last_flip < 16666667ull;
+    flip_course = COURSE_ID;
+    last_flip = now;
+    if (trace_positions) msr_receipt("2P test: %s triggered a flip panel at %.2fs", player_name(jumper), now / 1e9);
+    return 1;
 }
 
 int msr_coop_ignore_dead_contact(Cpu* cpu, u32 actor) {
@@ -563,7 +593,9 @@ static u32 active_save_record(void) {
 static int revive_ready(u64 now) {
     if (!msr_coop_has_players() || deaths_scene != COURSE_ID || down[0] == down[1]) return -1;
     int i = down[1];
-    if (now - down_at[i] < REVIVE_NS || !player_alive(NULL, i ? mario : luigi)) return -1;
+    u64 delay = left_behind[i] ? REJOIN_NS : REVIVE_NS;
+    if (now - down_at[i] < delay || !player_alive(NULL, i ? mario : luigi)) return -1;
+    if (left_behind[i]) return i;
     u32 record = active_save_record();
     return record && (s16)rd16(record + SAVE_LIVES) >= 1 ? i : -1;
 }
@@ -776,7 +808,7 @@ void msr_coop_hud_camera(u32 cam) {
     revive_prompt.player = -1;
     HudCamera view;
     if ((player < 0 && !show_portal) || !hud_camera(cam, &view)) return;
-    if (show_portal && hud_project(&view, portal_cue.from, portal_cue.screen[0], 1) &&
+    if (show_portal && !portal_cue.projected && hud_project(&view, portal_cue.from, portal_cue.screen[0], 1) &&
         hud_project(&view, portal_cue.to, portal_cue.screen[1], 1))
         portal_cue.projected = now;
     if (player < 0) return;
@@ -818,7 +850,7 @@ void msr_coop_draw_hud(u8* pixels, int bytes_per_pixel) {
         draw_hud_art(pixels, bytes_per_pixel, revive_prompt.x, revive_prompt.y,
                      &revive_art[player ^ p1_is_luigi][0][0][0], REVIVE_ART_WIDTH, REVIVE_ART_HEIGHT, 255);
 
-    if (!portal_cue_active(now) || !portal_cue.projected || now - portal_cue.projected > 200000000ull) return;
+    if (!portal_cue_active(now) || !portal_cue.projected) return;
     const float edge = PORTAL_FACE_SIZE / 2.0f + 3.0f;
     float from[2], to[2];
     for (int i = 0; i < 2; i++) {
@@ -827,9 +859,8 @@ void msr_coop_draw_hud(u8* pixels, int bytes_per_pixel) {
         to[i] = fminf(limit, fmaxf(edge, portal_cue.screen[1][i]));
     }
     float t = (float)(now - portal_cue.started) / PORTAL_CUE_NS;
-    float travel = t * t * (3.0f - 2.0f * t);
-    float x = from[0] + (to[0] - from[0]) * travel;
-    float y = from[1] + (to[1] - from[1]) * travel - 48.0f * t * (1.0f - t);
+    float x = from[0] + (to[0] - from[0]) * t;
+    float y = from[1] + (to[1] - from[1]) * t;
     unsigned opacity = (unsigned)(255.0f * fminf(1.0f, (1.0f - t) * 5.0f));
     int left = (int)(x - PORTAL_FACE_SIZE / 2.0f);
     int top = (int)fmaxf(0.0f, y - PORTAL_FACE_SIZE / 2.0f);
@@ -1021,6 +1052,7 @@ static void deaths_frame(Cpu* cpu) {
         deaths_scene = COURSE_ID;
         deaths_armed = 0;
         memset(down, 0, sizeof down);
+        memset(left_behind, 0, sizeof left_behind);
         memset(wait_state, 0, sizeof wait_state);
         memset(area_death, 0, sizeof area_death);
         both_down = 0;
@@ -1059,6 +1091,24 @@ static void deaths_frame(Cpu* cpu) {
         msr_receipt("2P: %s is down at %.2fs%s", player_name(actor), now / 1e9, both_down ? " (both down)" : "");
     }
     if (both_down) return;
+    u32 lost = pending_lost_player;
+    pending_lost_player = 0;
+    if (lost && leader_scene == COURSE_ID && !pipe_rider && !goal_in_progress() &&
+        player_alive(cpu, lost) && player_alive(cpu, other_player(lost))) {
+        int i = lost == luigi;
+        if (rd32(lost + PLAYER_BOUND_SENSOR)) {
+            Cpu guest = *cpu;
+            guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+            guest.r[0] = lost;
+            guest.r[14] = 0;
+            msr_call_indirect(&guest, rd32(PLAYER_VTABLE + 0x6c));
+        }
+        down[i] = left_behind[i] = 1;
+        down_at[i] = now;
+        revive_visibility(cpu, lost, 0);
+        player_contact_enabled(cpu, lost, 0);
+        msr_receipt("2P: %s fell behind at %.2fs and can rejoin with A after the wait", player_name(lost), now / 1e9);
+    }
     int ready = revive_ready(now);
     for (int i = 0; i < 2; i++) {
         u32 actor = i ? luigi : mario, other = i ? mario : luigi;
@@ -1067,12 +1117,13 @@ static void deaths_frame(Cpu* cpu) {
         float p[3];
         u32 controller = rd32(actor + PLAYER_CLIMB_CONTROLLER);
         if (!in_heap(controller) || !player_position(other, p)) continue;
-        make_big(cpu, actor);
+        if (!left_behind[i]) make_big(cpu, actor);
         if (wait_state[i] && player_state(actor) != wait_state[i]) set_player_state(actor, wait_state[i] + 0xC);
         // Wait for the native landing hold before placing the new model at ground height.
         p[0] += 70.0f;
         revive_visibility(cpu, actor, 0);
         down[i] = 0;
+        left_behind[i] = 0;
         revive_arrival[i].course = COURSE_ID;
         revive_arrival[i].requested = now;
         revive_arrival[i].started = 0;
@@ -1586,7 +1637,6 @@ static int actor_targets_player(u32 vtable) {
 static u32 actor_target;
 static Cpu* actor_target_cpu;
 static int targeting_npc;
-static Cpu* player_two_cpu;
 
 // The original getter returns the single physics table chosen when Player 1 was created.
 // Use the other brother's native table for the second player's own update and initialization.
@@ -1638,6 +1688,11 @@ u32 msr_coop_switch_buttons(Cpu* cpu, u32 slot, u32 fallback, int pressed) {
 #endif
 
 int msr_coop_actor_step(Cpu* cpu, u32 actor, u32 method, u32 resume) {
+    if (msr_coop_has_players() && deaths_scene == COURSE_ID &&
+        ((actor == mario && left_behind[0]) || (actor == luigi && left_behind[1]))) {
+        cpu->r[14] = cpu->pc = resume;
+        return 1;
+    }
     if (msr_coop_has_players() && actor == luigi) {
         cpu->r[14] = resume;
         player_two_step(cpu, method);
@@ -1718,22 +1773,54 @@ void msr_coop_cosmic_note_model(u32 wrapper) {
 }
 
 // CGFX model offsets are relative to the address of the offset itself.
+static u32 cgfx_ref(u32 field) {
+    u32 relative = rd32(field);
+    return relative ? field + relative : 0;
+}
+
+static void cgfx_set_ref(u32 field, u32 target) {
+    wr32(field, target ? target - field : 0);
+}
+
+static struct {
+    unsigned scene;
+    u32 source_vertices, source_indices;
+    u32 vertices, indices;
+} cosmic_eye_draw;
+
+int msr_coop_cosmic_eye_buffers(u32 vertices, u32 indices, u32* eye_vertices, u32* eye_indices) {
+    if (!cosmic_eye_draw.vertices || cosmic_eye_draw.scene != msr_scene_changes ||
+        vertices != cosmic_eye_draw.source_vertices || indices != cosmic_eye_draw.source_indices) return 0;
+    *eye_vertices = cosmic_eye_draw.vertices;
+    *eye_indices = cosmic_eye_draw.indices;
+    return 1;
+}
+
 // Keep Luigi's mesh and skeleton and give this instance the native clone materials.
 static u32 cosmic_purple_model(Cpu* cpu, u32 model, u32 ghost_model, u32* group_name) {
     static const char clone_group[] = "LuigiCosmicClone";
     enum {
-        CMDL_HEADER_SIZE = 0xe4, MATERIAL_COUNT = 0xbc, MATERIAL_DICTIONARY = 0xc0,
+        CMDL_HEADER_SIZE = 0xe4, MESH_COUNT = 0xb4, MESH_TABLE = 0xb8,
+        MESH_SIZE = 0x88, MESH_SHAPE = 0x18, MESH_MATERIAL = 0x1c, MESH_OWNER = 0x20,
+        MATERIAL_COUNT = 0xbc, MATERIAL_DICTIONARY = 0xc0, SHAPE_COUNT = 0xc4, SHAPE_TABLE = 0xc8,
+        SHAPE_HEADER_SIZE = 0x44, SHAPE_GROUP_COUNT = 0x2c, SHAPE_GROUP_TABLE = 0x30,
+        SHAPE_STREAM_COUNT = 0x38, SHAPE_STREAM_TABLE = 0x3c,
+        GROUP_SIZE = 0x14, GROUP_BONES = 4, GROUP_FACE_COUNT = 0xc, GROUP_FACE_TABLE = 0x10,
+        FACE_INDEX_TABLE = 4, INDEX_DATA_SIZE = 8,
+        INDEX_DATA = 0xc, INDEX_GPU_ADDRESS = 0x20,
+        STREAM_DATA_SIZE = 0x14, STREAM_DATA = 0x18,
+        STREAM_GPU_ADDRESS = 0x1c, STREAM_STRIDE = 0x24,
+        EYE_STREAM_COUNT = 2, EYE_VERTEX_STRIDE = 0x28, GHOST_VERTEX_STRIDE = 0x20,
+        EYE_COLOR_OFFSET = 0x20, EYE_BONE_OFFSET = 0x24, EYE_HEAD_BONE = 19, EYE_HEAD_PALETTE_INDEX = 1,
         DICT_ROOT_SIZE = 0x1c, DICT_ENTRY_SIZE = 0x10, DICT_ENTRY_VALUE = 0xc,
-        LUIGI_MATERIAL_COUNT = 5, LUIGI_EYE = 2,
-        GHOST_MATERIAL_COUNT = 2,
+        LUIGI_MATERIAL_COUNT = 5, LUIGI_EYE = 2, LUIGI_SHAPE_COUNT = 6, LUIGI_EYE_SHAPE = 3,
+        GHOST_MATERIAL_COUNT = 2, GHOST_EYE = 1,
     };
     if (!in_heap(ghost_model) || rd32(ghost_model + 4) != 0x4C444D43u ||
         rd32(ghost_model + MATERIAL_COUNT) != GHOST_MATERIAL_COUNT ||
         rd32(model + MATERIAL_COUNT) != LUIGI_MATERIAL_COUNT) return 0;
-    u32 dict_field = model + MATERIAL_DICTIONARY;
-    u32 ghost_dict_field = ghost_model + MATERIAL_DICTIONARY;
-    u32 dict = dict_field + rd32(dict_field);
-    u32 ghost_dict = ghost_dict_field + rd32(ghost_dict_field);
+    u32 dict = cgfx_ref(model + MATERIAL_DICTIONARY);
+    u32 ghost_dict = cgfx_ref(ghost_model + MATERIAL_DICTIONARY);
     if (!in_heap(dict) || rd32(dict) != 0x54434944u || rd32(dict + 8) != LUIGI_MATERIAL_COUNT ||
         !in_heap(ghost_dict) || rd32(ghost_dict) != 0x54434944u ||
         rd32(ghost_dict + 8) != GHOST_MATERIAL_COUNT) return 0;
@@ -1741,36 +1828,153 @@ static u32 cosmic_purple_model(Cpu* cpu, u32 model, u32 ghost_model, u32* group_
     u32 ghost_material[GHOST_MATERIAL_COUNT];
     for (unsigned i = 0; i < GHOST_MATERIAL_COUNT; i++) {
         u32 entry = ghost_dict + DICT_ROOT_SIZE + i * DICT_ENTRY_SIZE + DICT_ENTRY_VALUE;
-        ghost_material[i] = entry + rd32(entry);
+        ghost_material[i] = cgfx_ref(entry);
         if (!in_heap(ghost_material[i]) || rd32(ghost_material[i] + 4) != 0x424F544Du) return 0;
     }
 
+    u32 meshes = cgfx_ref(model + MESH_TABLE);
+    u32 shapes = cgfx_ref(model + SHAPE_TABLE);
+    if (rd32(model + SHAPE_COUNT) != LUIGI_SHAPE_COUNT || rd32(model + MESH_COUNT) != LUIGI_SHAPE_COUNT ||
+        !in_heap(meshes) || !in_heap(shapes)) return 0;
+    u32 eye_mesh = cgfx_ref(meshes + 4 * LUIGI_EYE_SHAPE);
+    if (!in_heap(eye_mesh) || rd32(eye_mesh + MESH_SHAPE) != LUIGI_EYE_SHAPE ||
+        rd32(eye_mesh + MESH_MATERIAL) != LUIGI_EYE || cgfx_ref(eye_mesh + MESH_OWNER) != model) return 0;
+    u32 eye_shape = cgfx_ref(shapes + 4 * LUIGI_EYE_SHAPE);
+    if (!in_heap(eye_shape) || rd32(eye_shape + 4) != 0x4A424F53u ||
+        rd32(eye_shape + SHAPE_STREAM_COUNT) != EYE_STREAM_COUNT) return 0;
+    u32 streams = cgfx_ref(eye_shape + SHAPE_STREAM_TABLE);
+    if (!in_heap(streams)) return 0;
+    u32 stream = cgfx_ref(streams);
+    if (!in_heap(stream) || rd32(stream) != 0x40000002u || rd32(stream + STREAM_STRIDE) != EYE_VERTEX_STRIDE) return 0;
+    if (rd32(eye_shape + SHAPE_GROUP_COUNT) != 1) return 0;
+    u32 group = cgfx_ref(cgfx_ref(eye_shape + SHAPE_GROUP_TABLE));
+    u32 bones = in_heap(group) ? cgfx_ref(group + GROUP_BONES) : 0;
+    if (!in_heap(bones) || rd32(group) != 2 || rd32(group + 8) != 2 ||
+        rd32(bones + 4 * EYE_HEAD_PALETTE_INDEX) != EYE_HEAD_BONE) return 0;
+
+    u32 ghost_meshes = cgfx_ref(ghost_model + MESH_TABLE);
+    u32 ghost_shapes = cgfx_ref(ghost_model + SHAPE_TABLE);
+    u32 ghost_eye = 0;
+    if (!in_heap(ghost_meshes) || !in_heap(ghost_shapes) ||
+        rd32(ghost_model + MESH_COUNT) > 8 || rd32(ghost_model + SHAPE_COUNT) > 8) return 0;
+    for (u32 i = 0; i < rd32(ghost_model + MESH_COUNT); i++) {
+        u32 mesh = cgfx_ref(ghost_meshes + 4 * i);
+        if (!in_heap(mesh) || rd32(mesh + MESH_MATERIAL) != GHOST_EYE) continue;
+        u32 shape = rd32(mesh + MESH_SHAPE);
+        if (shape >= rd32(ghost_model + SHAPE_COUNT)) return 0;
+        ghost_eye = cgfx_ref(ghost_shapes + 4 * shape);
+        break;
+    }
+    if (!in_heap(ghost_eye) || rd32(ghost_eye + SHAPE_GROUP_COUNT) != 1 ||
+        rd32(ghost_eye + SHAPE_STREAM_COUNT) == 0) return 0;
+    u32 ghost_group = cgfx_ref(cgfx_ref(ghost_eye + SHAPE_GROUP_TABLE));
+    u32 ghost_stream = cgfx_ref(cgfx_ref(ghost_eye + SHAPE_STREAM_TABLE));
+    if (!in_heap(ghost_group) || !in_heap(ghost_stream) || rd32(ghost_stream) != 0x40000002u ||
+        rd32(ghost_stream + STREAM_STRIDE) != GHOST_VERTEX_STRIDE) return 0;
+    u32 ghost_vertices = cgfx_ref(ghost_stream + STREAM_DATA);
+    u32 ghost_bytes = rd32(ghost_stream + STREAM_DATA_SIZE);
+    u32 ghost_faces = cgfx_ref(ghost_group + GROUP_FACE_TABLE);
+    if (!in_heap(ghost_vertices) || !ghost_bytes || ghost_bytes > 18 * GHOST_VERTEX_STRIDE ||
+        ghost_bytes % GHOST_VERTEX_STRIDE || !in_heap(ghost_faces) ||
+        rd32(ghost_group + GROUP_FACE_COUNT) != 1) return 0;
+    u32 face = cgfx_ref(ghost_faces);
+    u32 face_indices = in_heap(face) ? cgfx_ref(face + FACE_INDEX_TABLE) : 0;
+    u32 index_stream = in_heap(face_indices) ? cgfx_ref(face_indices) : 0;
+    u32 indices = in_heap(index_stream) ? cgfx_ref(index_stream + INDEX_DATA) : 0;
+    if (!in_heap(indices) || rd32(face) != 1) return 0;
+    u32 index_bytes = rd32(index_stream + INDEX_DATA_SIZE);
+    u32 native_vertices = rd32(stream + STREAM_GPU_ADDRESS);
+    u32 native_indices = rd32(index_stream + INDEX_GPU_ADDRESS);
+    if (!index_bytes || index_bytes > 128 || native_vertices < 0x1f000000u || native_vertices >= 0x1f600000u ||
+        native_indices < 0x1f000000u || native_indices >= 0x1f600000u) return 0;
+    u32 vertex_count = ghost_bytes / GHOST_VERTEX_STRIDE;
+    u32 vertex_bytes = vertex_count * EYE_VERTEX_STRIDE;
+
     const u32 dict_size = DICT_ROOT_SIZE + LUIGI_MATERIAL_COUNT * DICT_ENTRY_SIZE;
+    const u32 shape_table_size = LUIGI_SHAPE_COUNT * sizeof(u32);
     Cpu guest = *cpu;
     guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
     guest.r[14] = 0;
-    guest.r[0] = CMDL_HEADER_SIZE + dict_size + sizeof clone_group;
+    guest.r[0] = CMDL_HEADER_SIZE + dict_size + 2 * shape_table_size + MESH_SIZE + SHAPE_HEADER_SIZE +
+                 sizeof(u32) + GROUP_SIZE + vertex_bytes + index_bytes + sizeof clone_group + 2 * 0x1f;
     F_002932A8(&guest);
     u32 copy = guest.r[0];
     if (!in_heap(copy)) return 0;
     u32 copy_dict = copy + CMDL_HEADER_SIZE;
+    u32 copy_meshes = copy_dict + dict_size;
+    u32 copy_mesh = copy_meshes + shape_table_size;
+    u32 copy_shapes = copy_mesh + MESH_SIZE;
+    u32 copy_eye = copy_shapes + shape_table_size;
+    u32 copy_groups = copy_eye + SHAPE_HEADER_SIZE;
+    u32 copy_group = copy_groups + sizeof(u32);
+    u32 copy_vertices = (copy_group + GROUP_SIZE + 0x1f) & ~0x1fu;
+    u32 copy_indices = (copy_vertices + vertex_bytes + 0x1f) & ~0x1fu;
     memcpy(g_mem + copy, g_mem + model, CMDL_HEADER_SIZE);
     memcpy(g_mem + copy_dict, g_mem + dict, dict_size);
-    static const u8 offsets[] = {0x0c, 0x14, 0x2c, 0xb8, 0xc8, 0xd0, 0xe0};
+    static const u8 offsets[] = {0x0c, 0x14, 0x2c, 0xd0, 0xe0};
     for (unsigned i = 0; i < sizeof offsets; i++) {
         u32 relative = rd32(model + offsets[i]);
         if (relative) wr32(copy + offsets[i], relative + model - copy);
     }
-    wr32(copy + MATERIAL_DICTIONARY, copy_dict - (copy + MATERIAL_DICTIONARY));
+    cgfx_set_ref(copy + MATERIAL_DICTIONARY, copy_dict);
+    cgfx_set_ref(copy + MESH_TABLE, copy_meshes);
+    cgfx_set_ref(copy + SHAPE_TABLE, copy_shapes);
+    memcpy(g_mem + copy_mesh, g_mem + eye_mesh, MESH_SIZE);
+    static const u8 mesh_offsets[] = {0x0c, 0x14, 0x70};
+    for (unsigned i = 0; i < sizeof mesh_offsets; i++)
+        cgfx_set_ref(copy_mesh + mesh_offsets[i], cgfx_ref(eye_mesh + mesh_offsets[i]));
+    // The mesh resolves its shape through its owner, which must be this copy.
+    cgfx_set_ref(copy_mesh + MESH_OWNER, copy);
+    memcpy(g_mem + copy_eye, g_mem + eye_shape, SHAPE_HEADER_SIZE);
+    static const u8 eye_offsets[] = {0x0c, 0x14, 0x1c, SHAPE_STREAM_TABLE, 0x40};
+    for (unsigned i = 0; i < sizeof eye_offsets; i++)
+        cgfx_set_ref(copy_eye + eye_offsets[i], cgfx_ref(eye_shape + eye_offsets[i]));
+    cgfx_set_ref(copy_eye + SHAPE_GROUP_TABLE, copy_groups);
+    cgfx_set_ref(copy_groups, copy_group);
+    memcpy(g_mem + copy_group, g_mem + group, GROUP_SIZE);
+    cgfx_set_ref(copy_group + GROUP_BONES, bones);
+    cgfx_set_ref(copy_group + GROUP_FACE_TABLE, ghost_faces);
+    memcpy(g_mem + copy_indices, g_mem + indices, index_bytes);
+    // Convert the ghost's rigid eye vertices from head-local coordinates to
+    // Small Luigi's bind pose and skin them to his head. Move them slightly
+    // forward so they sit in front of the surrounding face mesh.
+    for (u32 i = 0; i < vertex_count; i++) {
+        float ghost_vertex[8];
+        memcpy(ghost_vertex, g_mem + ghost_vertices + i * GHOST_VERTEX_STRIDE, sizeof ghost_vertex);
+        float eye_x = copysignf(8.85f, ghost_vertex[2]);
+        float vertex[] = {
+            eye_x + 0.8f * (ghost_vertex[2] - eye_x),
+            81.5f - 0.8f * (ghost_vertex[1] + 21.56f),
+            ghost_vertex[0] + 0.5f,
+            ghost_vertex[5], -ghost_vertex[4], ghost_vertex[3], ghost_vertex[6], ghost_vertex[7],
+        };
+        u32 dst = copy_vertices + i * EYE_VERTEX_STRIDE;
+        memcpy(g_mem + dst, vertex, sizeof vertex);
+        wr32(dst + EYE_COLOR_OFFSET, 0xffffffffu);
+        wr32(dst + EYE_BONE_OFFSET, EYE_HEAD_PALETTE_INDEX);
+    }
+    for (unsigned i = 0; i < LUIGI_SHAPE_COUNT; i++) {
+        u32 mesh = i == LUIGI_EYE_SHAPE ? copy_mesh : cgfx_ref(meshes + 4 * i);
+        u32 shape = i == LUIGI_EYE_SHAPE ? copy_eye : cgfx_ref(shapes + 4 * i);
+        cgfx_set_ref(copy_meshes + 4 * i, mesh);
+        cgfx_set_ref(copy_shapes + 4 * i, shape);
+    }
     for (unsigned i = 0; i < LUIGI_MATERIAL_COUNT; i++) {
         u32 node = copy_dict + DICT_ROOT_SIZE + i * DICT_ENTRY_SIZE;
         u32 name = node + 8;
         u32 value = node + DICT_ENTRY_VALUE;
         wr32(name, rd32(name) + dict - copy_dict);
-        wr32(value, ghost_material[i == LUIGI_EYE] - value);
+        wr32(value, ghost_material[i == LUIGI_EYE ? GHOST_EYE : 0] - value);
     }
-    *group_name = copy_dict + dict_size;
+    *group_name = copy_indices + index_bytes;
     memcpy(g_mem + *group_name, clone_group, sizeof clone_group);
+    // The native command lists combine Luigi's uploaded vertex stream and the
+    // ghost's eye indices. This pair identifies only the clone's eye draw.
+    cosmic_eye_draw.scene = msr_scene_changes;
+    cosmic_eye_draw.source_vertices = native_vertices - 0x07000000u;
+    cosmic_eye_draw.source_indices = native_indices - 0x07000000u;
+    cosmic_eye_draw.vertices = copy_vertices + 0x0c000000u;
+    cosmic_eye_draw.indices = copy_indices + 0x0c000000u;
     return copy;
 }
 
@@ -2552,16 +2756,16 @@ void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn)
 // Dokan and WarpCube have one controller slot. Run their native entry states for each rider,
 // holding the first inside before using the same exit sequence for both.
 enum { PORTAL_CONTROLLER = 0x60, PORTAL_DESTINATION = 0x64, PIPE_ENTER = 0x3F270C,
-       BOX_ENTER = 0x3F2CF8, BOX_PREPARE_EXIT = 0x3F2D0C, MYSTERY_ENTER = 0x3F2D3C, PLAYER_BOUND_SENSOR = 0x8C,
+       BOX_ENTER = 0x3F2CF8, BOX_PREPARE_EXIT = 0x3F2D0C, MYSTERY_ENTER = 0x3F2D3C,
        PLAYER_BIND_SENSOR = 0x90, BOUND_STATE_VT = 0x3CC2BC, BOUND_TO_WAIT_STATE = 0xA0,
        BOUND_STATE_INTERFACE = 0x28,
        PIPE_RELEASE = 0x2F5DF8, PIPE_SIDE_RELEASE = 0x2F5D34, BOX_RELEASE = 0x319314,
        DOOR_ENTER = 0x3F2D14, DOOR_PREPARE_EXIT = 0x3F2D1C, HOUSE_GOAL_ENTER = 0x3F15EC,
-       DOOR_WAIT_ANIMATION = 0x3BFB84 };
+       DOOR_WAIT_ANIMATION = 0x3BFB84, CANNON_ENTER = 0x3F2834 };
 #define PIPE_EXIT_DELAY_NS 800000000ull
-#define DOOR_EXIT_DELAY_NS 100000000ull
+#define DOOR_EXIT_DELAY_NS 20000000ull
 #define PORTAL_CAMERA_CUT_NS 300000000ull
-enum PortalKind { PORTAL_PIPE, PORTAL_WARP_BOX, PORTAL_MYSTERY_BOX, PORTAL_WARP_DOOR, PORTAL_HOUSE_GOAL };
+enum PortalKind { PORTAL_PIPE, PORTAL_WARP_BOX, PORTAL_MYSTERY_BOX, PORTAL_WARP_DOOR, PORTAL_HOUSE_GOAL, PORTAL_CANNON };
 typedef struct {
     u64 due;
     u32 fn, arg, value[4];
@@ -2581,6 +2785,7 @@ static struct {
 void F_0027A154(Cpu* c);
 void F_002179B8(Cpu* c);
 void F_00273000(Cpu* c);
+static void portal_state(Cpu* cpu, u32 actor, u32 state);
 
 static int portal_active(void) {
     return pipe_rider && portal.course == COURSE_ID && msr_coop_has_players();
@@ -2592,6 +2797,7 @@ static const char* portal_name(void) {
     case PORTAL_HOUSE_GOAL: return "Toad House door";
     case PORTAL_MYSTERY_BOX: return "mystery box";
     case PORTAL_WARP_BOX: return "warp box";
+    case PORTAL_CANNON: return "cannon";
     default: return "pipe";
     }
 }
@@ -2659,11 +2865,11 @@ static int coop_door_enabled(u32 door, int goal_door) {
 }
 
 // A subsequent bind must leave the first rider's controller in the door.
-int msr_coop_door_contact(Cpu* cpu, u32 door, u32 message, u32 sender, u32 receiver, int goal_door) {
-    if (!coop_door_enabled(door, goal_door) || (message != 0x37 && message != 0x38)) return -1;
+static int portal_join_on_contact(Cpu* cpu, u32 entrance, u32 message, u32 sender, u32 receiver) {
+    if (message != 0x37 && message != 0x38) return -1;
     u32 actor = tree_contact_player(sender);
     if (!actor) return -1;
-    if (!player_alive(cpu, actor) || msr_coop_portal_reject(door, message, sender)) return 0;
+    if (!player_alive(cpu, actor) || msr_coop_portal_reject(entrance, message, sender)) return 0;
     if (!portal_active()) return -1;
     if (message == 0x37) return 1;
     portal.second = portal_bind(cpu, receiver, sender);
@@ -2672,6 +2878,28 @@ int msr_coop_door_contact(Cpu* cpu, u32 door, u32 message, u32 sender, u32 recei
     if (trace_positions)
         msr_receipt("2P test: %s reached the %s at %.2fs (by contact)",
                     player_name(actor), portal_name(), sched_now_ns() / 1e9);
+    return 1;
+}
+
+int msr_coop_door_contact(Cpu* cpu, u32 door, u32 message, u32 sender, u32 receiver, int goal_door) {
+    if (!coop_door_enabled(door, goal_door)) return -1;
+    return portal_join_on_contact(cpu, door, message, sender, receiver);
+}
+
+int msr_coop_cannon_contact(Cpu* cpu, u32 cannon, u32 message, u32 sender, u32 receiver) {
+    if (!msr_coop_has_players()) return -1;
+    return portal_join_on_contact(cpu, cannon, message, sender, receiver);
+}
+
+int msr_coop_cannon_begin(Cpu* cpu, u32 cannon, u32 sender, u32 receiver) {
+    if (!msr_coop_has_players()) return 0;
+    u32 actor = tree_contact_player(sender), controller = rd32(cannon + PORTAL_CONTROLLER);
+    float pos[3];
+    if (!actor || !in_heap(controller) || !player_position(actor, pos)) return 0;
+    portal_begin(cpu, cannon, receiver, controller, actor, PORTAL_CANNON, pos);
+    portal.started = 1;
+    if (trace_positions)
+        msr_receipt("2P test: %s reached the cannon at %.2fs", player_name(actor), sched_now_ns() / 1e9);
     return 1;
 }
 
@@ -2788,6 +3016,30 @@ static int portal_wait_for_partner(Cpu* cpu, u64 now) {
         portal_cue.started = 0;
     }
     return 0;
+}
+
+u32 msr_coop_cannon_entry_done(Cpu* cpu, u32 done, u32 cannon) {
+    if (!done || !portal_active() || portal.kind != PORTAL_CANNON || portal.entrance != cannon || portal.departed)
+        return done;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    if (!portal.first_inside || portal.entering_second) {
+        guest.r[0] = rd32(cannon + PORTAL_CONTROLLER);
+        F_002179B8(&guest);
+    }
+    if (portal_wait_for_partner(cpu, sched_now_ns())) return 0;
+    if (portal.second && !portal.entering_second) {
+        portal.entering_second = 1;
+        wr32(cannon + PORTAL_CONTROLLER, portal.second);
+        portal_state(&guest, cannon, CANNON_ENTER);
+        return 0;
+    }
+    wr32(cannon + PORTAL_CONTROLLER, portal.first);
+    portal.departed = 1;
+    guest.r[14] = 0;
+    F_00278614(&guest);
+    return done;
 }
 
 static int mystery_entry(u32 box) {
@@ -2959,6 +3211,28 @@ static void portal_finish(void) {
     pipe_rider = 0;
 }
 
+// The cannon aims and moves its camera once. Repeat only the controller actions
+// that launch, carry, animate and release the other rider.
+void msr_coop_cannon_call(Cpu* cpu, u32 cannon, u32 controller, u32 arg, u32 fn, int release) {
+    if (!portal_active() || portal.kind != PORTAL_CANNON || portal.entrance != cannon || !portal.departed ||
+        controller != (release ? cannon + PORTAL_CONTROLLER : portal.first)) return;
+    if (in_heap(portal.second)) {
+        Cpu guest = *cpu;
+        guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+        guest.r[0] = portal.second;
+        guest.r[1] = arg;
+        guest.r[14] = 0;
+        if (release) {
+            guest.r[0] = guest.r[13];
+            wr32(guest.r[0], portal.second);
+        }
+        msr_call_indirect(&guest, fn);
+        if (trace_positions && fn == 0x2695B0u)
+            msr_receipt("2P test: both players launched from the cannon at %.2fs", sched_now_ns() / 1e9);
+    }
+    if (release) portal_finish();
+}
+
 static void portal_exit_offset(float pos[3]) {
     pos[0] -= 80.0f * portal.exit_dz;
     pos[2] += 80.0f * portal.exit_dx;
@@ -3061,7 +3335,7 @@ static void portal_play_exit(Cpu* cpu, const PortalExitCall* call) {
 
 static void portal_frame(Cpu* cpu) {
     if (!portal_active()) return;
-    if (portal.kind == PORTAL_HOUSE_GOAL || portal.kind == PORTAL_WARP_DOOR) return;
+    if (portal.kind == PORTAL_HOUSE_GOAL || portal.kind == PORTAL_WARP_DOOR || portal.kind == PORTAL_CANNON) return;
     if (portal.kind == PORTAL_MYSTERY_BOX) {
         portal_look_for_warp_partner(cpu);
         return;
@@ -3162,7 +3436,7 @@ u32 msr_coop_warp_primary_position(u32 controller, u32 pos, u32 caller, u32 sp) 
 
 void msr_coop_portal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn) {
     if (!portal_active() || !portal.departed || portal.kind == PORTAL_MYSTERY_BOX ||
-        portal.kind == PORTAL_HOUSE_GOAL) return;
+        portal.kind == PORTAL_HOUSE_GOAL || portal.kind == PORTAL_CANNON) return;
     if (controller == portal.first && ((portal.kind == PORTAL_PIPE && caller == 0x2F61BC) ||
         (portal.kind == PORTAL_WARP_DOOR && caller == 0x3199EC))) {
         portal.camera_cut_pending = 1;

@@ -655,11 +655,33 @@ void interp_draw_pre(void);
 void interp_draw_post(void);
 extern int interp_replaying;   // gpu/interp.c: an in-between frame is being drawn
 static void draw(int indexed) {
+#if defined(_WIN32) || defined(__SWITCH__)
+    extern int msr_coop_cosmic_eye_buffers(u32, u32, u32*, u32*);
+    u32* r = g_pica.reg;
+    const u32 base = r[0x200], vertex = r[0x203], index = r[0x227];
+    const u32 offset_mask = 0x0fffffffu;
+    u32 eye_vertices, eye_indices;
+    const int clone_eyes = indexed && !interp_replaying && base == (0x18000000u >> 3) &&
+        msr_coop_cosmic_eye_buffers((base << 3) + (vertex & offset_mask),
+                                   (base << 3) + (index & offset_mask), &eye_vertices, &eye_indices);
+    if (clone_eyes) {
+        r[0x200] = 0x20000000u >> 3;
+        r[0x203] = (vertex & ~offset_mask) | (eye_vertices - 0x20000000u);
+        r[0x227] = (index & ~offset_mask) | (eye_indices - 0x20000000u);
+    }
+#endif
     interp_cur_indexed = indexed;
     { MSR_PERF_BEGIN(PERF_SNAP); interp_draw_pre(); MSR_PERF_END(PERF_SNAP); }
     draw_inner(indexed);
     interp_draw_post();
     if (!interp_replaying) eye_draw_done();   // a right eye draw sent to the left eye's images: its targets back
+#if defined(_WIN32) || defined(__SWITCH__)
+    if (clone_eyes) {
+        r[0x200] = base;
+        r[0x203] = vertex;
+        r[0x227] = index;
+    }
+#endif
 }
 // Probe: MSR_TEXDUMP=<file> appends every distinct texture the draws use (u32 w, h, format, size,
 // then its bytes as in memory) for matching against a custom texture pack's hashes.

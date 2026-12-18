@@ -232,6 +232,14 @@ PRE_PATCHES = {
     0x26E1D4: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)',
                        '{ extern u32 msr_coop_player_two_physics(Cpu*); u32 params = msr_coop_player_two_physics(c);',
                        '  if (params) { r0 = params; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    # The native resolver tries the "Luigi" prefix only when the selected brother is Luigi.
+    # Base that choice on the model playing the action in co-op.
+    0x26360C: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern u32 msr_coop_animation_character(Cpu*, u32, u32);',
+                       '  r0 = msr_coop_animation_character(c, r5, r0); }', '#endif']),
+    0x263668: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_animation_playback(u32, u32);',
+                       '  msr_coop_animation_playback(r5, rd32(r4 + 4)); }', '#endif']),
     0x2D9674: ('ldr', ['#ifdef __SWITCH__',
                        '{ extern void msr_coop_switch_latch_buttons(u32); msr_coop_switch_latch_buttons(r4); }', '#endif']),
     0x24CA8C: ('ands', ['#ifdef __SWITCH__',
@@ -316,6 +324,32 @@ PRE_PATCHES = {
     **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_portal_entry_done(Cpu*, u32, u32); SYNC_OUT;',
                           '  r0 = msr_coop_portal_entry_done(c, r0, r4); }', '#endif'])
        for address in (0x3454A0, 0x3191C4, 0x34DD28, 0x34CF70)},
+    # GyroLauncher uses the pipe's bind messages and plays DokanIn before aiming.
+    0x13A478: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern int msr_coop_cannon_contact(Cpu*, u32, u32, u32, u32); SYNC_OUT;',
+                       '  int accepted = msr_coop_cannon_contact(c, r0, r1, r2, r3);',
+                       '  if (accepted >= 0) { c->r[0] = accepted; c->pc = r14; return; } }', '#endif']),
+    0x13A53C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                      '{ extern int msr_coop_cannon_begin(Cpu*, u32, u32, u32); SYNC_OUT;',
+                      '  if (msr_coop_cannon_begin(c, r4, r6, r7)) goto L_0013A540; }', '#endif']),
+    0x35902C: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern u32 msr_coop_cannon_entry_done(Cpu*, u32, u32); SYNC_OUT;',
+                       '  r0 = msr_coop_cannon_entry_done(c, r0, r4); }', '#endif']),
+    # These calls operate on the rider, while the cannon, camera and sound transitions run once.
+    **{site: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                     '{ extern void msr_coop_cannon_call(Cpu*, u32, u32, u32, u32, int); SYNC_OUT;',
+                     f'  msr_coop_cannon_call(c, r4, r0, r1, 0x{fn:X}u, {int(fn in (0x273000, 0x26F9A8))}); }}', '#endif'])
+       for site, fn in (
+           (0x13B794, 0x2CE7E4), (0x13B7A0, 0x26AA80), (0x13B7D0, 0x2698A4), (0x13B7F8, 0x273048),
+           (0x13B830, 0x27303C), (0x13B844, 0x27303C), (0x13A820, 0x2695B0), (0x13A850, 0x2695A4),
+           (0x13A858, 0x269598), (0x13B2A8, 0x273048), (0x13B2B4, 0x26A930), (0x13B338, 0x27303C),
+           (0x13B388, 0x26AA80), (0x13B3BC, 0x26AA80), (0x13A98C, 0x26AA80), (0x13A9A4, 0x27303C),
+           (0x13A9B0, 0x273048), (0x13A9EC, 0x26FAF4), (0x13A674, 0x26AA80), (0x13A690, 0x27303C),
+           (0x13A744, 0x273048), (0x13A750, 0x26AA74), (0x13A75C, 0x273000), (0x13AA4C, 0x27303C),
+           (0x13AA58, 0x26AA74), (0x13AA64, 0x273000), (0x13AAE0, 0x27303C), (0x13AAEC, 0x26AA74),
+           (0x13AAF8, 0x273000), (0x13B928, 0x26AA80), (0x13B944, 0x27303C), (0x13B950, 0x273000),
+           (0x359160, 0x26FAF4), (0x35916C, 0x273000), (0x3591CC, 0x27303C), (0x3591D4, 0x26FAF4),
+           (0x3591E0, 0x2CF0C4), (0x359214, 0x26F9A8))},
     # Linked WarpDoors in courses and the one-way WarpDoorKinopio used for a house's goal.
     **{address: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
                            '{ extern int msr_coop_door_contact(Cpu*, u32, u32, u32, u32, int); SYNC_OUT;',
