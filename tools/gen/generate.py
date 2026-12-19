@@ -445,6 +445,17 @@ PRE_PATCHES = {
     # 2P: a checkpoint flag shows the emblem of the player who reached it (coop_test.c).
     0x3530B4: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_checkpoint_luigi(u32, u32, int); r0 = msr_coop_checkpoint_luigi(r4, r0, 1); }', '#endif']),
     0x121DE8: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_checkpoint_luigi(u32, u32, int); r0 = msr_coop_checkpoint_luigi(r4, r0, 0); }', '#endif']),
+    # CoinRedStarter shares its red coin count, and gives each living player their own power-up.
+    0x149488: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_red_ring_reward(u32, int); r0 = msr_coop_red_ring_reward(r0, 0); }', '#endif']),
+    0x14958C: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_red_ring_reward(u32, int); r0 = msr_coop_red_ring_reward(r0, 1); }', '#endif']),
+    **{site: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_red_ring_spawn(Cpu*, u32, u32, u32); SYNC_OUT;',
+                     f'  if (msr_coop_red_ring_spawn(c, r0, r2, 0x{fn:X}u)) goto L_{site + 4:08X}; }}', '#endif'])
+       for site, fn in ((0x1494E0, 0x265910), (0x149520, 0x2658D0), (0x149560, 0x265890))},
+    0x149718: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_red_ring_activated(u32, u32); msr_coop_red_ring_activated(r5, r4); }', '#endif']),
+    # Power-up message handlers receive the sender sensor in r2 before the native prologue.
+    **{site: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_reject_reward_pickup(u32, u32);',
+                       '  if (r1 == 0x1Au && msr_coop_reject_reward_pickup(r0, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif'])
+       for site in (0x11A0D0, 0x12D638, 0x157944, 0x3234A0, 0x176F74, 0x3237A0, 0x11773C)},
     # 2P: the item reserve asks about the player picking the power-up up (r5 the sender), not player one.
     0x11A134: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
     0x11A138: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
@@ -456,11 +467,28 @@ PRE_PATCHES = {
     0x323508: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
     0x176FD8: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
     0x176FDC: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
-    # 2P: power-up blocks give a second power-up a moment later from the same place; the two then
-    # move apart in the air (coop_test.c items_frame). Every item's appear goes through 0x2805B0
-    # (r0 the item), which tells which items those are.
-    0x186D68: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_appear(u32); msr_coop_item_appear(r0); }', '#endif']),
-    0x146B68: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_part(u32, u32); msr_coop_item_part(r0, r1); }', '#endif']),
+    # The box birth calls share the typed item dispatch. The roulette holder has separate
+    # direct birth functions for the preview it stopped on, with and without a launch.
+    **{site: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_item_box_drop(Cpu*, u32, int, u32); SYNC_OUT;',
+                     f'  if (msr_coop_item_box_drop(c, 0x{birth:X}u, {holder}, 0x{mushroom:X}u)) goto L_{site + 4:08X}; }}', '#endif'])
+       for site, birth, holder, mushroom in (
+           # Question blocks (including long and flying blocks) and breakable item boxes.
+           (0x146C30, 0x2D0578, 0, 0), (0x146CD0, 0x266318, 0, 0), (0x146D18, 0x2CDE9C, 0, 0),
+           (0x1A89F8, 0x266318, 0, 0), (0x34C938, 0x266318, 0, 0),
+           # Toad House presents and breakable flowerpots with an authored item.
+           (0x1212C4, 0x2CFD60, 0, 0), (0x346F14, 0x266318, 0, 0),
+           # Roulette: Super Star, Super Mushroom, Super Leaf, Fire Flower, Boomerang Flower.
+           (0x186E68, 0x25ABE0, 1, 0), (0x186EAC, 0x2CF4E4, 1, 0),
+           (0x186EFC, 0x2CF880, 1, 0), (0x186F40, 0x26BF38, 1, 0),
+           (0x186F90, 0x265910, 1, 0x2CF880), (0x186FD4, 0x26BEBC, 1, 0x26BF38),
+           (0x187024, 0x2658D0, 1, 0x2CF880), (0x187068, 0x279174, 1, 0x26BF38),
+           (0x1870C4, 0x265890, 1, 0x2CF880), (0x187108, 0x2D0D8C, 1, 0x26BF38))},
+    **{site: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_box_register(Cpu*, u32, u32, u32);',
+                     '  SYNC_OUT; msr_coop_item_box_register(c, r0, r1, r2); }', '#endif'])
+       for site in (0x12168C, 0x1A8C34, 0x266230, 0x2D1270)},
+    0x187608: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_box_register(Cpu*, u32, u32, u32);',
+                     '  SYNC_OUT; msr_coop_item_box_register(c, r7, r5, ~0u); }', '#endif']),
+    0x27F2C0: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_item_box_form(u32); r0 = msr_coop_item_box_form(r0); }', '#endif']),
     0x11C138: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_assist_capacity(Cpu*, u32, u32); SYNC_OUT;',
                       '  r7 = msr_coop_assist_capacity(c, r6, r7); }', '#endif']),
     0x2805B0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_spawned(u32); msr_coop_item_spawned(r0); }', '#endif']),

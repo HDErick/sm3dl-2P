@@ -1367,52 +1367,162 @@ u32 msr_coop_lives_icon(u32 head) {
     return test_enabled() && (head == 'S' || head == 'T') ? ' ' : head;
 }
 
-// Power-up blocks: in co-op a block's power-up comes out twice, the second a moment later from
-// the same place, and once it is rising the two move apart across the camera's view, so the
-// brothers get one each. Two paths make a block's item appear:
-// - the question block's item part (0x146B68, r0 the part: +0xC the block, +0x10 the item type,
-//   0x2D0578 the item by type);
-// - the item holder of item bricks and roulette blocks (0x186D68, vtable 0x3CDF2C).
-// The game's own call is noted; on the game thread, after the delay, the same function runs again
-// with the same arguments. Every item's appear (0x2805B0) tells the two items apart for the split.
-// Coins, 1-Ups and poison mushrooms come out once.
-enum { ITEM_PART_APPEAR = 0x146B68, ITEM_HOLDER_VT = 0x3CDF2C, ITEM_HOLDER_APPEAR = 0x186D68,
-       ITEM_FIRST_POWER = 0x0D, ITEM_LAST_POWER = 0x17,
-       ITEM_ASSIST_LEAF = 0x1B };   // AssistItem is the Invincibility Leaf. PatapataWing (0x1A) stays single.
+// Pooled power-ups from co-op rewards belong to their recipient while that player is alive.
+enum { POWERUP_CLAIMS = 64 };
+static struct {
+    u32 item, player;
+} powerup_claims[POWERUP_CLAIMS];
+static unsigned powerup_course = ~0u;
+static u32 powerup_recipient, appeared_powerup;
+
+void msr_coop_item_spawned(u32 item) {   // 0x2805B0, every item's appear
+    if (!in_heap(item) || !msr_coop_has_players()) return;
+    appeared_powerup = item;
+    if (powerup_course != COURSE_ID) {
+        memset(powerup_claims, 0, sizeof powerup_claims);
+        powerup_course = COURSE_ID;
+    }
+
+    // A native item can be reused by any source after it disappears.
+    int slot = -1;
+    for (int i = 0; i < POWERUP_CLAIMS; ++i) {
+        u32 previous = powerup_claims[i].item;
+        if (previous == item) {
+            powerup_claims[i].item = 0;
+            slot = i;
+            break;
+        }
+        if (slot < 0 && (!previous || g_mem[previous + 0x54])) slot = i;
+    }
+    if (!powerup_recipient || slot < 0) return;
+    powerup_claims[slot].item = item;
+    powerup_claims[slot].player = powerup_recipient;
+}
+
+// Invoke only the native item birth twice. The block's state, roulette preview and
+// completion effects run once. Each pending pair keeps its own positions and timing.
+enum {
+    ITEM_MUSHROOM = 0x0D, ITEM_UPGRADE_FIRST = 0x0F, ITEM_UPGRADE_LAST = 0x16,
+    ITEM_STAR = 0x17, ITEM_ASSIST_LEAF = 0x1B, ITEM_BOX_HOLDER = ~0u,
+    ITEM_BOX_PENDING = 16
+};
 #define SECOND_ITEM_DELAY_NS 200000000ull
-#define SPLIT_START_NS 150000000ull       // after the second item appears
+#define SPLIT_START_NS 150000000ull
 #define SPLIT_LENGTH_NS 350000000ull
-#define SPLIT_SIDE 80.0f                  // each item, across the camera's view
-static u32 second_fn, second_a0, second_a1, second_type;
-static u64 second_due;
-static unsigned second_scene;
-static int second_running, first_pending;
-static u32 split_item[2];                 // the block's item, then the second one
-static float split_done[2], split_dir[2];
-static u64 split_from;
+#define SPLIT_SIDE 80.0f
+typedef struct {
+    u32 source, birth, mushroom_birth, type;
+    u32 player[2], item[2];
+    float position[3], direction[4];
+    float split_dir[2], split_done[2];
+    u64 due, split_from;
+} ItemBoxDrop;
+static ItemBoxDrop box_drops[ITEM_BOX_PENDING];
+static unsigned box_course = ~0u;
+static u32 item_box_form = ~0u;
 
-static void second_item_note(u32 fn, u32 a0, u32 a1, u32 type) {
-    if (second_running || !test_enabled() || !msr_coop_has_players()) return;
-    second_fn = fn; second_a0 = a0; second_a1 = a1; second_type = type;
-    second_due = sched_now_ns() + SECOND_ITEM_DELAY_NS;
-    second_scene = COURSE_ID;
-    first_pending = 1;
-    split_item[0] = split_item[1] = 0;
+static int item_box_upgrade(u32 type) {
+    return type >= ITEM_UPGRADE_FIRST && type <= ITEM_UPGRADE_LAST;
 }
 
-void msr_coop_item_part(u32 part, u32 arg) {   // 0x146B68
-    if (!in_heap(part)) return;
-    u32 type = rd32(part + 0x10);
-    if ((type >= ITEM_FIRST_POWER && type <= ITEM_LAST_POWER) || type == ITEM_ASSIST_LEAF)
-        second_item_note(ITEM_PART_APPEAR, part, arg, type);
+static u32 item_box_player_form(u32 player) {
+    u32 form = player_form_holder(player);
+    return in_heap(form) ? rd32(form) : ~0u;
 }
 
-void msr_coop_item_appear(u32 holder) {   // 0x186D68
-    if (in_heap(holder) && rd32(holder) == ITEM_HOLDER_VT) second_item_note(ITEM_HOLDER_APPEAR, holder, 0, ~0u);
+u32 msr_coop_item_box_form(u32 original) {
+    return item_box_form == ~0u ? original : item_box_form;
 }
 
-// The AssistItem pool normally fits only one leaf per block. Expand its empty array before
-// the native constructor loop fills it, so the second appearance gets a different actor.
+void msr_coop_item_box_register(Cpu* cpu, u32 block, u32 placement, u32 type) {
+    if (!test_enabled()) return;
+    // The adaptive Fire Flower, Super Leaf and Boomerang Flower already
+    // register both native pools. Fixed upgrade blocks need a mushroom entry.
+    if (type == ITEM_BOX_HOLDER) {
+        if (rd32(cpu->r[13] + 8) != 3) return;   // this roulette omits mushrooms
+    } else if (!item_box_upgrade(type) || type == 0x0Fu || type == 0x11u || type == 0x15u) {
+        return;
+    }
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    guest.r[0] = block;
+    guest.r[1] = placement;
+    guest.r[2] = ITEM_MUSHROOM;
+    msr_call_indirect(&guest, 0x11BA78u);
+}
+
+static u32 item_box_birth(Cpu* cpu, const ItemBoxDrop* drop, int slot, int reserve) {
+    u32 player = drop->player[slot];
+    u32 type = drop->type;
+    u32 birth = drop->birth;
+    item_box_form = item_box_player_form(player);
+    if (item_box_form == 1) {
+        if (item_box_upgrade(type)) type = ITEM_MUSHROOM;
+        if (drop->mushroom_birth) birth = drop->mushroom_birth;
+    }
+
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    u32 position = guest.r[13], direction = position + 16;
+    memcpy(g_mem + position, drop->position, sizeof drop->position);
+    memcpy(g_mem + direction, drop->direction, sizeof drop->direction);
+    if (type == ITEM_BOX_HOLDER) {
+        guest.r[0] = drop->source;
+        guest.r[1] = position;
+        guest.r[2] = direction;
+    } else {
+        guest.r[0] = type;
+        guest.r[1] = drop->source;
+        guest.r[2] = position;
+        guest.r[3] = direction;
+    }
+    appeared_powerup = 0;
+    powerup_recipient = reserve ? player : 0;
+    msr_call_indirect(&guest, birth);
+    powerup_recipient = 0;
+    item_box_form = ~0u;
+    u32 item = appeared_powerup;
+    if (trace_positions && item)
+        msr_receipt("2P test: item box %08X spawned %08X (vtable %08X) for %s, form %u, at %.2fs",
+                    drop->source, item, rd32(item), player_name(player), item_box_player_form(player),
+                    sched_now_ns() / 1e9);
+    return item;
+}
+
+int msr_coop_item_box_drop(Cpu* cpu, u32 birth, int holder, u32 mushroom_birth) {
+    if (!msr_coop_has_players()) return 0;
+    u32 type = holder ? ITEM_BOX_HOLDER : cpu->r[0];
+    if (!holder && type != ITEM_MUSHROOM && !item_box_upgrade(type) &&
+        type != ITEM_STAR && type != ITEM_ASSIST_LEAF) return 0;
+    int one = player_alive(NULL, mario), two = player_alive(NULL, luigi);
+    if (!one && !two) return 0;
+
+    ItemBoxDrop drop = {
+        .source = cpu->r[holder ? 0 : 1], .birth = birth, .mushroom_birth = mushroom_birth, .type = type,
+        .player = {one ? mario : luigi, one && two ? luigi : 0},
+        .split_dir = {-view_z, view_x},
+        .due = sched_now_ns() + SECOND_ITEM_DELAY_NS,
+    };
+    memcpy(drop.position, g_mem + cpu->r[holder ? 1 : 2], sizeof drop.position);
+    memcpy(drop.direction, g_mem + cpu->r[holder ? 2 : 3], sizeof drop.direction);
+    drop.item[0] = item_box_birth(cpu, &drop, 0, drop.player[1] != 0);
+    if (!drop.player[1]) return 1;
+    if (box_course != COURSE_ID) {
+        memset(box_drops, 0, sizeof box_drops);
+        box_course = COURSE_ID;
+    }
+    for (int i = 0; i < ITEM_BOX_PENDING; ++i) {
+        if (box_drops[i].source) continue;
+        box_drops[i] = drop;
+        return 1;
+    }
+    item_box_birth(cpu, &drop, 1, 1);
+    return 1;
+}
+
+// Keep the AssistItem pool large enough for the two Invincibility Leaves.
 u32 msr_coop_assist_capacity(Cpu* cpu, u32 pool, u32 capacity) {
     if (!test_enabled() || !capacity || capacity > 1024) return capacity;
     Cpu guest = *cpu;
@@ -1426,64 +1536,41 @@ u32 msr_coop_assist_capacity(Cpu* cpu, u32 pool, u32 capacity) {
     return capacity * 2;
 }
 
-void msr_coop_item_spawned(u32 item) {   // 0x2805B0, every item's appear
-    if (!in_heap(item)) return;
-    if (second_running) {
-        split_item[1] = item;
-        split_done[0] = split_done[1] = 0;
-        split_from = sched_now_ns() + SPLIT_START_NS;
-        split_dir[0] = -view_z;   // the camera's right, on the ground
-        split_dir[1] = view_x;
-    } else if (first_pending) {
-        split_item[0] = item;
-        first_pending = 0;
-    }
-}
-
-// Moves the two items apart: each by its share of SPLIT_SIDE so far (eased), less what it has
-// been moved already, so it does not matter how often this runs in a frame.
-static void items_split(void) {
-    if (!split_item[1]) return;
-    u64 now = sched_now_ns();
-    if (now < split_from) return;
-    float t = (float)(now - split_from) / SPLIT_LENGTH_NS;
-    if (t > 1) t = 1;
+static void item_box_split(ItemBoxDrop* drop, u64 now) {
+    if (now < drop->split_from) return;
+    float t = fminf(1.0f, (float)(now - drop->split_from) / SPLIT_LENGTH_NS);
     float eased = t * t * (3 - 2 * t);
-    for (int i = 0; i < 2; i++) {
-        u32 item = split_item[i], pose = in_heap(item) ? rd32(item + 0x14) : 0;
+    for (int i = 0; i < 2; ++i) {
+        u32 item = drop->item[i];
+        if (!item || g_mem[item + 0x54]) continue;
+        u32 pose = rd32(item + 0x14);
         if (!in_heap(pose)) continue;
-        float target = (i ? SPLIT_SIDE : -SPLIT_SIDE) * eased, step = target - split_done[i], p[3];
-        memcpy(p, g_mem + pose + 4, 12);
-        p[0] += split_dir[0] * step;
-        p[2] += split_dir[1] * step;
-        memcpy(g_mem + pose + 4, p, 12);
-        split_done[i] = target;
+        float target = (i ? SPLIT_SIDE : -SPLIT_SIDE) * eased;
+        float step = target - drop->split_done[i], position[3];
+        memcpy(position, g_mem + pose + 4, sizeof position);
+        position[0] += drop->split_dir[0] * step;
+        position[2] += drop->split_dir[1] * step;
+        memcpy(g_mem + pose + 4, position, sizeof position);
+        drop->split_done[i] = target;
     }
-    if (t >= 1) split_item[0] = split_item[1] = 0;
+    if (t >= 1.0f) drop->source = 0;
 }
 
 static void items_frame(Cpu* cpu) {
-    if (second_scene != COURSE_ID) split_item[0] = split_item[1] = 0;
-    items_split();
-    first_pending = 0;   // the block's own item appears in the call that noted it
-    if (!second_fn) return;
-    int still = second_scene == COURSE_ID && in_heap(second_a0) &&
-                (second_fn == ITEM_HOLDER_APPEAR ? rd32(second_a0) == ITEM_HOLDER_VT : rd32(second_a0 + 0x10) == second_type);
-    if (!still) { second_fn = 0; return; }
-    if (sched_now_ns() < second_due) return;
-    u32 fn = second_fn;
-    second_fn = 0;
-    Cpu saved = *cpu;
-    cpu->r[13] = (cpu->r[13] - 0x200u) & ~7u;
-    cpu->r[14] = 0;
-    cpu->r[0] = second_a0;
-    cpu->r[1] = second_a1;
-    second_running = 1;
-    msr_call_indirect(cpu, fn);
-    second_running = 0;
-    *cpu = saved;
-    if (split_item[0] && split_item[0] == split_item[1]) split_item[1] = 0;   // the pool had no unused item
-    msr_receipt("2P: second power-up from the block at %.2fs (items %08X %08X)", sched_now_ns() / 1e9, split_item[0], split_item[1]);
+    if (box_course != COURSE_ID) return;
+    u64 now = sched_now_ns();
+    for (int i = 0; i < ITEM_BOX_PENDING; ++i) {
+        ItemBoxDrop* drop = &box_drops[i];
+        if (!drop->source) continue;
+        if (drop->split_from) {
+            item_box_split(drop, now);
+        } else if (now >= drop->due) {
+            if (player_alive(NULL, drop->player[1]))
+                drop->item[1] = item_box_birth(cpu, drop, 1, 1);
+            if (!drop->item[1] || drop->item[1] == drop->item[0]) drop->source = 0;
+            else drop->split_from = now + SPLIT_START_NS;
+        }
+    }
 }
 
 // Propeller boxes are wearable actors. Make a second native actor alongside
@@ -2265,6 +2352,74 @@ static u32 tree_contact_player(u32 sender) {
     u32 actor = rd32(sender + HIT_SENSOR_ACTOR);
     if (actor != mario && actor != luigi) return 0;
     return rd32(actor) == PLAYER_VTABLE ? actor : 0;
+}
+
+// CoinRedStarter uses one native completion and sound for the whole group. Its form
+// checks normally read player one. Check the living players before deciding the reward.
+u32 msr_coop_red_ring_reward(u32 original, int one_up) {
+    if (!msr_coop_has_players()) return original;
+    const u32 players[] = {mario, luigi};
+    for (int i = 0; i < 2; ++i) {
+        if (!player_alive(NULL, players[i])) continue;
+        u32 form = player_form_holder(players[i]);
+        if (!in_heap(form)) continue;
+        u32 kind = rd32(form);
+        if (one_up ? kind >= 2 && kind <= 6 : kind <= 1) return 1;
+    }
+    return 0;
+}
+
+int msr_coop_red_ring_spawn(Cpu* cpu, u32 ring, u32 direction, u32 birth) {
+    if (!msr_coop_has_players()) return 0;
+    const u32 players[] = {mario, luigi};
+    float pos[2][3];
+    int ready[2];
+    for (int i = 0; i < 2; ++i)
+        ready[i] = player_alive(NULL, players[i]) && player_position(players[i], pos[i]);
+    int split = ready[0] && ready[1] &&
+                fabsf(pos[0][0] - pos[1][0]) < SPLIT_SIDE &&
+                fabsf(pos[0][2] - pos[1][2]) < SPLIT_SIDE;
+    for (int i = 0; i < 2; ++i) {
+        if (!ready[i]) continue;
+        if (split) {
+            float side = i ? SPLIT_SIDE * 0.5f : -SPLIT_SIDE * 0.5f;
+            pos[i][0] -= view_z * side;
+            pos[i][2] += view_x * side;
+        }
+        Cpu guest = *cpu;
+        guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+        guest.r[14] = 0;
+        guest.r[0] = ring;
+        guest.r[1] = guest.r[13];
+        guest.r[2] = direction;
+        memcpy(g_mem + guest.r[1], pos[i], sizeof pos[i]);
+        appeared_powerup = 0;
+        powerup_recipient = players[i];
+        msr_call_indirect(&guest, birth);
+        powerup_recipient = 0;
+        if (trace_positions && appeared_powerup)
+            msr_receipt("2P test: red coin ring spawned reward %08X for %s",
+                        appeared_powerup, player_name(players[i]));
+    }
+    return ready[0] || ready[1];
+}
+
+int msr_coop_reject_reward_pickup(u32 item, u32 sender) {
+    if (powerup_course != COURSE_ID || !msr_coop_has_players()) return 0;
+    for (int i = 0; i < POWERUP_CLAIMS; ++i) {
+        if (powerup_claims[i].item != item) continue;
+        u32 owner = powerup_claims[i].player;
+        u32 player = tree_contact_player(sender);
+        return player && player != owner && player_alive(NULL, owner);
+    }
+    return 0;
+}
+
+void msr_coop_red_ring_activated(u32 sender, u32 ring) {
+    u32 actor = trace_positions ? tree_contact_player(sender) : 0;
+    if (actor)
+        msr_receipt("2P test: %s activated red coin ring %08X at %.2fs",
+                    player_name(actor), ring, sched_now_ns() / 1e9);
 }
 
 u32 msr_coop_trample_subject(u32 selected, u32 sender) {
