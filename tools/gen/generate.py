@@ -290,6 +290,31 @@ PRE_PATCHES = {
     # player-one helper 0x27863C. The pipe's message handler keeps the sender's sensor in r6.
     0x278648: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_tree_player(u32, u32);',
                         '  if (rd32(r13 + 4u) == 0x2f5720u) r0 = msr_coop_tree_player(r0, r6); }', '#endif']),
+    # TrampleSwitch checks the downward velocity and foot sensor of the rider.
+    **{site: (op, ['#if defined(_WIN32) || defined(__SWITCH__)',
+                   '{ extern u32 msr_coop_trample_subject(u32, u32);',
+                   f'  if (rd32(r13 + {stack}u) == 0x{return_pc:X}u) r0 = msr_coop_trample_subject(r0, {sender}); }}',
+                   '#endif'])
+       for site, op, stack, return_pc, sender in (
+           (0x2D1954, 'bl', 4, 0x14522C, 'r5'), (0x277BFC, 'cmp', 12, 0x145248, 'r4'))},
+    0x14525C: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_trample_activated(u32); msr_coop_trample_activated(r5); }', '#endif']),
+    # The last note immediately calls its generator. Keep the collecting sensor
+    # in the note's saved r6 and use it for the generator's reward position query.
+    0x3125C0: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', 'r6 = r2;', '#endif']),
+    0x2592FC: ('add', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern u32 msr_coop_note_reward_subject(u32, u32);',
+                        '  if (rd32(r13 + 4u) == 0x1711D4u) r0 = msr_coop_note_reward_subject(r0, r6); }', '#endif']),
+    # BoomerangMountainBalancePassage normally replaces its tilt target on every
+    # ground message. Save one target per rider until the next physics step.
+    0x396FBC: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', 'r0 += 0x1Cu;', '#endif']),
+    0x1559A4: ('pop', ['#if defined(_WIN32) || defined(__SWITCH__)', 'wr32(r0 + 0xB8u, 0);', '#endif']),
+    0x155438: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', 'wr32(r13 + 0x44u, r5);', '#endif']),
+    0x1555B0: ('stm', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_seesaw_contact(u32, u32, u32);',
+                       '  msr_coop_seesaw_contact(r4 - 0x70u, rd32(r13 + 0x44u), r3); }', '#endif']),
+    0x1556B4: ('add', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       '{ extern void msr_coop_seesaw_weight(u32); msr_coop_seesaw_weight(r4); }', '#endif']),
     # BalanceTruck keeps both ground contacts next to the native actor's fields.
     0x3966E4: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', 'r0 += 0x68u;', '#endif']),
     0x135498: ('pop', ['#if defined(_WIN32) || defined(__SWITCH__)', 'wr32(r0 + 0xB4u, 0);', '#endif']),

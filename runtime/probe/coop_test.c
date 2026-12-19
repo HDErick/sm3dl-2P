@@ -2267,6 +2267,53 @@ static u32 tree_contact_player(u32 sender) {
     return rd32(actor) == PLAYER_VTABLE ? actor : 0;
 }
 
+u32 msr_coop_trample_subject(u32 selected, u32 sender) {
+    u32 actor = tree_contact_player(sender);
+    return actor && player_alive(NULL, actor) ? actor : selected;
+}
+
+void msr_coop_trample_activated(u32 sender) {
+    u32 actor = trace_positions ? tree_contact_player(sender) : 0;
+    if (actor) msr_receipt("2P test: %s pressed a P-switch at %.2fs", player_name(actor), sched_now_ns() / 1e9);
+}
+
+u32 msr_coop_note_reward_subject(u32 selected, u32 sender) {
+    u32 actor = tree_contact_player(sender);
+    if (!actor) return selected;
+    if (trace_positions)
+        msr_receipt("2P test: %s collected the final note and gets the reward at %.2fs",
+                    player_name(actor), sched_now_ns() / 1e9);
+    return actor;
+}
+
+enum { SEESAW_VT = 0x3C98FC, SEESAW_TARGET = 0x98, SEESAW_RIDERS = 0xB8,
+       SEESAW_DUAL_RIDERS = 0xB9, SEESAW_RIDER_TARGETS = 0xBC };
+
+void msr_coop_seesaw_contact(u32 seesaw, u32 sender, u32 target) {
+    u32 actor = tree_contact_player(sender);
+    if (!actor || rd32(seesaw) != SEESAW_VT || !player_alive(NULL, actor)) return;
+    unsigned slot = actor == luigi;
+    memcpy(g_mem + seesaw + SEESAW_RIDER_TARGETS + slot * 12, g_mem + target, 12);
+    wr8(seesaw + SEESAW_RIDERS, rd8(seesaw + SEESAW_RIDERS) | (1u << slot));
+}
+
+void msr_coop_seesaw_weight(u32 seesaw) {
+    if (!msr_coop_has_players() || rd32(seesaw) != SEESAW_VT) return;
+    int both = rd8(seesaw + SEESAW_RIDERS) == 3;
+    wr8(seesaw + SEESAW_RIDERS, 0);
+    if (both) {
+        // The game has already clamped each contact to the seesaw's tilt range.
+        // Use the center of both riders' loads and keep the native damping.
+        float targets[2][3], center[3];
+        memcpy(targets, g_mem + seesaw + SEESAW_RIDER_TARGETS, sizeof targets);
+        for (int i = 0; i < 3; ++i) center[i] = (targets[0][i] + targets[1][i]) * 0.5f;
+        memcpy(g_mem + seesaw + SEESAW_TARGET, center, sizeof center);
+    }
+    if (trace_positions && both != rd8(seesaw + SEESAW_DUAL_RIDERS))
+        msr_receipt("2P test: seesaw combined load %s at %.2fs", both ? "engaged" : "released", sched_now_ns() / 1e9);
+    wr8(seesaw + SEESAW_DUAL_RIDERS, both);
+}
+
 // BalanceTruck has a single signed weight input at +0x90. Keep a short native-style
 // contact timeout for each player so the last collision message cannot decide for both.
 enum { TRUCK_VT = 0x3C6BDC, TRUCK_CONTACTS = 0xB4, TRUCK_CONFLICT = 0xB6, TRUCK_DUAL_LIGHTS = 0xB7,
