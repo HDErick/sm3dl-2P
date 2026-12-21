@@ -280,6 +280,19 @@ static float view_x, view_z = -1.0f;    // the camera's horizontal view directio
 static u64 lost_since;
 static u32 pending_lost_player;
 
+enum { TELESCOPE_BIND = 0x38, TELESCOPE_RELEASE = 0x3A };
+#define TELESCOPE_CAMERA_RETURN_NS 333333334ull  // native 20 VBlank return transition
+static struct {
+    unsigned course;
+    u32 scope, viewer;
+    u64 camera_return_until;
+    unsigned revive_pressed;
+} telescope;
+
+static int telescope_has_camera(u64 now) {
+    return telescope.course == COURSE_ID && (telescope.scope || now < telescope.camera_return_until);
+}
+
 // MSR_COOP_CAMERA: "both" (the default) frames both players, "leader" follows the leader alone,
 // "mario" leaves the game's camera on Mario.
 static int camera_mode(void) {   // 0 mario, 1 leader, 2 both
@@ -365,6 +378,13 @@ static void goal_camera_frame(u32 cam);
 
 void msr_coop_camera_frame(u32 cam) {
     if (!test_enabled() || demo_playing()) return;
+    if (telescope_has_camera(sched_now_ns())) {
+        memset(frame_shift, 0, sizeof frame_shift);
+        frame_back = 0;
+        lost_since = 0;
+        pending_lost_player = 0;
+        return;
+    }
     if (goal_rider()) { goal_camera_frame(cam); return; }
     if (!camera_follows_leader()) return;
     int both = leader_frame(cam);
@@ -1110,6 +1130,13 @@ static void deaths_frame(Cpu* cpu) {
         msr_receipt("2P: %s fell behind at %.2fs and can rejoin with A after the wait", player_name(lost), now / 1e9);
     }
     int ready = revive_ready(now);
+    if (telescope_has_camera(now)) {
+        if (ready >= 0) telescope.revive_pressed |= revive_pressed & (1u << ready);
+        revive_pressed = 0;
+    } else {
+        if (telescope.course == COURSE_ID) revive_pressed |= telescope.revive_pressed;
+        telescope.revive_pressed = 0;
+    }
     for (int i = 0; i < 2; i++) {
         u32 actor = i ? luigi : mario, other = i ? mario : luigi;
         if (down[i]) star_end(i);   // again while down (it does nothing once the star is past 15)
@@ -1266,6 +1293,8 @@ struct VoiceOwner {
     int form;
 };
 
+static struct VoiceOwner map_voice_owner(u32 keeper);
+
 static int course_voice_form(u32 actor) {
     u32 data = rd32(actor + 0x74);
     u32 holder = in_heap(data) ? rd32(data + 0x40) : 0;
@@ -1276,6 +1305,10 @@ static int course_voice_form(u32 actor) {
 static struct VoiceOwner voice_owner(u32 request) {
     u32 keeper = in_heap(request) ? rd32(request + 0x10) : 0;
     if (in_heap(keeper)) {
+        if (rd32(request + 0x1c) == VOICE_PLAYER) {
+            struct VoiceOwner owner = map_voice_owner(keeper);
+            if (owner.player) return owner;
+        }
         if (msr_coop_has_players()) {
             if (owns_sound(mario, keeper)) return (struct VoiceOwner){1, course_voice_form(mario)};
             if (owns_sound(luigi, keeper)) return (struct VoiceOwner){2, course_voice_form(luigi)};
@@ -1367,36 +1400,10 @@ u32 msr_coop_lives_icon(u32 head) {
     return test_enabled() && (head == 'S' || head == 'T') ? ' ' : head;
 }
 
-// Pooled power-ups from co-op rewards belong to their recipient while that player is alive.
-enum { POWERUP_CLAIMS = 64 };
-static struct {
-    u32 item, player;
-} powerup_claims[POWERUP_CLAIMS];
-static unsigned powerup_course = ~0u;
-static u32 powerup_recipient, appeared_powerup;
+static u32 appeared_powerup;
 
 void msr_coop_item_spawned(u32 item) {   // 0x2805B0, every item's appear
-    if (!in_heap(item) || !msr_coop_has_players()) return;
-    appeared_powerup = item;
-    if (powerup_course != COURSE_ID) {
-        memset(powerup_claims, 0, sizeof powerup_claims);
-        powerup_course = COURSE_ID;
-    }
-
-    // A native item can be reused by any source after it disappears.
-    int slot = -1;
-    for (int i = 0; i < POWERUP_CLAIMS; ++i) {
-        u32 previous = powerup_claims[i].item;
-        if (previous == item) {
-            powerup_claims[i].item = 0;
-            slot = i;
-            break;
-        }
-        if (slot < 0 && (!previous || g_mem[previous + 0x54])) slot = i;
-    }
-    if (!powerup_recipient || slot < 0) return;
-    powerup_claims[slot].item = item;
-    powerup_claims[slot].player = powerup_recipient;
+    if (in_heap(item) && msr_coop_has_players()) appeared_powerup = item;
 }
 
 // Invoke only the native item birth twice. The block's state, roulette preview and
@@ -1452,7 +1459,7 @@ void msr_coop_item_box_register(Cpu* cpu, u32 block, u32 placement, u32 type) {
     msr_call_indirect(&guest, 0x11BA78u);
 }
 
-static u32 item_box_birth(Cpu* cpu, const ItemBoxDrop* drop, int slot, int reserve) {
+static u32 item_box_birth(Cpu* cpu, const ItemBoxDrop* drop, int slot) {
     u32 player = drop->player[slot];
     u32 type = drop->type;
     u32 birth = drop->birth;
@@ -1479,13 +1486,11 @@ static u32 item_box_birth(Cpu* cpu, const ItemBoxDrop* drop, int slot, int reser
         guest.r[3] = direction;
     }
     appeared_powerup = 0;
-    powerup_recipient = reserve ? player : 0;
     msr_call_indirect(&guest, birth);
-    powerup_recipient = 0;
     item_box_form = ~0u;
     u32 item = appeared_powerup;
     if (trace_positions && item)
-        msr_receipt("2P test: item box %08X spawned %08X (vtable %08X) for %s, form %u, at %.2fs",
+        msr_receipt("2P test: item box %08X spawned %08X (vtable %08X) using %s's form %u at %.2fs",
                     drop->source, item, rd32(item), player_name(player), item_box_player_form(player),
                     sched_now_ns() / 1e9);
     return item;
@@ -1507,7 +1512,7 @@ int msr_coop_item_box_drop(Cpu* cpu, u32 birth, int holder, u32 mushroom_birth) 
     };
     memcpy(drop.position, g_mem + cpu->r[holder ? 1 : 2], sizeof drop.position);
     memcpy(drop.direction, g_mem + cpu->r[holder ? 2 : 3], sizeof drop.direction);
-    drop.item[0] = item_box_birth(cpu, &drop, 0, drop.player[1] != 0);
+    drop.item[0] = item_box_birth(cpu, &drop, 0);
     if (!drop.player[1]) return 1;
     if (box_course != COURSE_ID) {
         memset(box_drops, 0, sizeof box_drops);
@@ -1518,7 +1523,7 @@ int msr_coop_item_box_drop(Cpu* cpu, u32 birth, int holder, u32 mushroom_birth) 
         box_drops[i] = drop;
         return 1;
     }
-    item_box_birth(cpu, &drop, 1, 1);
+    item_box_birth(cpu, &drop, 1);
     return 1;
 }
 
@@ -1566,7 +1571,7 @@ static void items_frame(Cpu* cpu) {
             item_box_split(drop, now);
         } else if (now >= drop->due) {
             if (player_alive(NULL, drop->player[1]))
-                drop->item[1] = item_box_birth(cpu, drop, 1, 1);
+                drop->item[1] = item_box_birth(cpu, drop, 1);
             if (!drop->item[1] || drop->item[1] == drop->item[0]) drop->source = 0;
             else drop->split_from = now + SPLIT_START_NS;
         }
@@ -2354,6 +2359,40 @@ static u32 tree_contact_player(u32 sender) {
     return rd32(actor) == PLAYER_VTABLE ? actor : 0;
 }
 
+// The telescope borrows the course camera and binds a single player's controller.
+// Keep that actor attached through the native exit before placing a reviving partner.
+int msr_coop_telescope_reject(u32 scope, u32 message, u32 sender) {
+    if (telescope.course != COURSE_ID || scope != telescope.scope ||
+        (message != TELESCOPE_BIND && message != TELESCOPE_RELEASE)) return 0;
+    u32 actor = tree_contact_player(sender);
+    return actor && actor != telescope.viewer;
+}
+
+void msr_coop_telescope_bind(u32 scope, u32 controller) {
+    if (!msr_coop_has_players() || !in_heap(controller)) return;
+    u32 viewer = controller == rd32(mario + PLAYER_CLIMB_CONTROLLER) ? mario : luigi;
+    if (controller != rd32(viewer + PLAYER_CLIMB_CONTROLLER)) return;
+    telescope.course = COURSE_ID;
+    telescope.scope = scope;
+    telescope.viewer = viewer;
+    telescope.camera_return_until = 0;
+    telescope.revive_pressed = 0;
+    camera_leader = viewer;
+}
+
+void msr_coop_telescope_input(Cpu* cpu, u32 scope) {
+    // The camera can consume A before the course resumes its regular stick update.
+    if (telescope.course == COURSE_ID && scope == telescope.scope) deaths_frame(cpu);
+}
+
+void msr_coop_telescope_release(u32 scope) {
+    if (telescope.course != COURSE_ID || scope != telescope.scope) return;
+    telescope.scope = 0;
+    telescope.camera_return_until = sched_now_ns() + TELESCOPE_CAMERA_RETURN_NS;
+    if (trace_positions)
+        msr_receipt("2P test: %s releases the binoculars at %.2fs", player_name(telescope.viewer), sched_now_ns() / 1e9);
+}
+
 // CoinRedStarter uses one native completion and sound for the whole group. Its form
 // checks normally read player one. Check the living players before deciding the reward.
 u32 msr_coop_red_ring_reward(u32 original, int one_up) {
@@ -2394,25 +2433,12 @@ int msr_coop_red_ring_spawn(Cpu* cpu, u32 ring, u32 direction, u32 birth) {
         guest.r[2] = direction;
         memcpy(g_mem + guest.r[1], pos[i], sizeof pos[i]);
         appeared_powerup = 0;
-        powerup_recipient = players[i];
         msr_call_indirect(&guest, birth);
-        powerup_recipient = 0;
         if (trace_positions && appeared_powerup)
             msr_receipt("2P test: red coin ring spawned reward %08X for %s",
                         appeared_powerup, player_name(players[i]));
     }
     return ready[0] || ready[1];
-}
-
-int msr_coop_reject_reward_pickup(u32 item, u32 sender) {
-    if (powerup_course != COURSE_ID || !msr_coop_has_players()) return 0;
-    for (int i = 0; i < POWERUP_CLAIMS; ++i) {
-        if (powerup_claims[i].item != item) continue;
-        u32 owner = powerup_claims[i].player;
-        u32 player = tree_contact_player(sender);
-        return player && player != owner && player_alive(NULL, owner);
-    }
-    return 0;
 }
 
 void msr_coop_red_ring_activated(u32 sender, u32 ring) {
@@ -4014,6 +4040,7 @@ enum { MAP_PLAYER_SIZE = 0x40, MAP_PLAYER_INIT = 0x188DA8, MAP_PLAYER_VT = 0x3CD
 extern int msr_coop_brother_override;   // 0x277CE4's answer while set (below)
 static u32 map_one, map_two;
 static unsigned map_scene;
+static int map_voice_forms[2];
 static int map_busy;
 static u32 map_landing_model, map_landing_resume, map_action;
 static u64 map_landing_since;
@@ -4063,6 +4090,7 @@ int msr_coop_map_init(Cpu* cpu, u32 obj) {   // 1: done here
     memcpy(fresh, g_mem + obj, MAP_PLAYER_SIZE);
     map_guest_call(cpu, MAP_PLAYER_INIT, obj);
     int form = p2_start_form(cpu);
+    int lead_form = (int)guest_call0(cpu, START_FORM_GET);
     int lead_is_luigi = guest_call0(cpu, SELECTED_BROTHER_GET) != 0;
     u32 two = map_guest_call(cpu, 0x2932A8u, MAP_PLAYER_SIZE);
     if (!in_heap(two)) return 1;
@@ -4075,6 +4103,8 @@ int msr_coop_map_init(Cpu* cpu, u32 obj) {   // 1: done here
     map_one = obj;
     map_two = two;
     map_scene = msr_scene_changes;
+    map_voice_forms[0] = lead_form;
+    map_voice_forms[1] = form < 0 ? lead_form : form;
     map_landing_model = map_landing_resume = map_action = 0;
     if (map_recovery_slot != current_slot(cpu)) map_recovery_player = -1;
     if (final_world && !entered_course) final_map_ready = sched_now_ns();
@@ -4094,6 +4124,30 @@ static int map_models(u32* one, u32* two) {
     *two = rd32(map_two + 8);
     return in_heap(*one) && in_heap(*two) && rd32(*one) == MAP_MODEL_VT && rd32(*two) == MAP_MODEL_VT &&
            in_heap(rd32(*one + 0x14)) && in_heap(rd32(*two + 0x14));
+}
+
+static struct VoiceOwner map_voice_owner(u32 keeper) {
+    u32 one, two;
+    if (map_models(&one, &two)) {
+        if (owns_model_sound(one, keeper)) return (struct VoiceOwner){1, map_voice_forms[0]};
+        if (owns_model_sound(two, keeper)) return (struct VoiceOwner){2, map_voice_forms[1]};
+    }
+    return (struct VoiceOwner){0, -1};
+}
+
+// The native loading wipe has separate Mario and Luigi cues and selects either
+// the regular or Special World pair. Add the other cue only on that same path.
+void msr_coop_wipe_voice(Cpu* cpu, u32 alternate) {
+    if (!test_enabled()) return;
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    wr32(guest.r[13], rd32(cpu->r[1]));
+    wr32(guest.r[13] + 4, alternate);
+    guest.r[1] = guest.r[13];
+    msr_call_indirect(&guest, 0x2710B8u);
+    if (trace_positions)
+        msr_receipt("2P test: loading wipe also requests %s", (const char*)(g_mem + alternate));
 }
 
 static u32 map_landing_call(Cpu* cpu, u32 fn, u32 model, u32 action) {
@@ -4134,6 +4188,7 @@ static void map_recovery_landing(Cpu* cpu, u32 one, u32 two) {
 void msr_coop_model_control(Cpu* cpu, u32 model) {   // 0x133E60
     u32 one, two;
     if (map_busy || !map_models(&one, &two) || model != one) return;
+    voice_frame(cpu);
     map_recovery_landing(cpu, one, two);
     u32 a = rd32(one + 0x14), b = rd32(two + 0x14);
     float p[6];   // the position, then the rotation in degrees
@@ -4164,6 +4219,33 @@ int msr_coop_start_action(Cpu* cpu, u32 actor, u32 name) {   // 0x27F23C
     if (map_landing_model != two) map_landing_call(cpu, START_ACTION, two, name);
     if (trace_positions) msr_receipt("2P test: map action \"%.32s\" at %.2fs", name >= 0x100000u && name < 0x17fffe00u ? (const char*)(g_mem + name) : "?", sched_now_ns() / 1e9);
     return map_landing_model == one;
+}
+
+// Special 1's castle uses the native replay branches for the prison intro,
+// captive NPCs and goal pose while keeping the Special World course layout.
+static unsigned prison_scene = ~0u;
+
+u32 msr_coop_prison_intro(u32 cleared) {
+    if (!test_enabled()) return cleared;
+    prison_scene = msr_scene_changes;
+    if (trace_positions) msr_receipt("2P test: skipped the Luigi prison intro");
+    return 1;
+}
+
+u32 msr_coop_prison_luigi(u32 cleared) {
+    // The LuigiNpc actors exist only in the Special 1 castle. The native
+    // replay path also releases their camera switch when it removes them.
+    return cleared || test_enabled();
+}
+
+u32 msr_coop_prison_goal(u32 cleared) {
+    return cleared || (test_enabled() && prison_scene == msr_scene_changes);
+}
+
+int msr_coop_rescue_outro(void) {
+    if (!test_enabled()) return 0;
+    if (trace_positions) msr_receipt("2P test: skipped the Luigi rescue outro");
+    return 1;
 }
 
 // Course intros. A castle's or airship's start event plays a demo stage whose player is a model
@@ -4279,6 +4361,7 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
         demo_scene = msr_scene_changes;
         demo_one = dp;
         demo_two = two;
+        if (kind != DEMO_CREDITS) voice_frame(cpu);
     }
     if (kind == DEMO_CREDITS) {
         // Use the regular action bank for Luigi's sprint and steerable glide.

@@ -266,6 +266,12 @@ PRE_PATCHES = {
     # sender's hit sensor in r1 (r6 here), so bind the player who touched the object.
     0x2786B4: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_bind_player(u32, u32, u32);',
                         '  r0 = msr_coop_bind_player(r0, r6, rd32(r13 + 12u)); }', '#endif']),
+    # Telescope: retain the bound viewer through the native return to the course camera.
+    0x323FC0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_telescope_reject(u32, u32, u32);',
+                        '  if (msr_coop_telescope_reject(r0, r1, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif']),
+    0x324004: ('str', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_telescope_bind(u32, u32); msr_coop_telescope_bind(r4, r0); }', '#endif']),
+    0x34F8D4: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_telescope_input(Cpu*, u32); SYNC_OUT; msr_coop_telescope_input(c, r4); }', '#endif']),
+    0x324FB8: ('add', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_telescope_release(u32); msr_coop_telescope_release(r5); }', '#endif']),
     # Note blocks (component made at 0x14891C) keep one bound player controller at +0x10.
     # A second player bound during a bounce overwrote the first, who then stayed frozen. Keep the
     # first one there and the newcomer in a second slot (coop_test.c), and repeat every call the
@@ -452,10 +458,6 @@ PRE_PATCHES = {
                      f'  if (msr_coop_red_ring_spawn(c, r0, r2, 0x{fn:X}u)) goto L_{site + 4:08X}; }}', '#endif'])
        for site, fn in ((0x1494E0, 0x265910), (0x149520, 0x2658D0), (0x149560, 0x265890))},
     0x149718: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_red_ring_activated(u32, u32); msr_coop_red_ring_activated(r5, r4); }', '#endif']),
-    # Power-up message handlers receive the sender sensor in r2 before the native prologue.
-    **{site: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_reject_reward_pickup(u32, u32);',
-                       '  if (r1 == 0x1Au && msr_coop_reject_reward_pickup(r0, r2)) { r0 = 0; SYNC_OUT; c->pc = r14; return; } }', '#endif'])
-       for site in (0x11A0D0, 0x12D638, 0x157944, 0x3234A0, 0x176F74, 0x3237A0, 0x11773C)},
     # 2P: the item reserve asks about the player picking the power-up up (r5 the sender), not player one.
     0x11A134: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
     0x11A138: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
@@ -549,6 +551,19 @@ PRE_PATCHES = {
                        f'  msr_coop_goal_mirror(c, r0, r1, r14, 0x{address:X}u);',
                        f'  msr_coop_portal_mirror(c, r0, r1, r14, 0x{address:X}u); }}', '#endif'])
        for address, op in ((0x27303C, 'ldr'), (0x2695A4, 'ldr'), (0x26AA80, 'push'))},
+    # Special 1 castle: use the replay path for the prison scene and its
+    # in-course rescue actors, then bypass the post-clear rescue movie.
+    0x36D5DC: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_prison_intro(u32); r0 = msr_coop_prison_intro(r0); }', '#endif']),
+    0x2F8938: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_prison_luigi(u32); r0 = msr_coop_prison_luigi(r0); }', '#endif']),
+    **{site: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_prison_goal(u32); r0 = msr_coop_prison_goal(r0); }', '#endif'])
+       for site in (0x31739C, 0x3175A8, 0x317764)},
+    0x1B5A44: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_rescue_outro(void);',
+                       '  if (msr_coop_rescue_outro()) goto L_001B5A5C; }', '#endif']),
+    # Mirror the loading wipe's player-specific line only where one is authored.
+    **{site: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_wipe_voice(Cpu*, u32);',
+                     f'  SYNC_OUT; msr_coop_wipe_voice(c, 0x{other:X}u); }}', '#endif'])
+       for site, other in ((0x1830DC, 0x183200), (0x1830FC, 0x1831D8),
+                           (0x183134, 0x183270), (0x183258, 0x183228))},
     # 2P: castle and airship intros show both brothers. The demo stage's player is a model of its own
     # (DemoPlayer, vtable 0x3CA050); a second one for player two is made at its init and given the
     # same calls (coop_test.c "Course intros"). 0x277CE4 (the brother) answers for the second one
