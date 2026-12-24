@@ -216,15 +216,14 @@ def write_revive_art(romfs_path, header):
             blend_icon(badge, image, left, (height - len(image)) // 2)
         append_sprite(output, badge)
     output.append('};\n')
-    size = max(22, max(len(face[0]) for face in faces) + 6)
+    size = 18
     center = (size - 1) / 2
-    output.append(f'#define PORTAL_FACE_SIZE {size}\n')
-    output.append('static const unsigned char portal_face_art[2][PORTAL_FACE_SIZE][PORTAL_FACE_SIZE][4] = {\n')
-    for face in faces:
-        badge = [[(255, 255, 255, 255) if (x - center) ** 2 + (y - center) ** 2 < center ** 2
-                  else (0, 0, 0, 0) for x in range(size)] for y in range(size)]
-        blend_icon(badge, face, (size - len(face[0])) // 2, (size - len(face)) // 2)
-        append_sprite(output, badge)
+    output.append(f'#define PORTAL_CUE_SIZE {size}\n')
+    output.append('static const unsigned char portal_circle_art[2][PORTAL_CUE_SIZE][PORTAL_CUE_SIZE][4] = {\n')
+    for color in ((230, 45, 50, 255), (67, 255, 26, 255)):  # Mario, Luigi
+        circle = [[color if (x - center) ** 2 + (y - center) ** 2 < center ** 2
+                   else (0, 0, 0, 0) for x in range(size)] for y in range(size)]
+        append_sprite(output, circle)
     output.append('};\n')
     text = ''.join(output)
     if header.is_file() and header.read_text(encoding='ascii') == text:

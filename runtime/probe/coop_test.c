@@ -495,7 +495,7 @@ static u64 down_at[2];
 static int both_down;
 static unsigned deaths_scene;
 static int area_death[2];        // set by the DeathArea check
-static int deaths_armed;         // both players seen standing in this course run
+static int deaths_armed;         // both players initialized and released into the course
 static u32 judged_state[2];      // the state last judged, and the verdict
 static int judged_dead[2];
 static unsigned revive_a_held, revive_a_previous;
@@ -617,7 +617,7 @@ static int revive_ready(u64 now) {
     if (now - down_at[i] < delay || !player_alive(NULL, i ? mario : luigi)) return -1;
     if (left_behind[i]) return i;
     u32 record = active_save_record();
-    return record && (s16)rd16(record + SAVE_LIVES) >= 1 ? i : -1;
+    return wait_state[i] && record && (s16)rd16(record + SAVE_LIVES) >= 1 ? i : -1;
 }
 
 static struct {
@@ -762,7 +762,7 @@ static struct {
     u64 time;
 } revive_prompt;
 
-#define PORTAL_CUE_NS 500000000ull
+#define PORTAL_CUE_NS 250000000ull
 static struct {
     float from[3], to[3], screen[2][2];
     unsigned course;
@@ -871,7 +871,7 @@ void msr_coop_draw_hud(u8* pixels, int bytes_per_pixel) {
                      &revive_art[player ^ p1_is_luigi][0][0][0], REVIVE_ART_WIDTH, REVIVE_ART_HEIGHT, 255);
 
     if (!portal_cue_active(now) || !portal_cue.projected) return;
-    const float edge = PORTAL_FACE_SIZE / 2.0f + 3.0f;
+    const float edge = PORTAL_CUE_SIZE / 2.0f + 3.0f;
     float from[2], to[2];
     for (int i = 0; i < 2; i++) {
         float limit = (i ? 240.0f : 400.0f) - edge;
@@ -882,10 +882,10 @@ void msr_coop_draw_hud(u8* pixels, int bytes_per_pixel) {
     float x = from[0] + (to[0] - from[0]) * t;
     float y = from[1] + (to[1] - from[1]) * t;
     unsigned opacity = (unsigned)(255.0f * fminf(1.0f, (1.0f - t) * 5.0f));
-    int left = (int)(x - PORTAL_FACE_SIZE / 2.0f);
-    int top = (int)fmaxf(0.0f, y - PORTAL_FACE_SIZE / 2.0f);
-    draw_hud_art(pixels, bytes_per_pixel, left, top, &portal_face_art[portal_cue.character][0][0][0],
-                 PORTAL_FACE_SIZE, PORTAL_FACE_SIZE, opacity);
+    int left = (int)(x - PORTAL_CUE_SIZE / 2.0f);
+    int top = (int)fmaxf(0.0f, y - PORTAL_CUE_SIZE / 2.0f);
+    draw_hud_art(pixels, bytes_per_pixel, left, top, &portal_circle_art[portal_cue.character][0][0][0],
+                 PORTAL_CUE_SIZE, PORTAL_CUE_SIZE, opacity);
     if (trace_positions && !portal_cue.drawn) {
         portal_cue.drawn = 1;
         msr_receipt("2P test: %s's portal icon drawn at %.3fs (%.0f, %.0f to %.0f, %.0f)",
@@ -1061,6 +1061,15 @@ static void star_end(int i) {
     msr_receipt("2P: %s's star ends (down)", player_name(i ? luigi : mario));
 }
 
+static u32 player_wait_state(u32 actor) {
+    // The player constructor stores the Wait state wrapper here before the entrance.
+    u32 data = rd32(actor + 0x74);
+    u32 states = in_heap(data) ? rd32(data + 0x88) : 0;
+    u32 wait = in_heap(states) ? rd32(states + 4) : 0;
+    u32 state = in_heap(wait) ? rd32(wait + 4) : 0;
+    return in_heap(state) && rd32(state) == WAIT_STATE_VT ? state : 0;
+}
+
 static void deaths_frame(Cpu* cpu) {
     static u64 last;
     u64 now = sched_now_ns();
@@ -1073,23 +1082,28 @@ static void deaths_frame(Cpu* cpu) {
         deaths_armed = 0;
         memset(down, 0, sizeof down);
         memset(left_behind, 0, sizeof left_behind);
-        memset(wait_state, 0, sizeof wait_state);
+        wait_state[0] = player_wait_state(mario);
+        wait_state[1] = player_wait_state(luigi);
         memset(area_death, 0, sizeof area_death);
+        memset(judged_state, 0, sizeof judged_state);
         both_down = 0;
         last_death_player = 0;
     }
     for (int i = 0; i < 2; i++) {
-        u32 actor = i ? luigi : mario, s = player_state(actor);
-        if (in_heap(s) && rd32(s) == WAIT_STATE_VT) wait_state[i] = s;
+        if (wait_state[i]) continue;
+        u32 state = player_state(i ? luigi : mario);
+        if (in_heap(state) && rd32(state) == WAIT_STATE_VT) wait_state[i] = state;
     }
     if (!deaths_armed) {
-        deaths_armed = wait_state[0] && wait_state[1];
-        if (deaths_armed && trace_positions) {
+        if (course_entrance) {
+            memset(area_death, 0, sizeof area_death);
+            return;
+        }
+        deaths_armed = 1;
+        if (trace_positions) {
             u32 record = active_save_record();
             if (record) msr_receipt("2P test: shared lives at %08X = %d", record + SAVE_LIVES, (s16)rd16(record + SAVE_LIVES));
         }
-        memset(area_death, 0, sizeof area_death);
-        return;
     }
     if (both_down) return;   // the game's own miss sequence, then the course made again
     for (int i = 0; i < 2; i++) {
@@ -2984,6 +2998,7 @@ void msr_coop_goal_mirror(Cpu* cpu, u32 controller, u32 arg, u32 caller, u32 fn)
 // Dokan and WarpCube have one controller slot. Run their native entry states for each rider,
 // holding the first inside before using the same exit sequence for both.
 enum { PORTAL_CONTROLLER = 0x60, PORTAL_DESTINATION = 0x64, PIPE_ENTER = 0x3F270C,
+       WORLD_PIPE_CONTROLLER = 0x64, WORLD_PIPE_READY = 0x3F15C4,
        BOX_ENTER = 0x3F2CF8, BOX_PREPARE_EXIT = 0x3F2D0C, MYSTERY_ENTER = 0x3F2D3C,
        PLAYER_BIND_SENSOR = 0x90, BOUND_STATE_VT = 0x3CC2BC, BOUND_TO_WAIT_STATE = 0xA0,
        BOUND_STATE_INTERFACE = 0x28,
@@ -2993,7 +3008,11 @@ enum { PORTAL_CONTROLLER = 0x60, PORTAL_DESTINATION = 0x64, PIPE_ENTER = 0x3F270
 #define PIPE_EXIT_DELAY_NS 800000000ull
 #define DOOR_EXIT_DELAY_NS 20000000ull
 #define PORTAL_CAMERA_CUT_NS 300000000ull
-enum PortalKind { PORTAL_PIPE, PORTAL_WARP_BOX, PORTAL_MYSTERY_BOX, PORTAL_WARP_DOOR, PORTAL_HOUSE_GOAL, PORTAL_CANNON };
+// The first three values are passed by the generated pipe and warp-box hooks.
+enum PortalKind {
+    PORTAL_PIPE = 0, PORTAL_WARP_BOX = 1, PORTAL_WORLD_PIPE = 2,
+    PORTAL_MYSTERY_BOX, PORTAL_WARP_DOOR, PORTAL_HOUSE_GOAL, PORTAL_CANNON
+};
 typedef struct {
     u64 due;
     u32 fn, arg, value[4];
@@ -3026,6 +3045,7 @@ static const char* portal_name(void) {
     case PORTAL_MYSTERY_BOX: return "mystery box";
     case PORTAL_WARP_BOX: return "warp box";
     case PORTAL_CANNON: return "cannon";
+    case PORTAL_WORLD_PIPE: return "world warp pipe";
     default: return "pipe";
     }
 }
@@ -3145,9 +3165,17 @@ int msr_coop_door_begin(Cpu* cpu, u32 door, u32 sender, u32 receiver, int goal_d
     return 1;   // defer the native scene-wide input lock until departure
 }
 
-int msr_coop_portal_touch(Cpu* cpu, u32 entrance, u32 sender, u32 receiver, int warp) {
+#ifdef __SWITCH__
+u32 msr_coop_world_pipe_crouch(u32 sender, u32 native_crouch) {
+    if (msr_coop_has_players() && tree_contact_player(sender) == luigi)
+        return (switch_pad_held & 0x6000u) != 0;
+    return native_crouch;
+}
+#endif
+
+int msr_coop_portal_touch(Cpu* cpu, u32 entrance, u32 sender, u32 receiver, int kind) {
     u32 actor = tree_contact_player(sender);
-    if (!actor || !in_heap(rd32(entrance + PORTAL_DESTINATION))) return 0;
+    if (!actor || (kind != PORTAL_WORLD_PIPE && !in_heap(rd32(entrance + PORTAL_DESTINATION)))) return 0;
     if (msr_coop_portal_reject(entrance, 0x38, sender)) return 1;
     float start[3];
     if (!player_alive(cpu, actor) || !player_position(actor, start)) return 0;
@@ -3157,7 +3185,7 @@ int msr_coop_portal_touch(Cpu* cpu, u32 entrance, u32 sender, u32 receiver, int 
         portal.second = controller;
         if (portal.previewed) portal_cue.started = 0;
     } else {
-        portal_begin(cpu, entrance, receiver, controller, actor, warp ? PORTAL_WARP_BOX : PORTAL_PIPE, start);
+        portal_begin(cpu, entrance, receiver, controller, actor, kind, start);
     }
     if (trace_positions) msr_receipt("2P test: %s reached the %s at %.2fs", player_name(actor),
                                      portal_name(), sched_now_ns() / 1e9);
@@ -3561,6 +3589,21 @@ static void portal_play_exit(Cpu* cpu, const PortalExitCall* call) {
     if (call->release) portal_finish();
 }
 
+static u32 portal_controller_offset(void) {
+    if (portal.kind == PORTAL_WORLD_PIPE) return WORLD_PIPE_CONTROLLER;
+    return portal.kind == PORTAL_HOUSE_GOAL ? 0x64 : PORTAL_CONTROLLER;
+}
+
+static u32 portal_entry_state(void) {
+    switch (portal.kind) {
+    case PORTAL_WORLD_PIPE: return WORLD_PIPE_READY;
+    case PORTAL_WARP_BOX: return BOX_ENTER;
+    case PORTAL_WARP_DOOR: return DOOR_ENTER;
+    case PORTAL_HOUSE_GOAL: return HOUSE_GOAL_ENTER;
+    default: return PIPE_ENTER;
+    }
+}
+
 static void portal_frame(Cpu* cpu) {
     if (!portal_active()) return;
     if (portal.kind == PORTAL_HOUSE_GOAL || portal.kind == PORTAL_WARP_DOOR || portal.kind == PORTAL_CANNON) return;
@@ -3576,7 +3619,7 @@ static void portal_frame(Cpu* cpu) {
         return;
     }
     portal.started = 1;
-    wr32(portal.entrance + PORTAL_CONTROLLER, portal.first);
+    wr32(portal.entrance + portal_controller_offset(), portal.first);
     Cpu guest = *cpu;
     guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
     guest.r[0] = portal.entrance;
@@ -3589,7 +3632,7 @@ static void portal_frame(Cpu* cpu) {
         F_0027A154(&guest);
         portal_state(&guest, exit, BOX_PREPARE_EXIT);
     }
-    portal_state(&guest, portal.entrance, portal.kind == PORTAL_WARP_BOX ? BOX_ENTER : PIPE_ENTER);
+    portal_state(&guest, portal.entrance, portal_entry_state());
 }
 
 int msr_coop_warp_show_entry(u32 entrance) {
@@ -3611,18 +3654,11 @@ u32 msr_coop_portal_entry_done(Cpu* cpu, u32 done, u32 entrance) {
                                          name, now / 1e9);
     }
     if (portal_wait_for_partner(cpu, now)) return 0;
-    u32 controller_offset = portal.kind == PORTAL_HOUSE_GOAL ? 0x64 : PORTAL_CONTROLLER;
+    u32 controller_offset = portal_controller_offset();
     if (portal.second && !portal.entering_second) {
-        u32 state = PIPE_ENTER;
-        switch (portal.kind) {
-        case PORTAL_WARP_BOX: state = BOX_ENTER; break;
-        case PORTAL_WARP_DOOR: state = DOOR_ENTER; break;
-        case PORTAL_HOUSE_GOAL: state = HOUSE_GOAL_ENTER; break;
-        default: break;
-        }
         portal.entering_second = 1;
         wr32(entrance + controller_offset, portal.second);
-        portal_state(&guest, entrance, state);
+        portal_state(&guest, entrance, portal_entry_state());
         return 0;
     }
     if (portal.kind == PORTAL_PIPE && portal.second && pipe_rider == luigi) {
@@ -3633,7 +3669,7 @@ u32 msr_coop_portal_entry_done(Cpu* cpu, u32 done, u32 entrance) {
     }
     wr32(entrance + controller_offset, portal.first);
     portal.departed = 1;
-    if (portal.second && portal.kind != PORTAL_HOUSE_GOAL) {
+    if (portal.second && portal.kind != PORTAL_HOUSE_GOAL && portal.kind != PORTAL_WORLD_PIPE) {
         guest.r[0] = guest.r[13];
         guest.r[1] = rd32(entrance + PORTAL_DESTINATION);
         guest.r[14] = 0;
@@ -4037,6 +4073,7 @@ enum { MAP_PLAYER_SIZE = 0x40, MAP_PLAYER_INIT = 0x188DA8, MAP_PLAYER_VT = 0x3CD
        MAP_MODEL_VT = 0x3C6A14, START_ACTION = 0x27F23C };
 #define MAP_LEFT 90.0f
 #define MAP_AWAY 100000.0f
+#define MAP_PIPE_JUMP_FRAME 40.0f  // DemoDokanWorldWarp's jump cue
 extern int msr_coop_brother_override;   // 0x277CE4's answer while set (below)
 static u32 map_one, map_two;
 static unsigned map_scene;
@@ -4044,6 +4081,10 @@ static int map_voice_forms[2];
 static int map_busy;
 static u32 map_landing_model, map_landing_resume, map_action;
 static u64 map_landing_since;
+static struct {
+    int lead_is_luigi, exiting, jumped, lead_shifted;
+    float lead_x, shifted_x;
+} map_pipe;
 
 static u32 map_guest_call(Cpu* cpu, u32 fn, u32 self) {
     Cpu saved = *cpu;
@@ -4106,6 +4147,8 @@ int msr_coop_map_init(Cpu* cpu, u32 obj) {   // 1: done here
     map_voice_forms[0] = lead_form;
     map_voice_forms[1] = form < 0 ? lead_form : form;
     map_landing_model = map_landing_resume = map_action = 0;
+    memset(&map_pipe, 0, sizeof map_pipe);
+    map_pipe.lead_is_luigi = lead_is_luigi;
     if (map_recovery_slot != current_slot(cpu)) map_recovery_player = -1;
     if (final_world && !entered_course) final_map_ready = sched_now_ns();
     msr_receipt("2P: world map with both brothers (map players %08X %08X, models %08X %08X, power-up %d)",
@@ -4185,6 +4228,18 @@ static void map_recovery_landing(Cpu* cpu, u32 one, u32 two) {
     msr_receipt("2P: player %d starts the P-Wing revival landing on the world map at %.2fs", player + 1, now / 1e9);
 }
 
+static float map_action_frame(Cpu* cpu, u32 model) {
+    u32 tracks = rd32(model + 0x28);
+    if (!in_heap(tracks) || !in_heap(rd32(tracks))) return 0.0f;
+    u32 animator = rd32(rd32(tracks) + 0x20);
+    if (!in_heap(animator)) return 0.0f;
+    u32 animation = map_landing_call(cpu, 0x24E384u, animator, 0);
+    if (!in_heap(animation)) return 0.0f;
+    float frame;
+    memcpy(&frame, g_mem + animation + 0x38, sizeof frame);
+    return frame;
+}
+
 void msr_coop_model_control(Cpu* cpu, u32 model) {   // 0x133E60
     u32 one, two;
     if (map_busy || !map_models(&one, &two) || model != one) return;
@@ -4193,7 +4248,31 @@ void msr_coop_model_control(Cpu* cpu, u32 model) {   // 0x133E60
     u32 a = rd32(one + 0x14), b = rd32(two + 0x14);
     float p[6];   // the position, then the rotation in degrees
     memcpy(p, g_mem + a + 4, sizeof p);
-    p[0] -= MAP_LEFT;
+    if (map_pipe.lead_shifted) {
+        // Native map control can write a fresh position between model updates.
+        if (p[0] == map_pipe.shifted_x) {
+            p[0] = map_pipe.lead_x;
+            memcpy(g_mem + a + 4, p, sizeof p[0]);
+        }
+        map_pipe.lead_shifted = 0;
+    }
+    if (!map_pipe.exiting) {
+        p[0] -= MAP_LEFT;
+    } else {
+        if (!map_pipe.jumped && map_action_frame(cpu, one) >= MAP_PIPE_JUMP_FRAME) {
+            map_pipe.jumped = 1;
+            if (trace_positions) msr_receipt("2P test: Luigi moves beside the world warp pipe at %.2fs",
+                                             sched_now_ns() / 1e9);
+        }
+        if (map_pipe.jumped && map_pipe.lead_is_luigi) {
+            map_pipe.lead_x = p[0];
+            map_pipe.shifted_x = p[0] - MAP_LEFT;
+            map_pipe.lead_shifted = 1;
+            memcpy(g_mem + a + 4, &map_pipe.shifted_x, sizeof map_pipe.shifted_x);
+        } else if (map_pipe.jumped) {
+            p[0] -= MAP_LEFT;
+        }
+    }
     if (g_mem[one + 0x59]) p[1] -= MAP_AWAY;   // player one not shown yet (until his entrance)
     memcpy(g_mem + b + 4, p, sizeof p);
 }
@@ -4214,10 +4293,17 @@ void msr_coop_map_run_rate(Cpu* cpu) {
 int msr_coop_start_action(Cpu* cpu, u32 actor, u32 name) {   // 0x27F23C
     u32 one, two;
     if (map_busy || !map_models(&one, &two) || actor != one) return 0;
+    const char* action = name >= 0x100000u && name < 0x17fffe00u ? (const char*)(g_mem + name) : "?";
+    if (strcmp(action, "DemoDokanWorldWarp") == 0) {
+        map_pipe.exiting = 1;
+        map_pipe.jumped = 0;
+    } else if (map_pipe.exiting && strcmp(action, "Wait") != 0) {
+        map_pipe.exiting = 0;
+    }
     map_action = name;
     if (map_landing_model) map_landing_resume = name;
     if (map_landing_model != two) map_landing_call(cpu, START_ACTION, two, name);
-    if (trace_positions) msr_receipt("2P test: map action \"%.32s\" at %.2fs", name >= 0x100000u && name < 0x17fffe00u ? (const char*)(g_mem + name) : "?", sched_now_ns() / 1e9);
+    if (trace_positions) msr_receipt("2P test: map action \"%.32s\" at %.2fs", action, sched_now_ns() / 1e9);
     return map_landing_model == one;
 }
 

@@ -343,18 +343,22 @@ PRE_PATCHES = {
                            *(['  extern int msr_coop_portal_probe(u32, u32, u32);',
                               '  if (msr_coop_portal_probe(r0, r1, r2)) { r0 = 1; SYNC_OUT; c->pc = r14; return; }']
                              if address == 0x318C58 else []), '}', '#endif'])
-       for address in (0x2F5668, 0x318C58)},
+       for address in (0x2F5668, 0x318C58, 0x14A870)},
     # The pipe has checked that the player is crouching or moving into its mouth. Allow the bind
     # while its entry state is running for the other player.
-    0x2F583C: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_portal_probe(u32, u32, u32);',
-                       '  if (msr_coop_portal_probe(r4, r5, r6)) r0 = 1; }', '#endif']),
+    **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_portal_probe(u32, u32, u32);',
+                          '  if (msr_coop_portal_probe(r4, r5, r6)) r0 = 1; }', '#endif'])
+       for address in (0x2F583C, 0x14A90C)},
+    0x14A8F4: ('cmp', ['#ifdef __SWITCH__', '{ extern u32 msr_coop_world_pipe_crouch(u32, u32);',
+                       '  r0 = msr_coop_world_pipe_crouch(r6, r0); }', '#endif']),
     **{address: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_portal_touch(Cpu*, u32, u32, u32, int); SYNC_OUT;',
-                         f'  if (msr_coop_portal_touch(c, r4, r6, r7, {warp})) goto L_{accept:08X}; }}', '#endif'])
-       for address, warp, accept in ((0x2F5864, 0, 0x2F5914), (0x318CF4, 1, 0x318D34))},
+                         f'  if (msr_coop_portal_touch(c, r4, r6, r7, {kind})) goto L_{accept:08X}; }}', '#endif'])
+       for address, kind, accept in ((0x2F5864, 0, 0x2F5914), (0x318CF4, 1, 0x318D34),
+                                     (0x14A934, 2, 0x14A95C))},
     # Hold the players inside after the entry, before the native transition to the exit.
     **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_portal_entry_done(Cpu*, u32, u32); SYNC_OUT;',
                           '  r0 = msr_coop_portal_entry_done(c, r0, r4); }', '#endif'])
-       for address in (0x3454A0, 0x3191C4, 0x34DD28, 0x34CF70)},
+       for address in (0x3454A0, 0x3191C4, 0x34DD28, 0x34CF70, 0x35C78C)},
     # GyroLauncher uses the pipe's bind messages and plays DokanIn before aiming.
     0x13A478: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
                        '{ extern int msr_coop_cannon_contact(Cpu*, u32, u32, u32, u32); SYNC_OUT;',
