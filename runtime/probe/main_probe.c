@@ -99,7 +99,8 @@ static int run_game(const char* data, const char* output, int interactive) {
     msr_receipt("SM3DL-nx (%s, %s)", interactive ? "Windows" : "probe",
                 hardware ? "Vulkan PICA rasterization" : "PICA200 software renderer");
 #ifdef _WIN32
-    AddVectoredExceptionHandler(1, on_exception);
+    // Leave handled exceptions, including debugger notifications, to Windows.
+    SetUnhandledExceptionFilter(on_exception);
 #else
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
