@@ -2,6 +2,7 @@
 // memory. Input and the GPU behind them come later. Layouts follow fearkov/zakuro (MIT) hid.rs and
 // gsp.rs and 3dbrew.
 #include <stdio.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include "frame_plan.h"
 #include "eye_reuse.h"
@@ -367,6 +368,45 @@ int msr_player_picker_poll(u32 buttons, s16 x, s16 y, int touch, u16 tx, u16 ty)
 void msr_nx_update_coop_input(u32 primary, int picker_owns_input);
 #endif
 
+// The 3DS reserve uses a touch. Keep the controller owner through the
+// synthetic tap and release, when the game's button accepts the action.
+static atomic_uint reserve_request;
+static unsigned reserve_touch_frames, reserve_owner, reserve_scene;
+static u64 reserve_owner_until;
+extern volatile unsigned msr_scene_changes;
+
+void msr_request_reserve(unsigned player) {
+    unsigned pending = 0;
+    atomic_compare_exchange_strong_explicit(&reserve_request, &pending, player,
+                                            memory_order_relaxed, memory_order_relaxed);
+}
+
+unsigned msr_take_reserve_owner(void) {
+    unsigned owner = reserve_owner;
+    reserve_owner = 0;
+    if (reserve_scene != msr_scene_changes || sched_now_ns() > reserve_owner_until) return 0;
+    return owner;
+}
+
+static void hid_reserve_touch(int blocked, int* touch, u16* x, u16* y) {
+    unsigned request = atomic_exchange_explicit(&reserve_request, 0, memory_order_relaxed);
+    if (blocked || *touch || reserve_scene != msr_scene_changes) {
+        reserve_touch_frames = reserve_owner = 0;
+        reserve_scene = msr_scene_changes;
+        if (blocked || *touch) return;
+    }
+    if (!reserve_touch_frames && request) {
+        reserve_touch_frames = 7;  // six held samples and one release sample
+        reserve_owner = request;
+        reserve_owner_until = sched_now_ns() + 1000000000ull;
+    }
+    if (reserve_touch_frames && --reserve_touch_frames) {
+        *touch = 1;
+        *x = 160;
+        *y = 125;
+    }
+}
+
 static void hid_update(void) {
     static u32 prev, pad_i, touch_i;
     static u64 pad_ticks[2], touch_ticks[2];
@@ -377,8 +417,9 @@ static void hid_update(void) {
     s16 x = msr_circle_x, y = msr_circle_y;
     int touch = msr_touch_down;
     u16 tx = msr_touch_x, ty = msr_touch_y;
+    int picker_owns_input = 0;
 #if defined(MSR_WINDOWS_FRONTEND) || defined(__SWITCH__)
-    int picker_owns_input = msr_player_picker_poll(b, x, y, touch, tx, ty);
+    picker_owns_input = msr_player_picker_poll(b, x, y, touch, tx, ty);
 #ifdef __SWITCH__
     msr_nx_update_coop_input(b, picker_owns_input);
 #endif
@@ -388,6 +429,7 @@ static void hid_update(void) {
         touch = 0;
     }
 #endif
+    hid_reserve_touch(picker_owns_input, &touch, &tx, &ty);
     if (x > 75) b |= 1u << 28;
     if (x < -75) b |= 1u << 29;
     if (y > 75) b |= 1u << 30;
@@ -438,6 +480,8 @@ static void probe_script(void) {
 #endif
     float rsx = 0, rsy = 0;
     int touch = 0;
+    static unsigned reserve_held;
+    unsigned reserve = 0;
     char buf[2048];
     snprintf(buf, sizeof buf, "%s", e);
     for (char* tok = strtok(buf, ","); tok; tok = strtok(0, ",")) {
@@ -461,6 +505,8 @@ static void probe_script(void) {
             if (!strcmp(name, "LDOWN")) ly = -156;
             if (!strcmp(name, "LA")) revive_luigi = 2;
 #endif
+            if (!strcmp(name, "RESERVEONE")) reserve |= 1u;
+            if (!strcmp(name, "RESERVETWO")) reserve |= 2u;
             if (!strcmp(name, "TOUCHITEM")) { msr_touch_down = 1; msr_touch_x = 160; msr_touch_y = 125; touch = 1; }   // the item box
             if (!strcmp(name, "RSLEFT")) rsx = -1.f;   // the right stick camera (Switch only otherwise)
             if (!strcmp(name, "RSRIGHT")) rsx = 1.f;
@@ -468,6 +514,9 @@ static void probe_script(void) {
             if (!strcmp(name, "RSDOWN")) rsy = -1.f;
         }
     }
+    unsigned reserve_pressed = reserve & ~reserve_held;
+    reserve_held = reserve;
+    if (reserve_pressed) msr_request_reserve((reserve_pressed & 1u) ? 1u : 2u);
     msr_circle_x = cx;
     msr_circle_y = cy;
 #ifdef _WIN32

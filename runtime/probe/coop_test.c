@@ -623,8 +623,9 @@ static void player_contact_enabled(Cpu* cpu, u32 actor, int enabled) {
 }
 
 enum { SAVE_LIVES = 0x3E, RECORD_SIZE = 0x60, RECOVERY_LIVES = 5 };
+#define P2_SLOTS 8
 
-static u32 active_save_record(void) {
+static u32 active_save_data(void) {
     // GameData::instance and its active SaveData, as used by the native lives counter.
     static const u16 links[] = {0x14, 0x1C, 0x90, 0x1B0, 0x20};
     u32 p = rd32(0x3E23C4u);
@@ -632,9 +633,14 @@ static u32 active_save_record(void) {
         if (!in_heap(p)) return 0;
         p = rd32(p + links[i]);
     }
-    if (!in_heap(p)) return 0;
-    u32 base = rd32(p + 4), slot = rd32(p + 8);
-    if (!in_heap(base) || slot >= 8) return 0;
+    return in_heap(p) ? p : 0;
+}
+
+static u32 active_save_record(void) {
+    u32 data = active_save_data();
+    if (!data) return 0;
+    u32 base = rd32(data + 4), slot = rd32(data + 8);
+    if (!in_heap(base) || slot >= P2_SLOTS) return 0;
     u32 record = base + slot * RECORD_SIZE;
     return in_heap(record) ? record : 0;
 }
@@ -1733,6 +1739,8 @@ static unsigned p1_n;
 // it with player one's power-up; the item itself then goes to the player who touched it
 // (the sender, r5 at each call). While that question runs, player one is the one picking it up.
 static u32 item_collector;
+static u32 reserve_recipient;
+static Cpu* reserve_drop_cpu;
 
 // Keep nearest-player targeting inside the actor's native movement and control callbacks.
 enum { KINOPIO_VTABLE = 0x3D36A0, NPC_SENSOR_TYPE = 2 };
@@ -2270,6 +2278,12 @@ u32 msr_coop_player_one(Cpu* cpu, u32 player, u32 sp) {
     if (cosmic.recording_cpu == cpu && cosmic.recording_owner) return cosmic.recording_owner;
     if (item_collector && msr_coop_has_players()) return item_collector;
     u32 caller = rd32(sp + 4);
+    if (reserve_recipient && cpu == reserve_drop_cpu) {
+        switch (caller) {
+        case 0x2592FC: case 0x255C34: case 0x2D18F0: case 0x2D18FC: case 0x2D191C:
+            return reserve_recipient;
+        }
+    }
     if (caller == P1_POSITION_RETURN) caller = rd32(sp + 12) | 1;   // odd: who asked for the position
     if (actor_target_cpu == cpu && actor_target && ((caller & 1u) || caller == 0x272A9Cu || caller == 0x272AB8u)) {
         if (trace_positions && (targeting_npc || actor_target == luigi)) {
@@ -3911,7 +3925,6 @@ u32 msr_coop_rope_toucher(u32 player_one, u32 caller, u32 r7, u32 r4) {
 // player two starts him as player one, as before). He gets his start form in a course as player one
 // gets his (0x27381C, below), in a castle's or airship's intro from the demo player's init, and on
 // the world map from 0x25B784 while his map model is built.
-#define P2_SLOTS 8
 #define P2_FILE_MAGIC "SM3DLP2F"
 enum { GAME_DATA_GET = 0x2913C4, COURSE_STATUS_GET = 0x25BB58, START_FORM_GET = 0x25B784,
        SELECTED_BROTHER_GET = 0x277CE4,
@@ -3922,6 +3935,7 @@ int msr_coop_form_override = -1;
 int msr_coop_start_form(void) { return msr_coop_form_override; }
 static int p2_record[P2_SLOTS];    // -1 none
 static u8 goal_flag_winner[P2_SLOTS][GOAL_COURSES];   // 1 Mario, 2 Luigi, 0 use the game's choice
+static u8 reserve_saved[P2_SLOTS];  // second shared reserve item, 0 empty
 static int p2_status = -1;         // -1 none
 static int p2_loaded;
 
@@ -3952,6 +3966,7 @@ static void p2_forms_write(void) {
     for (int k = 0; k < P2_SLOTS; k++) out[8 + k] = p2_record[k] < 0 ? 0xFF : (u8)p2_record[k];
     fwrite(out, 1, sizeof out, f);
     fwrite(goal_flag_winner, 1, sizeof goal_flag_winner, f);
+    fwrite(reserve_saved, 1, sizeof reserve_saved, f);
     fclose(f);
     msr_receipt("2P: player two's power-ups saved (files %d %d %d)", p2_record[0], p2_record[1], p2_record[2]);
 }
@@ -3971,6 +3986,10 @@ static void p2_forms_load(void) {
         // The optional extension follows the original 16-byte power-up record.
         if (fread(goal_flag_winner, 1, sizeof goal_flag_winner, f) != sizeof goal_flag_winner)
             memset(goal_flag_winner, 0, sizeof goal_flag_winner);
+        if (fread(reserve_saved, 1, sizeof reserve_saved, f) != sizeof reserve_saved)
+            memset(reserve_saved, 0, sizeof reserve_saved);
+        for (int k = 0; k < P2_SLOTS; k++)
+            if (reserve_saved[k] > 6) reserve_saved[k] = 0;
     }
     fclose(f);
     msr_receipt("2P: player two's power-ups loaded (files %d %d %d)", p2_record[0], p2_record[1], p2_record[2]);
@@ -3990,6 +4009,208 @@ static int current_slot(Cpu* cpu) {
     if (!in_heap(gd) && gd < 0x08000000u) return -1;
     u32 k = rd32(gd + 8);
     return k < P2_SLOTS ? (int)k : -1;
+}
+
+// The primary reserve stays in GameData. The other item follows the native course
+// status and is copied to the co-op file wherever the game saves its own reserve.
+enum { RESERVE_ITEM = 8, RESERVE_ACTIVE = 0x20, RESERVE_TYPES = 6, RESERVE_RANKS = 0x3EFAB4 };
+static struct {
+    u32 status;
+    int slot, promoted;
+    u8 second;
+} reserve_live;
+static struct {
+    u32 hud, model;
+} reserve_hud;
+u32 msr_item_live(void);
+
+static int reserve_save_slot(void) {
+    u32 data = active_save_data();
+    return data && rd32(data + 8) < P2_SLOTS ? (int)rd32(data + 8) : -1;
+}
+
+static unsigned reserve_rank(unsigned item) {
+    return rd32(RESERVE_RANKS + 4 * item);
+}
+
+int msr_coop_reserve_models(void) {
+    return test_enabled();
+}
+
+void msr_coop_reserve_file_event(unsigned dst, unsigned src) {
+    if (dst >= P2_SLOTS) return;
+    p2_forms_load();
+    reserve_saved[dst] = src < P2_SLOTS ? reserve_saved[src] : 0;
+}
+
+void msr_coop_reserve_reset(u32 status) {
+    if (reserve_live.status == status) reserve_live.status = 0;
+}
+
+u32 msr_coop_reserve_begin(u32 status, u32 primary) {
+    int slot = reserve_save_slot();
+    if (!test_enabled() || slot < 0) return primary;
+    p2_forms_load();
+    reserve_live.status = status;
+    reserve_live.slot = slot;
+    reserve_live.second = reserve_saved[slot];
+    reserve_live.promoted = 0;
+    if (primary || !reserve_live.second) return primary;
+    // Solo can spend the native item while the co-op backup is still in the save.
+    primary = reserve_live.second;
+    reserve_live.second = 0;
+    reserve_live.promoted = 1;
+    return primary;
+}
+
+static int reserve_in_course(u32 status) {
+    return test_enabled() && status && status == reserve_live.status && rd32(status + RESERVE_ACTIVE);
+}
+
+void msr_coop_reserve_save(u32 record) {
+    if (test_enabled() && reserve_live.status && record == active_save_record() &&
+        reserve_live.slot == reserve_save_slot())
+        reserve_saved[reserve_live.slot] = reserve_live.second;
+}
+
+void msr_coop_reserve_on_miss(u32 primary) {
+    if (!test_enabled() || !reserve_live.status || !reserve_live.promoted) return;
+    u32 record = active_save_record();
+    if (!record || reserve_live.slot != reserve_save_slot()) return;
+    // Once slot two has advanced, a restart must not bring back the spent front item.
+    wr8(record + RESERVE_ITEM, (u8)primary);
+    reserve_saved[reserve_live.slot] = reserve_live.second;
+}
+
+static int reserve_uses_second(unsigned primary, unsigned second) {
+    return primary && primary <= RESERVE_TYPES &&
+           (!second || reserve_rank(second) <= reserve_rank(primary));
+}
+
+u32 msr_coop_reserve_compare(u32 primary, u32 incoming) {
+    u32 status = msr_item_live();
+    if (!reserve_in_course(status) || !primary || primary > RESERVE_TYPES) return primary;
+    unsigned second = reserve_live.second;
+    if (second && (incoming == primary || incoming == second)) return incoming;
+    return reserve_uses_second(primary, second) ? second : primary;
+}
+
+int msr_coop_reserve_store(u32 item) {
+    u32 status = msr_item_live();
+    if (!reserve_in_course(status) || !item) return 0;
+    unsigned primary = rd32(status + RESERVE_ITEM), second = reserve_live.second;
+    item = item > RESERVE_TYPES ? RESERVE_TYPES : item;
+    int use_second = reserve_uses_second(primary, second);
+    unsigned replaced = use_second ? second : primary;
+    if (replaced && replaced <= RESERVE_TYPES && reserve_rank(item) < reserve_rank(replaced)) return 1;
+    if (!use_second) return 0;
+    reserve_live.second = (u8)item;
+    if (trace_positions)
+        msr_receipt("2P test: stocked reserve slot two with item %u (primary %u) at %.2fs",
+                    item, primary, sched_now_ns() / 1e9);
+    return 1;
+}
+
+static void reserve_guest_call(Cpu* cpu, u32 address, u32 first, u32 second) {
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = first;
+    guest.r[1] = second;
+    guest.r[14] = 0;
+    msr_call_indirect(&guest, address);
+}
+
+unsigned msr_take_reserve_owner(void);
+
+int msr_coop_reserve_choose_recipient(Cpu* cpu, u32 item) {
+    unsigned owner = msr_take_reserve_owner();
+    reserve_recipient = 0;
+    reserve_drop_cpu = NULL;
+    // P-Wing uses its own confirmation and course transition instead of a dropped actor.
+    if (!owner || !item || item >= RESERVE_TYPES || !msr_coop_has_players()) return 1;
+    u32 actor = owner == 2 ? luigi : mario;
+    if (!player_alive(cpu, actor)) return 0;
+    reserve_recipient = actor;
+    reserve_drop_cpu = cpu;
+    return 1;
+}
+
+void msr_coop_reserve_finish_placement(u32 position, u32 item) {
+    if (reserve_recipient) {
+        float spawn[3], forward[3] = {0}, p[3];
+        memcpy(spawn, g_mem + position, sizeof spawn);
+        // The movement component supplies the direction for the game's drop rotation.
+        u32 player_data = rd32(reserve_recipient + 0x74);
+        u32 movement = in_heap(player_data) ? rd32(player_data) : 0;
+        if (in_heap(movement)) memcpy(forward, g_mem + movement + 0x0c, sizeof forward);
+        // Keep the native drop height and move it ahead of the requesting player.
+        forward[1] = 0.0f;
+        if (normalize3(forward)) {
+            spawn[0] += 90.0f * forward[0];
+            spawn[2] += 90.0f * forward[2];
+            memcpy(g_mem + position, spawn, sizeof spawn);
+        }
+        if (trace_positions && player_position(reserve_recipient, p))
+            msr_receipt("2P test: %s summoned reserve item %u at %.2fs (spawn %.0f %.0f %.0f, player %.0f %.0f %.0f, facing %.2f %.2f)",
+                        player_name(reserve_recipient), item, sched_now_ns() / 1e9,
+                        spawn[0], spawn[1], spawn[2], p[0], p[1], p[2], forward[0], forward[2]);
+    }
+    reserve_recipient = 0;
+    reserve_drop_cpu = NULL;
+}
+
+u32 msr_coop_reserve_consume(void) {
+    if (!reserve_in_course(msr_item_live()) || !reserve_live.second) return 0;
+    unsigned next = reserve_live.second;
+    reserve_live.second = 0;
+    reserve_live.promoted = 1;
+    if (trace_positions)
+        msr_receipt("2P test: moved reserve item %u into slot one at %.2fs", next, sched_now_ns() / 1e9);
+    return next;
+}
+
+void msr_coop_reserve_hud_init(u32 hud) {
+    reserve_hud.hud = hud;
+    reserve_hud.model = 0;
+}
+
+void msr_coop_reserve_hud_update(Cpu* cpu, u32 hud) {
+    if (!test_enabled() || hud != reserve_hud.hud) return;
+    int slot = reserve_save_slot();
+    if (slot < 0) return;
+    p2_forms_load();
+    unsigned item = reserve_in_course(msr_item_live()) ? reserve_live.second : reserve_saved[slot];
+    u32 models = rd32(hud + 0x34);
+    if (!in_heap(models)) return;
+    u32 model = item && item <= RESERVE_TYPES ? rd32(models + 4 * (RESERVE_TYPES + item - 1)) : 0;
+    if (model == reserve_hud.model) return;
+    if (in_heap(reserve_hud.model))
+        reserve_guest_call(cpu, 0x27D248u, reserve_hud.model, 0);
+    reserve_hud.model = model;
+    if (!in_heap(model)) return;
+
+    // These are native ItemStock models, including when the two slots hold the same item.
+    reserve_guest_call(cpu, 0x27EA38u, model, 0);
+    reserve_guest_call(cpu, 0x27F23Cu, model, 0x3B213Cu);  // Stock
+    u32 pose = rd32(model + 0x14);
+    if (!in_heap(pose)) return;
+    // Align the different silhouettes with the yellow rim.
+    static const float reserve_x[RESERVE_TYPES] = {-45.0f, -45.0f, -51.0f, -51.0f, -38.0f, -56.0f};
+    const float position[3] = {reserve_x[item - 1], 72.0f, 34.0f};
+    memcpy(g_mem + pose + 4, position, sizeof position);
+    const float scale[3] = {0.42f, 0.42f, 0.42f};
+    u32 scratch = (cpu->r[13] - 0x20u) & ~7u;
+    memcpy(g_mem + scratch, scale, sizeof scale);
+    reserve_guest_call(cpu, 0x26E770u, model, scratch);
+}
+
+int msr_coop_reserve_refresh(Cpu* cpu, u32 hud) {
+    u32 status = msr_item_live();
+    if (!reserve_in_course(status) || !reserve_live.promoted) return 0;
+    u32 item = rd32(status + RESERVE_ITEM);
+    if (!item || item > RESERVE_TYPES) return 0;
+    reserve_guest_call(cpu, 0x15897Cu, hud, item);
+    return 1;
 }
 
 static void recover_lives_on_clear(Cpu* cpu, u32 record) {

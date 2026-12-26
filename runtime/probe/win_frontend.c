@@ -28,6 +28,7 @@ int msr_coop_fast_boot(void);
 int msr_coop_boot_pending(void);
 void msr_coop_top_frame(const u32* bgrx, int screen);
 void msr_coop_set_revive_a(unsigned held);
+void msr_request_reserve(unsigned player);
 int msr_coop_has_players(void);
 int msr_coop_credits_steering(void);
 void msr_coop_note_world_map(const u32* pixels);
@@ -301,7 +302,9 @@ static void poll_input(void) {
     msr_circle_x = msr_circle_y = 0;
     msr_luigi_circle_x = msr_luigi_circle_y = 0;
     msr_touch_down = 0;
+    static unsigned reserve_held;
     if (GetForegroundWindow() != window) {
+        reserve_held = 0;
         msr_coop_set_revive_a(0);
         set_manual_touch(0);
         return;
@@ -316,6 +319,12 @@ static void poll_input(void) {
         if (XInputGetState(i, &state) == ERROR_SUCCESS) pads[connected++] = state;
     }
     XINPUT_STATE pad = pads[0];
+    unsigned reserve = (pad.Gamepad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ? 1u : 0u) |
+                       (pads[1].Gamepad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD ? 2u : 0u);
+    unsigned reserve_pressed = reserve & ~reserve_held;
+    reserve_held = reserve;
+    if (reserve_pressed && bottom_kind == BK_HUD && !msr_player_picker_selection())
+        msr_request_reserve((reserve_pressed & 1u) ? 1u : 2u);
     set_manual_touch(key_down(VK_TAB) || (pad.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB));
     for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
         int luigi_key = coop && i >= 4 && i <= 7;

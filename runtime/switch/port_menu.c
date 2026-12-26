@@ -537,6 +537,25 @@ u32 port_menu_player_two_actions(u64 held) {
     return bits;
 }
 
+int port_menu_player_two_reserve(u64 held, int active) {
+    static u64 previous, minus_since;
+    u64 pressed = held & ~previous;
+    u64 released = previous & ~held;
+    previous = held;
+    if (!active) {
+        minus_since = 0;
+        return 0;
+    }
+    if (!g_set.scheme) return (pressed & g_set.bind[NBIND - 1]) != 0;
+
+    u64 now = armTicksToNs(armGetSystemTick());
+    if (pressed & HidNpadButton_Minus) minus_since = now;
+    if (!(released & HidNpadButton_Minus)) return 0;
+    int tap = minus_since && now - minus_since < 500000000ull;
+    minus_since = 0;
+    return tap;
+}
+
 u32 port_menu_input(u64 held) {
     static u64 prev;
     static unsigned long long minus_since, select_until;

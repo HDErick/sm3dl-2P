@@ -49,6 +49,7 @@ void port_menu_init(const char* settings_path);
 // the menu is open), handling the hold-minus gesture.
 u32 port_menu_input(u64 held);
 u32 port_menu_player_two_actions(u64 held);
+int port_menu_player_two_reserve(u64 held, int active);
 // The menu panel, PANEL_W x PANEL_H RGBA with alpha (straight), when it changed since the last call
 // (else 0): the quick menu's window, drawn blended in the middle of the dimmed output.
 #define PANEL_W 640
@@ -61,7 +62,7 @@ void port_menu_layout(Rect* top, Rect* bottom);
 #define FPS_W 128
 #define FPS_H 28
 const u32* port_menu_fps(int fps10);
-int port_menu_beam_request(void);       // Item box was pressed since the last call (main_nx.c taps the touch screen)
+int port_menu_beam_request(void);       // Player one requested the item box
 void port_menu_clocks_refresh(void);   // every few seconds: the chosen clocks again if the system changed them
 void port_menu_clocks_restore(void);
 int port_menu_scale_halves(void);

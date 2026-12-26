@@ -462,6 +462,44 @@ PRE_PATCHES = {
                      f'  if (msr_coop_red_ring_spawn(c, r0, r2, 0x{fn:X}u)) goto L_{site + 4:08X}; }}', '#endif'])
        for site, fn in ((0x1494E0, 0x265910), (0x149520, 0x2658D0), (0x149560, 0x265890))},
     0x149718: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_red_ring_activated(u32, u32); msr_coop_red_ring_activated(r5, r4); }', '#endif']),
+    # Measure incoming stock against the free or lower-ranked slot, and keep the
+    # native reserve sound and animation when slot two is the destination.
+    **{site: (op, ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_reserve_compare(u32, u32);',
+                    f'  r0 = msr_coop_reserve_compare(r0, {item}); }}', '#endif'])
+       for site, op, item in ((0x225A10, 'ldr', 'r5'), (0x18AA4C, 'ldr', 'r4'))},
+    0x255CB0: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_reserve_store(u32);',
+                       '  if (msr_coop_reserve_store(r0)) goto L_00255CB4; }', '#endif']),
+    # Route only the native reserve placement queries to the controller's player.
+    0x18AB5C: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_reserve_choose_recipient(Cpu*, u32);',
+                       '  SYNC_OUT; if (!msr_coop_reserve_choose_recipient(c, r0)) goto L_0018AC60; }', '#endif']),
+    0x18ABF0: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_reserve_finish_placement(u32, u32);',
+                       '  msr_coop_reserve_finish_placement(r13 + 0x30u, r4); }', '#endif']),
+    **{site: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_reserve_consume(void);',
+                     '  r0 = msr_coop_reserve_consume(); }', '#endif'])
+       for site in (0x18AB6C, 0x368F74)},
+    0x25AEC8: ('str', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_reserve_begin(u32, u32);',
+                       '  r0 = msr_coop_reserve_begin(r5, r0); }', '#endif']),
+    **{site: ('strb', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_reserve_save(u32);',
+                       f'  msr_coop_reserve_save({record}); }}', '#endif'])
+       for site, record in ((0x16B3C8, 'r6'), (0x16B4B0, 'r6'), (0x16BD18, 'r8'))},
+    **{site: (op, ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_reserve_on_miss(u32);',
+                    '  msr_coop_reserve_on_miss(r0); }', '#endif'])
+       for site, op in ((0x16BC98, 'mov'), (0x16BDF4, 'cmp'))},
+    # The extra native HUD models use the same six objects and the same ItemStock camera.
+    0x158A94: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_reserve_models(void);',
+                       '  if (msr_coop_reserve_models()) r0 = 0x30; }', '#endif']),
+    0x158AB4: ('ldrne', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                          'if (r4 >= 6u) { if (!Z) r1 = rd32(r9 + 4u * (r4 - 6u)); goto L_00158AB8; }', '#endif']),
+    0x158ACC: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', 'if (r4 >= 6u) r0 -= 6u;', '#endif']),
+    0x158B08: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_reserve_models(void);',
+                        '  if (r4 >= 6u && r4 < 12u && msr_coop_reserve_models()) goto L_00158AA8; }', '#endif']),
+    0x158B28: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_reserve_hud_init(u32);',
+                      '  msr_coop_reserve_hud_init(r5); }', '#endif']),
+    **{site: (op, ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_reserve_hud_update(Cpu*, u32);',
+                    '  SYNC_OUT; msr_coop_reserve_hud_update(c, r4); }', '#endif'])
+       for site, op in ((0x35E62C, 'mov'), (0x35E738, 'ldrb'))},
+    0x35E8AC: ('ldr', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_reserve_refresh(Cpu*, u32);',
+                        '  SYNC_OUT; if (msr_coop_reserve_refresh(c, r4)) goto L_0035E8E8; }', '#endif']),
     # 2P: the item reserve asks about the player picking the power-up up (r5 the sender), not player one.
     0x11A134: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(r5); }', '#endif']),
     0x11A138: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_item_collector(u32); msr_coop_item_collector(0); }', '#endif']),
@@ -606,7 +644,13 @@ PRE_PATCHES = {
     # start form in a course (0x27381C, as player one's is given).
     0x257368: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 0, 0); }', '#endif']),
     0x176B90: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 1, 0); }', '#endif']),
-    0x25B608: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 2, 0); }', '#endif']),
+    0x25B608: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_form_event(Cpu*, int, u32);',
+                        '  extern void msr_coop_reserve_reset(u32); msr_coop_reserve_reset(r0);',
+                        '  SYNC_OUT; msr_coop_form_event(c, 2, 0); }', '#endif']),
+    0x14AF88: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_reserve_file_event(unsigned, unsigned);',
+                       '  msr_coop_reserve_file_event(r0, ~0u); }', '#endif']),
+    0x14B004: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_reserve_file_event(unsigned, unsigned);',
+                       '  msr_coop_reserve_file_event(r2, r1); }', '#endif']),
     0x25B390: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 3, r0); }', '#endif']),
     0x25B5C8: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_form_event(Cpu*, int, u32); SYNC_OUT; msr_coop_form_event(c, 4, r0); }', '#endif']),
     0x27381C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_form_apply(Cpu*); SYNC_OUT; msr_coop_form_apply(c); }', '#endif']),

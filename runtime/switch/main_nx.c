@@ -1253,6 +1253,7 @@ extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
 int msr_coop_has_players(void);
 int msr_coop_credits_steering(void);
 void msr_coop_set_revive_a(unsigned held);
+void msr_request_reserve(unsigned player);
 void msr_coop_switch_set_buttons(u32 buttons);
 
 // Called on the game thread with the latest player-two sample from the Switch input loop.
@@ -1306,14 +1307,18 @@ static u64 input_pad_controls(const PadState* pad, HidAnalogStickState* stick) {
     return buttons;
 }
 
-static void input_poll_second_pad(void) {
+static int input_poll_second_pad(void) {
     padUpdate(&g_pad_two);
-    if (g_menu_open) {
-        atomic_store_explicit(&g_coop_pad, COOP_STICK_CENTER, memory_order_relaxed);
-        return;
-    }
     HidAnalogStickState stick;
     u64 held = input_pad_controls(&g_pad_two, &stick);
+    int active = !g_menu_open && msr_player_picker_players() == 2 && !msr_player_picker_selection();
+    // Use the physical triggers as possible reserve bindings on sideways Joy-Cons too.
+    u64 reserve_buttons = held | (padGetButtons(&g_pad_two) & (HidNpadButton_ZL | HidNpadButton_ZR));
+    int reserve = port_menu_player_two_reserve(reserve_buttons, active);
+    if (g_menu_open) {
+        atomic_store_explicit(&g_coop_pad, COOP_STICK_CENTER, memory_order_relaxed);
+        return 0;
+    }
     int x = stick.x * 156 / 32767, y = stick.y * 156 / 32767;
     int dx = !!(held & HidNpadButton_Right) - !!(held & HidNpadButton_Left);
     int dy = !!(held & HidNpadButton_Up) - !!(held & HidNpadButton_Down);
@@ -1325,6 +1330,7 @@ static void input_poll_second_pad(void) {
     u32 actions = port_menu_player_two_actions(held);
     u32 sample = (u32)(y + 156) << 21 | (u32)(x + 156) << 12 | actions;
     atomic_store_explicit(&g_coop_pad, sample, memory_order_relaxed);
+    return reserve;
 }
 
 static void input_configure_coop(void) {
@@ -1446,7 +1452,10 @@ static void input_poll(void) {
     HidAnalogStickState s;
     u64 k = input_pad_controls(&g_pad, &s);
     u32 b = port_menu_input(k);   // the port menu's button mapping (0 while the menu is open)
-    input_poll_second_pad();
+    int second_reserve = input_poll_second_pad();
+    int first_reserve = port_menu_beam_request();
+    if (!g_menu_open && !msr_player_picker_selection() && (first_reserve || second_reserve))
+        msr_request_reserve(first_reserve ? 1u : 2u);
     // ZL + ZR + minus held for a second: capture the next frame for the reference renderer
     {
         static unsigned long long held_since;
@@ -1696,19 +1705,11 @@ static void input_poll(void) {
         v[1] = -v[1];
         msr_cam_stick = v[0]; msr_cam_stick_y = v[1]; msr_cam_mode = g_set.cam;
     }
-    // Item box (port menu, ZR by default): a tap on the bottom screen's item box, as a finger would,
-    // so the stocked item can be used docked or with a layout that hides the bottom screen.
     static int lt_frames;   // the Mario/Luigi button (left stick click on the World map, above)
     if (g_luigi_tap && !g_menu_open && !lt_frames) { g_luigi_tap = 0; lt_frames = 1; }
     if (lt_frames) {
         msr_touch_down = 1; msr_touch_x = (u16)g_tap_x; msr_touch_y = (u16)g_tap_y;
         if (++lt_frames > 6) lt_frames = 0;
-    }
-    static int ib_frames;
-    if (port_menu_beam_request() && !g_menu_open && !ib_frames) ib_frames = 1;
-    if (ib_frames) {
-        msr_touch_down = 1; msr_touch_x = 160; msr_touch_y = 125;
-        if (++ib_frames > 6) ib_frames = 0;
     }
 }
 
