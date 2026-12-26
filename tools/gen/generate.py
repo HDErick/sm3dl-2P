@@ -555,6 +555,13 @@ PRE_PATCHES = {
                        f'  msr_coop_goal_mirror(c, r0, r1, r14, 0x{address:X}u);',
                        f'  msr_coop_portal_mirror(c, r0, r1, r14, 0x{address:X}u); }}', '#endif'])
        for address, op in ((0x27303C, 'ldr'), (0x2695A4, 'ldr'), (0x26AA80, 'push'))},
+    # The native pause layouts open and close while the scheduler keeps running.
+    **{site: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_catch_up_pause(int);',
+                       f'  msr_coop_catch_up_pause({paused}); }}', '#endif'])
+       for site, paused in ((0x3214BC, 1), (0x321490, 0), (0x13DC60, 1), (0x13DC34, 0))},
+    # After the credits, use the game's path that continues without the Luigi letter.
+    0x3693F0: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_skip_luigi_letter(u32);',
+                       '  r0 = msr_coop_skip_luigi_letter(r0); }', '#endif']),
     # Special 1 castle: use the replay path for the prison scene and its
     # in-course rescue actors, then bypass the post-clear rescue movie.
     0x36D5DC: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_prison_intro(u32); r0 = msr_coop_prison_intro(r0); }', '#endif']),

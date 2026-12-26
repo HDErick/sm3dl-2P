@@ -156,6 +156,35 @@ int msr_coop_has_players(void) {
     return luigi && player_scene == COURSE_ID;
 }
 
+// The pause layouts keep the scheduler running for input and menu animations.
+// Subtract the time they are open from the co-op grace periods.
+static struct {
+    unsigned course;
+    u64 started, total;
+} catch_up_pause;
+
+static u64 catch_up_time(u64 now) {
+    if (catch_up_pause.course != COURSE_ID) return now;
+    return (catch_up_pause.started ? catch_up_pause.started : now) - catch_up_pause.total;
+}
+
+void msr_coop_catch_up_pause(int paused) {
+    if (!msr_coop_has_players()) return;
+    if (catch_up_pause.course != COURSE_ID) {
+        memset(&catch_up_pause, 0, sizeof catch_up_pause);
+        catch_up_pause.course = COURSE_ID;
+    }
+    if (paused == (catch_up_pause.started != 0)) return;
+    u64 now = sched_now_ns();
+    if (paused) {
+        catch_up_pause.started = now;
+    } else {
+        catch_up_pause.total += now - catch_up_pause.started;
+        catch_up_pause.started = 0;
+    }
+    if (trace_positions) msr_receipt("2P test: catch-up clock %s at %.2fs", paused ? "paused" : "resumed", now / 1e9);
+}
+
 // The native resolver looks for a Luigi-specific action before using the shared action.
 // The course's Player actor exposes the shared "Mario" name for its animation bank.
 // Standalone map and demo models instead keep the character's actual model name.
@@ -819,7 +848,7 @@ static float player_head_height(u32 actor) {
 }
 
 static int portal_cue_active(u64 now) {
-    return portal_cue.started && portal_cue.course == COURSE_ID && now - portal_cue.started < PORTAL_CUE_NS;
+    return portal_cue.started && portal_cue.course == COURSE_ID && catch_up_time(now) - portal_cue.started < PORTAL_CUE_NS;
 }
 
 void msr_coop_hud_camera(u32 cam) {
@@ -878,7 +907,7 @@ void msr_coop_draw_hud(u8* pixels, int bytes_per_pixel) {
         from[i] = fminf(limit, fmaxf(edge, portal_cue.screen[0][i]));
         to[i] = fminf(limit, fmaxf(edge, portal_cue.screen[1][i]));
     }
-    float t = (float)(now - portal_cue.started) / PORTAL_CUE_NS;
+    float t = (float)(catch_up_time(now) - portal_cue.started) / PORTAL_CUE_NS;
     float x = from[0] + (to[0] - from[0]) * t;
     float y = from[1] + (to[1] - from[1]) * t;
     unsigned opacity = (unsigned)(255.0f * fminf(1.0f, (1.0f - t) * 5.0f));
@@ -2749,7 +2778,7 @@ int msr_coop_goal_reject(u32 pole, u32 message, u32 sender) {
     if (!goal_in_progress() || (message != 0x37 && message != 0x38)) return 0;
     u32 actor = tree_contact_player(sender);
     return pole != goal.pole || !actor || actor == goal.first || goal.second_controller ||
-           goal.started || sched_now_ns() >= goal.deadline;
+           goal.started || catch_up_time(sched_now_ns()) >= goal.deadline;
 }
 
 u32 msr_coop_goal_probe_position(u32 fallback, u32 pole) {
@@ -2823,7 +2852,7 @@ int msr_coop_goal_touch(Cpu* cpu, u32 pole, u32 sender, u32 receiver) {
         goal.first_controller = controller;
         goal.flag_winner = actor;
         goal.flag_height = pos[1];
-        if (player_alive(cpu, other_player(actor))) goal.deadline = sched_now_ns() + COOP_GRACE_NS;
+        if (player_alive(cpu, other_player(actor))) goal.deadline = catch_up_time(sched_now_ns()) + COOP_GRACE_NS;
         memcpy(goal.base, base, sizeof base);
         memcpy(goal.hold, pos, sizeof pos);
     } else {
@@ -2873,7 +2902,7 @@ void msr_coop_goal_frame(Cpu* cpu, u32 pole) {
             play_goal_rider_call(cpu, &goal.dismount[goal.replayed++]);
         return;
     }
-    if (!goal.second_controller && now < goal.deadline && player_alive(cpu, other_player(goal.first))) return;
+    if (!goal.second_controller && catch_up_time(now) < goal.deadline && player_alive(cpu, other_player(goal.first))) return;
     goal.started = 1;
     if (rd32(pole + GOAL_TYPE) == GOAL_TYPE_LAST) {
         goal.ending_scene = msr_scene_changes;
@@ -3055,7 +3084,7 @@ int msr_coop_portal_reject(u32 entrance, u32 message, u32 sender) {
     u32 actor = tree_contact_player(sender);
     return actor && (entrance != portal.entrance || actor == pipe_rider || portal.second || portal.departed ||
                      !portal.wait_for_other || !player_alive(NULL, actor) ||
-                     (portal.deadline && sched_now_ns() >= portal.deadline));
+                     (portal.deadline && catch_up_time(sched_now_ns()) >= portal.deadline));
 }
 
 int msr_coop_portal_probe(u32 entrance, u32 message, u32 sender) {
@@ -3219,7 +3248,7 @@ static u32 portal_bind_player(Cpu* cpu, u32 actor, u32 receiver) {
     return controller;
 }
 
-static void portal_preview(void) {
+static void portal_preview(u64 now) {
     u32 other = other_player(pipe_rider);
     float pos[3];
     if (!player_position(other, pos)) return;
@@ -3231,7 +3260,7 @@ static void portal_preview(void) {
     portal_cue.to[1] += 52.0f;
     portal_cue.character = (other == luigi) ^ p1_is_luigi;
     portal_cue.course = COURSE_ID;
-    portal_cue.started = sched_now_ns();
+    portal_cue.started = now;
 }
 
 static void portal_attach_other(Cpu* cpu, int catch_up) {
@@ -3254,17 +3283,18 @@ static void portal_attach_other(Cpu* cpu, int catch_up) {
 }
 
 static int portal_wait_for_partner(Cpu* cpu, u64 now) {
+    u64 catch_up_now = catch_up_time(now);
     if (!portal.first_inside) {
         portal.first_inside = 1;
         if (portal.wait_for_other && !portal.second && player_alive(cpu, other_player(pipe_rider))) {
-            portal.deadline = now + COOP_GRACE_NS;
+            portal.deadline = catch_up_now + COOP_GRACE_NS;
             if (trace_positions) msr_receipt("2P test: %s grace period started at %.2fs", portal_name(), now / 1e9);
         }
     }
     if (portal.second || !portal.deadline) return 0;
     if (player_alive(cpu, other_player(pipe_rider))) {
-        if (now < portal.deadline) {
-            if (!portal.previewed && portal.deadline - now <= PORTAL_CUE_NS) portal_preview();
+        if (catch_up_now < portal.deadline) {
+            if (!portal.previewed && portal.deadline - catch_up_now <= PORTAL_CUE_NS) portal_preview(catch_up_now);
             return 1;
         }
         portal_attach_other(cpu, 1);
@@ -3450,7 +3480,7 @@ u32 msr_coop_mystery_entry_done(Cpu* cpu, u32 done, u32 box) {
 
 static void portal_look_for_warp_partner(Cpu* cpu) {
     if ((portal.kind != PORTAL_WARP_BOX && portal.kind != PORTAL_MYSTERY_BOX) || !portal.first_inside || !portal.deadline || portal.second || portal.departed ||
-        sched_now_ns() >= portal.deadline) return;
+        catch_up_time(sched_now_ns()) >= portal.deadline) return;
     u32 other = other_player(pipe_rider);
     float pos[3], box[3];
     if (!player_alive(cpu, other) || !player_position(other, pos) || !player_position(portal.entrance, box)) return;
@@ -4331,6 +4361,13 @@ u32 msr_coop_prison_goal(u32 cleared) {
 int msr_coop_rescue_outro(void) {
     if (!test_enabled()) return 0;
     if (trace_positions) msr_receipt("2P test: skipped the Luigi rescue outro");
+    return 1;
+}
+
+// Co-op is still selected when the ending runs without the course players.
+u32 msr_coop_skip_luigi_letter(u32 native_skip) {
+    if (!test_enabled()) return native_skip;
+    if (!native_skip && trace_positions) msr_receipt("2P test: skipped the post-credits Luigi letter");
     return 1;
 }
 
