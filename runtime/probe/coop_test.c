@@ -52,7 +52,7 @@ static unsigned player_scene;
 static unsigned house_course;
 extern int msr_draw_this_frame;
 static u32 demo_one, demo_two;
-static int credits_loading;
+static int demo_loading, demo_story_cast;
 static u32 game_over_one, game_over_two;
 static unsigned game_over_scene;
 static unsigned demo_scene;
@@ -1367,8 +1367,9 @@ static struct VoiceOwner voice_owner(u32 request) {
             }
         }
         if (demo_two && demo_scene == msr_scene_changes) {
-            if (owns_model_sound(demo_model(demo_one), keeper)) return (struct VoiceOwner){1, (int)rd32(demo_one + 0x80)};
-            if (owns_model_sound(demo_model(demo_two), keeper)) return (struct VoiceOwner){2, (int)rd32(demo_two + 0x80)};
+            int first = demo_story_cast && game_plays_luigi() ? 2 : 1;
+            if (owns_model_sound(demo_model(demo_one), keeper)) return (struct VoiceOwner){first, (int)rd32(demo_one + 0x80)};
+            if (owns_model_sound(demo_model(demo_two), keeper)) return (struct VoiceOwner){3 - first, (int)rd32(demo_two + 0x80)};
         }
         if (game_over_two && game_over_scene == msr_scene_changes) {
             if (owns_model_sound(demo_model(game_over_one), keeper)) return (struct VoiceOwner){1, (int)rd32(game_over_one + 0x80)};
@@ -4360,7 +4361,7 @@ static u32 map_guest_call(Cpu* cpu, u32 fn, u32 self) {
 // scene reuses).
 u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the ring, r2 the holder
     // A course loaded without map preload can also lack a holder for the extra brother.
-    if ((!map_busy && !spawning && !credits_loading) || !in_heap(ring)) return holder;
+    if ((!map_busy && !spawning && !demo_loading) || !in_heap(ring)) return holder;
     u32 array = rd32(ring), capacity = rd32(ring + 4), start = rd32(ring + 8), count = rd32(ring + 12);
     if (!in_heap(array) || !count || !capacity || count > capacity) return holder;
     for (u32 k = 0; k < count; k++)
@@ -4371,7 +4372,7 @@ u32 msr_coop_archive_holder(u32 ring, u32 holder) {   // 0x290B10 entry: r0 the 
     if (told != msr_scene_changes) {
         told = msr_scene_changes;
         msr_receipt("2P: player two's %s archives go into the scene's holder %08X (not %08X)",
-                    hint_spawn ? "Hint Room" : credits_loading ? "credits" : spawning ? "course" : "map", last, holder);
+                    hint_spawn ? "Hint Room" : demo_loading ? "cutscene" : spawning ? "course" : "map", last, holder);
     }
     return last;
 }
@@ -4592,7 +4593,7 @@ u32 msr_coop_skip_luigi_letter(u32 native_skip) {
     return 1;
 }
 
-// Course intros. A castle's or airship's start event plays a demo stage whose player is a model
+// Cutscenes. The story, castle and airship scenes use a player model
 // of its own: DemoPlayer (0x94 bytes, vtable 0x3CA050). Its init (0x15A9D0, r1/r2 the demo's
 // placement) reads the five action names into +4 (count +8), sets the placement matrix at +0xC
 // (3x4, rows) and builds the model (+0x3C) from the brother's resource tables (0x2605F8 and
@@ -4605,15 +4606,25 @@ u32 msr_coop_skip_luigi_letter(u32 native_skip) {
 // (a demo player whose first action is DemoCourseStart..., from its init to its appear call, slot
 // 1, as the course starts; at most INTRO_MAX_NS) the co-op camera leaves the demo's camera alone:
 // framing both players pulled the airship intro's camera into the ground. The Game Over demo
-// also has its own pair, since it can coexist with a course intro.
+// also has its own pair, since it can coexist with a course intro. Story scenes cast Mario
+// in the original role and put Luigi on the same authored path with a trailing offset.
 enum { DEMO_PLAYER_VT = 0x3CA050, DEMO_PLAYER_SIZE = 0x94, DEMO_INIT = 0x15A9D0, GAME_NEW = 0x2932A8,
-       DEMO_CREDITS = 3, TANOOKI_FORM = 3, GAME_ANIMATIONS = 0x3B95A4, TANOOKI_FLIGHT = 0x1B8ED4,
+       TANOOKI_FORM = 3, GAME_ANIMATIONS = 0x3B95A4, TANOOKI_FLIGHT = 0x1B8ED4,
        GAME_SPRINT = 0x3C2434, CREDITS_JUMP_FRAME = 175, IDENTITY_PLACEMENT = 0x430A88 };
 #define DEMO_BESIDE 85.0f
 #define DEMO_BEHIND 130.0f
 #define GAME_OVER_BESIDE 120.0f
 int msr_coop_brother_override = -1;
-static int demo_kind, demo_busy;   // 1 a castle, 2 an airship, 3 the credits
+enum DemoKind {
+    DEMO_OTHER, DEMO_CASTLE, DEMO_AIRSHIP, DEMO_CREDITS, DEMO_OPENING,
+    DEMO_WORLD_LETTER, DEMO_SPECIAL_UNLOCK
+};
+static enum DemoKind demo_kind;
+static int demo_busy;
+static struct {
+    unsigned frame;
+    int holding;
+} world_letter;
 enum { CREDITS_TAKEOFF, CREDITS_STEER, CREDITS_DEPART, CREDITS_OFFSCREEN };
 static struct {
     u32 player;
@@ -4631,7 +4642,7 @@ static int demo_playing(void) {
 }
 
 static int airship_course(void) {
-    return demo_kind == 2 && demo_scene == msr_scene_changes;
+    return demo_kind == DEMO_AIRSHIP && demo_scene == msr_scene_changes;
 }
 
 static u32 demo_guest_call(Cpu* cpu, u32 fn, u32 self, u32 arg1, int set_arg1) {
@@ -4648,19 +4659,47 @@ static u32 demo_guest_call(Cpu* cpu, u32 fn, u32 self, u32 arg1, int set_arg1) {
     return result;
 }
 
-static int demo_first_action(u32 dp, const char* name) {
+static int demo_has_action(u32 dp, unsigned index, const char* name) {
     u32 list = rd32(dp + 4);
-    if (!in_heap(list) || (int)rd32(dp + 8) < 1) return 0;
-    u32 text = rd32(list);
+    if (!in_heap(list) || (int)rd32(dp + 8) <= (int)index) return 0;
+    u32 text = rd32(list + index * 4);
     if (text < 0x100000u || text > 0x17fffe00u) return 0;
     return !strncmp((const char*)(g_mem + text), name, strlen(name));
 }
 
+static int demo_first_action(u32 dp, const char* name) {
+    return demo_has_action(dp, 0, name);
+}
+
+static enum DemoKind demo_story_kind(u32 dp) {
+    if (demo_has_action(dp, 1, "DemoOpeningB")) return DEMO_OPENING;
+    if (demo_first_action(dp, "DemoWorldIntervalIn")) return DEMO_WORLD_LETTER;
+    if (demo_first_action(dp, "DemoWorldIntervalSpecial")) return DEMO_SPECIAL_UNLOCK;
+    return DEMO_OTHER;
+}
+
+static int demo_is_story(enum DemoKind kind) {
+    return kind == DEMO_OPENING || kind == DEMO_WORLD_LETTER || kind == DEMO_SPECIAL_UNLOCK;
+}
+
+static unsigned world_letter_wait_frame(u32 dp) {
+    // Stop at a grounded pose before the first leap for the letter in each incoming clip.
+    if (demo_first_action(dp, "DemoWorldIntervalInFunny")) return 130;
+    if (demo_first_action(dp, "DemoWorldIntervalInTail")) return 232;
+    if (demo_first_action(dp, "DemoWorldIntervalInSearch")) return 268;
+    return 140;  // In and InAngry share the same letter jump.
+}
+
 u32 msr_coop_credits_animation_table(u32 dp, u32 table) {
     if (demo_scene == msr_scene_changes && dp == credits_flight.player) return GAME_ANIMATIONS;
-    if (test_enabled() && msr_coop_brother_override < 0 && demo_first_action(dp, "DemoEndRollA")) {
-        credits_loading = 1;
-        msr_coop_brother_override = 0;  // Mario carries Peach in the co-op credits.
+    if (test_enabled() && msr_coop_brother_override < 0) {
+        if (demo_first_action(dp, "DemoEndRollA")) {
+            demo_loading = 1;
+            msr_coop_brother_override = 0;  // Mario carries Peach in the co-op credits.
+        } else if (demo_story_kind(dp)) {
+            demo_loading = 1;
+            msr_coop_brother_override = 0;
+        }
     }
     return table;
 }
@@ -4671,7 +4710,7 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
     memcpy(fresh, g_mem + dp, DEMO_PLAYER_SIZE);
     int previous_brother = msr_coop_brother_override;
     demo_guest_call(cpu, DEMO_INIT, dp, 0, 0);
-    credits_loading = 0;
+    demo_loading = 0;
     msr_coop_brother_override = previous_brother;
     if (demo_first_action(dp, "DemoCourseStart")) {
         demo_active = dp;
@@ -4682,18 +4721,23 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
         u32 list = rd32(dp + 4), text = in_heap(list) ? rd32(list) : 0;
         msr_receipt("2P test: demo player %08X (%.40s) at %.2fs", dp, text >= 0x100000u && text < 0x17fffe00u ? (const char*)(g_mem + text) : "-", sched_now_ns() / 1e9);
     }
-    int kind = demo_first_action(dp, "DemoEndRollA") ? DEMO_CREDITS :
-               demo_first_action(dp, "DemoCourseStartShip") ? 2 :
-               demo_first_action(dp, "DemoCourseStartFortress") || demo_first_action(dp, "DemoCourseStartCastleBig") ? 1 : 0;
+    enum DemoKind kind = demo_story_kind(dp);
+    if (kind == DEMO_OTHER) {
+        kind = demo_first_action(dp, "DemoEndRollA") ? DEMO_CREDITS :
+               demo_first_action(dp, "DemoCourseStartShip") ? DEMO_AIRSHIP :
+               demo_first_action(dp, "DemoCourseStartFortress") || demo_first_action(dp, "DemoCourseStartCastleBig")
+                   ? DEMO_CASTLE : DEMO_OTHER;
+    }
     int game_over = demo_first_action(dp, "DemoGameOver");
     if (!kind && !game_over) return 1;
     u32 two = demo_guest_call(cpu, GAME_NEW, DEMO_PLAYER_SIZE, 0, 0);
     if (!in_heap(two)) return 1;
     memcpy(g_mem + two, fresh, DEMO_PLAYER_SIZE);
-    int form = game_over || kind == DEMO_CREDITS ? -1 : p2_start_form(cpu);
+    int story = demo_is_story(kind);
+    int form = game_over || kind == DEMO_CREDITS || story ? -1 : p2_start_form(cpu);
     if (form >= 0) wr32(two + 0x80, (u32)form);   // the constructor's r1 (0x15ADEC), from 0x25B784
-    credits_loading = kind == DEMO_CREDITS;
-    msr_coop_brother_override = kind == DEMO_CREDITS || !guest_call0(cpu, SELECTED_BROTHER_GET);
+    demo_loading = story || kind == DEMO_CREDITS;
+    msr_coop_brother_override = story || kind == DEMO_CREDITS || !guest_call0(cpu, SELECTED_BROTHER_GET);
     demo_guest_call(cpu, DEMO_INIT, two, 0, 0);
     msr_coop_brother_override = -1;
     if (game_over) {
@@ -4705,6 +4749,9 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
         demo_scene = msr_scene_changes;
         demo_one = dp;
         demo_two = two;
+        demo_story_cast = story;
+        world_letter.frame = kind == DEMO_WORLD_LETTER ? world_letter_wait_frame(dp) : 0;
+        world_letter.holding = 0;
         if (kind != DEMO_CREDITS) voice_frame(cpu);
     }
     if (kind == DEMO_CREDITS) {
@@ -4721,10 +4768,12 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
             demo_guest_call(cpu, 0x27AE7Cu, demo_model(fly), 0, 0);
         }
     }
-    credits_loading = 0;
+    demo_loading = 0;
     msr_receipt("2P: %s with both brothers (demo players %08X %08X, models %08X %08X)",
                 game_over ? "Game Over demo" : kind == DEMO_CREDITS ? "credits" :
-                kind == 2 ? "airship intro" : "castle intro",
+                kind == DEMO_AIRSHIP ? "airship intro" : kind == DEMO_CASTLE ? "castle intro" :
+                kind == DEMO_OPENING ? "new-save opening" : kind == DEMO_WORLD_LETTER ? "world unlock" :
+                "Special Worlds unlock",
                 dp, two, rd32(dp + 0x3C), rd32(two + 0x3C));
     return 1;
 }
@@ -4872,6 +4921,41 @@ void msr_coop_credits_frame(Cpu* cpu, u32 flight) {
     demo_guest_call(cpu, 0x15AD34u, credits_flight.player, IDENTITY_PLACEMENT, 1);
 }
 
+static void demo_animation_rate(Cpu* cpu, u32 model, float rate) {
+    void F_00243934(Cpu*);
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = model;
+    guest.r[1] = 0;  // the primary skeletal track
+    guest.r[14] = 0;
+    memcpy(&guest.vfp.s[0], &rate, sizeof rate);
+    F_00243934(&guest);
+}
+
+void msr_coop_world_letter_frame(Cpu* cpu, u32 stage) {
+    if (demo_kind != DEMO_WORLD_LETTER || demo_scene != msr_scene_changes ||
+        !world_letter.frame || world_letter.holding) return;
+    u32 cast = rd32(stage + 8);
+    if (!in_heap(cast) || rd32(cast + 0x34) != demo_one) return;
+    u32 lead = demo_model(demo_one), follower = demo_model(demo_two);
+    if (!in_heap(lead) || !in_heap(follower)) return;
+
+    void F_0024BA40(Cpu*);
+    Cpu guest = *cpu;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[0] = lead;
+    guest.r[14] = 0;
+    F_0024BA40(&guest);
+    float frame;
+    memcpy(&frame, &guest.vfp.s[0], sizeof frame);
+    if (!(frame >= world_letter.frame)) return;
+
+    demo_animation_rate(cpu, follower, 0.0f);
+    world_letter.holding = 1;
+    if (trace_positions) msr_receipt("2P test: Luigi waits for Mario's letter at frame %.0f, %.2fs",
+                                     frame, sched_now_ns() / 1e9);
+}
+
 void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
     if (demo_busy) return;
     if (dp == demo_active && fn == 0x15AD00u) {
@@ -4890,15 +4974,27 @@ void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
         memcpy(m, g_mem + dp + 0xC, sizeof m);
         if (credits) {
             credits_follower_offset(m);
-        } else if (game_over || demo_kind == 1) {   // beside: along the first player's own x axis
+        } else if (game_over || demo_kind == DEMO_CASTLE) {   // beside: along the first player's own x axis
             float beside = game_over ? GAME_OVER_BESIDE : DEMO_BESIDE;
             m[3] += m[0] * beside; m[7] += m[4] * beside; m[11] += m[8] * beside;
+        } else if (demo_is_story(demo_kind)) {
+            for (int row = 0; row < 12; row += 4)
+                m[row + 3] -= 125.0f * m[row] + 100.0f * m[row + 2];
+            if (demo_kind == DEMO_SPECIAL_UNLOCK) m[7] += 180.0f;  // trail above Mario down the pipe
         } else {                       // behind: back along his z axis (the way he faces)
             m[3] -= m[2] * DEMO_BEHIND; m[7] -= m[6] * DEMO_BEHIND; m[11] -= m[10] * DEMO_BEHIND;
         }
         memcpy(g_mem + two + 0xC, m, sizeof m);
     }
     demo_guest_call(cpu, fn, two, 0, 0);
+    // The native world scene starts action 1 only after the letter has been dismissed.
+    if (!game_over && demo_kind == DEMO_WORLD_LETTER && world_letter.holding && fn == 0x15A86Cu &&
+        cpu->r[1] == 1) {
+        u32 model = demo_model(two);
+        if (in_heap(model)) demo_animation_rate(cpu, model, 1.0f);
+        world_letter.holding = 0;
+        if (trace_positions) msr_receipt("2P test: Luigi follows Mario after the letter at %.2fs", sched_now_ns() / 1e9);
+    }
 }
 
 void msr_coop_item_collector(u32 sender) {   // 0: the question answered

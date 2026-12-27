@@ -613,10 +613,10 @@ PRE_PATCHES = {
                      f'  SYNC_OUT; msr_coop_wipe_voice(c, 0x{other:X}u); }}', '#endif'])
        for site, other in ((0x1830DC, 0x183200), (0x1830FC, 0x1831D8),
                            (0x183134, 0x183270), (0x183258, 0x183228))},
-    # 2P: castle and airship intros show both brothers. The demo stage's player is a model of its own
-    # (DemoPlayer, vtable 0x3CA050); a second one for player two is made at its init and given the
-    # same calls (coop_test.c "Course intros"). 0x277CE4 (the brother) answers for the second one
-    # while it loads its model.
+    # The demo stages cast their own player models. Run the same calls on Luigi's model
+    # and have him wait on the ground during the world-unlock letter grab.
+    0x36FD88: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_world_letter_frame(Cpu*, u32);',
+                       '  SYNC_OUT; msr_coop_world_letter_frame(c, r4); }', '#endif']),
     0x15A9D0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_demo_init(Cpu*, u32); SYNC_OUT; if (msr_coop_demo_init(c, r0)) { c->pc = r14; return; } }', '#endif']),
     0x15AD34: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15AD34u); }', '#endif']),
     0x15A86C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15A86Cu); }', '#endif']),
