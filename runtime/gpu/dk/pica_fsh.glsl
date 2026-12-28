@@ -24,6 +24,7 @@ layout (std140, binding = 1) uniform FragmentState {
     vec4 bufcol;      // the combiner buffer's start colour (0xFD)
     vec4 amb;         // rgb: the lighting's global ambient (0x1C0); a: the alpha test reference (0x104)
     vec4 lt[56];      // per light (by number): spec0, spec1, diffuse, ambient, position, spot direction, {distance bias, scale}
+    vec4 spotlight;   // partner's offset in mask UVs, and an enable flag in z
 };
 
 // The register's word: the uvec4 by index, then the component by plain choices. No array in this
@@ -253,6 +254,8 @@ void main() {
         vec2 uv = v_uv01.xy;
         if (((reg(0x83u) >> 28) & 7u) == 3u && v_uv2w.z != 0.0) uv /= v_uv2w.z;
         texc0 = texture(tex0, uv);
+        if (spotlight.z != 0.0)
+            texc0.a = min(texc0.a, texture(tex0, uv - spotlight.xy).a);
     }
     if ((tc & 2u) != 0u) texc1 = texture(tex1, v_uv01.zw);
     if ((tc & 4u) != 0u) texc2 = texture(tex2, ((tc >> 13) & 1u) != 0u ? v_uv01.zw : v_uv2w.xy);

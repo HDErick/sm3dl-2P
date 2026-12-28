@@ -14,6 +14,8 @@
 extern u32 msr_buttons;
 extern s16 msr_circle_x, msr_circle_y, msr_accel[3];
 extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
+int msr_coop_telescope_player_two(void);
+void msr_coop_set_second_pad_buttons(u32 buttons);
 extern int msr_touch_down;
 extern u16 msr_touch_x, msr_touch_y;
 extern void (*msr_hid_poll_hook)(void);
@@ -306,6 +308,7 @@ static void poll_input(void) {
     if (GetForegroundWindow() != window) {
         reserve_held = 0;
         msr_coop_set_revive_a(0);
+        msr_coop_set_second_pad_buttons(0);
         set_manual_touch(0);
         return;
     }
@@ -326,10 +329,14 @@ static void poll_input(void) {
     if (reserve_pressed && bottom_kind == BK_HUD && !msr_player_picker_selection())
         msr_request_reserve((reserve_pressed & 1u) ? 1u : 2u);
     set_manual_touch(key_down(VK_TAB) || (pad.Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB));
+    u32 second_buttons = 0;
     for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
-        int luigi_key = coop && i >= 4 && i <= 7;
-        if ((!luigi_key && key_down(keys[i])) || (pad.Gamepad.wButtons & pad_buttons[i])) msr_buttons |= 1u << i;
+        int shared_key = !(coop && i >= 4 && i <= 7) && key_down(keys[i]);
+        if (shared_key || (pad.Gamepad.wButtons & pad_buttons[i])) msr_buttons |= 1u << i;
+        if (shared_key || (pads[1].Gamepad.wButtons & pad_buttons[i])) second_buttons |= 1u << i;
     }
+    if (key_down(VK_RCONTROL)) second_buttons |= 1u;
+    msr_coop_set_second_pad_buttons(coop ? second_buttons : 0);
     if (msr_player_picker_selection()) {
         if (key_down(VK_RETURN)) msr_buttons |= 1u;
         if (key_down(VK_ESCAPE)) msr_buttons |= 2u;
@@ -344,7 +351,7 @@ static void poll_input(void) {
         int length = x && y ? 110 : 156;
         msr_luigi_circle_x = (s16)(x * length);
         msr_luigi_circle_y = (s16)(y * length);
-        if (credits_steering && !x && !y) {
+        if ((credits_steering || msr_coop_telescope_player_two()) && !x && !y) {
             x = pads[1].Gamepad.sThumbLX;
             y = pads[1].Gamepad.sThumbLY;
             if ((s64)x * x + (s64)y * y > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE * XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) {

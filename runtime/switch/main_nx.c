@@ -25,6 +25,7 @@
 #include "sched.h"
 #include "port_menu.h"
 #include "../probe/player_picker.h"
+#include "../probe/coop_hud.h"
 #include "dk_shaders.h"   // generated (tools/switch/mkshaders.py): hud_vsh, hud_fsh
 
 #include <dirent.h>
@@ -126,7 +127,9 @@ static NWindow* own_window(void) {
 // libnx's console (linked, though not used) asks for the default window: ours.
 NWindow* nwindowGetDefault(void) { return g_vdisp_ok ? &g_vwin : own_window(); }
 static DkMemBlock g_fb_mem, g_cmd_mem, g_tex_mem, g_up_mem, g_panel_mem, g_fps_mem;
-static DkImage g_fb[2], g_scr[2], g_panel_img, g_fps_img;
+static DkImage g_fb[2], g_scr[2], g_panel_img, g_fps_img, g_coop_atlas;
+static DkMemBlock g_coop_atlas_mem;
+enum { COOP_ATLAS_W = 128, COOP_ATLAS_H = 64, COOP_ATLAS_UPLOAD = 0xB0000 };
 // single-screen HUD: its shaders, a uniform block, and the bottom screen's descriptors
 static DkMemBlock g_hud_code, g_hud_data;
 static DkShader g_hud_vsh, g_hud_fsh, g_aa_fsh;
@@ -221,6 +224,21 @@ static void display_init(void) {
         dkImageInitialize(&g_fps_img, &pl, g_fps_mem, img_off);
     }
 
+    {
+        DkImageLayout art;
+        dkImageLayoutMakerDefaults(&lm, g_dev);
+        lm.flags = DkImageFlags_Usage2DEngine;
+        lm.format = DkImageFormat_RGBA8_Unorm;
+        lm.dimensions[0] = COOP_ATLAS_W;
+        lm.dimensions[1] = COOP_ATLAS_H;
+        dkImageLayoutInitialize(&art, &lm);
+        u32 size = (u32)dkImageLayoutGetSize(&art);
+        dkMemBlockMakerDefaults(&mm, g_dev, (size + 0xFFFFu) & ~0xFFFFu);
+        mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+        g_coop_atlas_mem = dkMemBlockCreate(&mm);
+        dkImageInitialize(&g_coop_atlas, &art, g_coop_atlas_mem, 0);
+    }
+
     {   // the single-screen HUD's shaders and data
         u32 vsz = (sizeof hud_vsh_dksh + DK_SHADER_CODE_ALIGNMENT - 1) & ~(DK_SHADER_CODE_ALIGNMENT - 1);
         u32 fsz = (sizeof hud_fsh_dksh + DK_SHADER_CODE_ALIGNMENT - 1) & ~(DK_SHADER_CODE_ALIGNMENT - 1);
@@ -258,6 +276,8 @@ static void display_init(void) {
         dkImageDescriptorInitialize((DkImageDescriptor*)(d + 0x1E0), &iv, false, false);
         dkImageViewDefaults(&iv, &g_fps_img);
         dkImageDescriptorInitialize((DkImageDescriptor*)(d + 0x180), &iv, false, false);
+        dkImageViewDefaults(&iv, &g_coop_atlas);
+        dkImageDescriptorInitialize((DkImageDescriptor*)(d + 0x260), &iv, false, false);
     }
 
     dkMemBlockMakerDefaults(&mm, g_dev, 0x10000);
@@ -577,16 +597,59 @@ static void ui_begin(void) {
     dkCmdBufBindShaders(g_cmd, DkStageFlag_GraphicsMask, hs, 2);
     dkCmdBufBarrier(g_cmd, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);   // the uploads into the images are done
 }
-static void ui_piece(int img, float dx, float dy, float dw, float dh, float mode, float op) {
+static void ui_region(int img, float dx, float dy, float dw, float dh,
+                      float sx, float sy, float sw, float sh, float mode, float op) {
     DkGpuAddr hd = dkMemBlockGetGpuAddr(g_hud_data);
     DkResHandle th = dkMakeTextureHandle(img < 0 ? 0 : img, 0);
     dkCmdBufBindTextures(g_cmd, DkStage_Fragment, 0, &th, 1);
-    float u[12] = {dx, (float)FB_H - dy - dh, dw, dh, 0, 0, 320, 240, mode, op, 0, 0};   // the whole image
+    float u[12] = {dx, (float)FB_H - dy - dh, dw, dh, sx, sy, sw, sh, mode, op, 0, 0};
     dkCmdBufPushConstants(g_cmd, hd, 48, 0, 48, u);
     DkBufExtents ub = {hd, 48};
     dkCmdBufBindUniformBuffers(g_cmd, DkStage_Vertex, 0, &ub, 1);
     dkCmdBufBindUniformBuffers(g_cmd, DkStage_Fragment, 0, &ub, 1);
     dkCmdBufDraw(g_cmd, DkPrimitive_TriangleStrip, 4, 1, 0, 0);
+}
+
+static void ui_piece(int img, float dx, float dy, float dw, float dh, float mode, float op) {
+    ui_region(img, dx, dy, dw, dh, 0, 0, 320, 240, mode, op);
+}
+
+static void draw_coop_hud(const Rect* top) {
+    CoopHudSprite sprites[COOP_HUD_SLOTS];
+    msr_coop_hud_snapshot(sprites);
+    if (!sprites[0].opacity && !sprites[1].opacity) return;
+    static int uploaded;
+    if (!uploaded) {
+        // Upload the four pieces once. The staging area is beyond both LCD images.
+        u8* pixels = (u8*)g_upload + COOP_ATLAS_UPLOAD;
+        memset(pixels, 0, COOP_ATLAS_W * COOP_ATLAS_H * 4);
+        for (int icon = 0; icon < COOP_HUD_ART_COUNT; icon++) {
+            int w, h;
+            const u8* art = msr_coop_hud_art(icon, &w, &h);
+            int x = (icon & 1) * (COOP_ATLAS_W / 2), y = (icon >> 1) * (COOP_ATLAS_H / 2);
+            for (int row = 0; row < h; row++)
+                memcpy(pixels + 4 * ((y + row) * COOP_ATLAS_W + x), art + 4 * (h - 1 - row) * w, 4 * w);
+        }
+        DkImageView view;
+        dkImageViewDefaults(&view, &g_coop_atlas);
+        DkCopyBuf src = {dkMemBlockGetGpuAddr(g_up_mem) + COOP_ATLAS_UPLOAD, 0, 0};
+        DkImageRect dst = {0, 0, 0, COOP_ATLAS_W, COOP_ATLAS_H, 1};
+        dkCmdBufCopyBufferToImage(g_cmd, &src, &view, &dst, 0);
+        uploaded = 1;
+    }
+    ui_begin();
+    dkCmdBufBindImageDescriptorSet(g_cmd, dkMemBlockGetGpuAddr(g_hud_data) + 0x260, 1);
+    float scale_x = top->w / 400.0f, scale_y = top->h / 240.0f;
+    for (int i = 0; i < COOP_HUD_SLOTS; i++) {
+        const CoopHudSprite* s = &sprites[i];
+        if (!s->opacity) continue;
+        int w, h;
+        msr_coop_hud_art(s->icon, &w, &h);
+        ui_region(0, top->x + s->x * scale_x, top->y + s->y * scale_y,
+                  w * scale_x, h * scale_y, (s->icon & 1) * 160.0f, (s->icon >> 1) * 120.0f,
+                  w * (320.0f / COOP_ATLAS_W), h * (240.0f / COOP_ATLAS_H), 5, s->opacity / 255.0f);
+    }
+    dkCmdBufBarrier(g_cmd, DkBarrier_Fragments, 0);
 }
 
 // Smooth edges: the top picture (img, w x h) drawn into the output rectangle with FXAA
@@ -857,6 +920,8 @@ static void present(void) {
             dkCmdBufBlitImage(g_cmd, &hbv, &hbs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
         } else dkCmdBufBlitImage(g_cmd, &sv[1], &bs, &fbv, &bd, DkBlitFlag_FilterLinear, 0);
     }
+    if (tr.w && !picker && !g_map_view && !g_auto_bottom && !g_ptr_view)
+        draw_coop_hud(&tr);
     int hud = !picker && g_set.layout == LAYOUT_TOP_ONLY && g_set.hud && !g_map_view && !g_auto_bottom && !g_ptr_view && g_kind == BK_HUD;   // the corner HUD (port menu)
     if (hud || bfade > 0) {
         // single-screen mode: the course HUD's pieces of the bottom screen over the top one: the bar
@@ -1254,7 +1319,8 @@ int msr_coop_has_players(void);
 int msr_coop_credits_steering(void);
 void msr_coop_set_revive_a(unsigned held);
 void msr_request_reserve(unsigned player);
-void msr_coop_switch_set_buttons(u32 buttons);
+void msr_coop_set_second_pad_buttons(u32 buttons);
+int msr_coop_telescope_player_two(void);
 
 // Called on the game thread with the latest player-two sample from the Switch input loop.
 void msr_nx_update_coop_input(u32 primary, int picker_owns_input) {
@@ -1263,7 +1329,7 @@ void msr_nx_update_coop_input(u32 primary, int picker_owns_input) {
     u32 actions = sample & 0xFFFu;
     msr_luigi_circle_x = (int)((sample >> 12) & 0x1FFu) - 156;
     msr_luigi_circle_y = (int)((sample >> 21) & 0x1FFu) - 156;
-    msr_coop_switch_set_buttons(actions);
+    msr_coop_set_second_pad_buttons(actions);
     msr_coop_set_revive_a(playing ? ((primary & 1u) | ((actions & 1u) << 1)) : 0);
 }
 
@@ -1508,7 +1574,25 @@ static void input_poll(void) {
         HidSixAxisSensorState st = {0};
         u32 style = padGetStyleSet(&g_pad);
         HidSixAxisSensorHandle h = padIsHandheld(&g_pad) ? hh : (style & HidNpadStyleTag_NpadFullKey) ? full : dual[1];
-        if (g_set.motion && !g_menu_open && hidGetSixAxisSensorStates(h, &st, 1)) {
+        if (msr_coop_telescope_player_two()) {
+            // The viewer's own controller supplies motion while using the binoculars.
+            static u32 previous_style;
+            static HidSixAxisSensorHandle viewer_handle;
+            u32 second_style = padGetStyleSet(&g_pad_two);
+            if (second_style != previous_style) {
+                if (viewer_handle.type_value) hidStopSixAxisSensor(viewer_handle);
+                previous_style = second_style;
+                viewer_handle.type_value = 0;
+                int count = second_style == HidNpadStyleTag_NpadJoyDual ? 2 : 1;
+                HidSixAxisSensorHandle handles[2] = {0};
+                if (second_style && R_SUCCEEDED(hidGetSixAxisSensorHandles(handles, count, HidNpadIdType_No2, second_style))) {
+                    viewer_handle = handles[count - 1];
+                    if (R_FAILED(hidStartSixAxisSensor(viewer_handle))) viewer_handle.type_value = 0;
+                }
+            }
+            h = viewer_handle;
+        }
+        if (g_set.motion && !g_menu_open && h.type_value && hidGetSixAxisSensorStates(h, &st, 1)) {
             float inv = g_set.motion == 2 ? -1.f : 1.f;
             // sensitivity (port menu: Low 0.3, Medium 0.6, High 1.0, the 3DS's own scale) and a dead
             // zone of 2 degrees a second: a Switch moves in the hands far more than a 3DS (user: "far

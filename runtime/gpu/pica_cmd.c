@@ -244,6 +244,32 @@ static float spotlight_span(const PicaVertex* v, unsigned n, int axis) {
     return 0.0f;
 }
 
+#ifdef __SWITCH__
+int pica_spotlight_uv_offset(int indexed, float uv[2]) {
+    const u32* r = g_pica.reg;
+    unsigned n = r[0x228];
+    float offset[2];
+    if (!spotlight_draw(r, n, offset)) return 0;
+    u32 ib = r[0x227];
+    const u8* indices = indexed ? pica_ptr((r[0x200] << 3) + (ib & 0x0FFFFFFF)) : NULL;
+    if (indexed && !indices) return 0;
+    PicaVertex vertices[6];
+    for (unsigned i = 0; i < n; i++) {
+        u32 index = r[0x22A] + i;
+        if (indices) {
+            if (ib >> 31) { u16 value; memcpy(&value, indices + 2 * i, 2); index = value; }
+            else index = indices[i];
+        }
+        shade(index, &vertices[i]);
+    }
+    float width = spotlight_span(vertices, n, 0), height = spotlight_span(vertices, n, 1);
+    if (!(width > 0.0f && height > 0.0f)) return 0;
+    uv[0] = offset[0] / width;
+    uv[1] = offset[1] / height;
+    return 1;
+}
+#endif
+
 // Split the quad at the line equidistant from both players. Each side samples the original mask
 // centered on its nearer player. This keeps the game's edge and fade without blending darkness twice.
 static void draw_spotlight(const PicaVertex* v, unsigned n, const float offset[2]) {
@@ -1035,7 +1061,12 @@ static void draw_inner(int indexed) {
     const float* spotlight = NULL;
 #if defined(_WIN32) || defined(__SWITCH__)
     float offset[2];
+#ifdef __SWITCH__
+    // The hardware renderer draws the combined mask itself.
+    if (!pica_draw_hook && spotlight_draw(r, n, offset)) spotlight = offset;
+#else
     if (spotlight_draw(r, n, offset)) spotlight = offset;
+#endif
 #endif
     if (!spotlight && pica_draw_hook) { MSR_PERF_BEGIN(PERF_HOOK); int dn = pica_draw_hook(indexed); MSR_PERF_END(PERF_HOOK); if (dn) { g_pica.vertices += n; if (indexed) g_pica.draws_indexed++; return; } }
     if (indexed) g_pica.draws_indexed++;

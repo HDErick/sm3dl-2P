@@ -12,6 +12,9 @@
 #include "msr_log.h"
 #include "sched.h"
 #include "pica.h"
+#ifdef __SWITCH__
+#include "../probe/coop_hud.h"
+#endif
 
 static u32 g_hid_mem, g_hid_events[5];
 static u32 g_gsp_mem, g_gsp_event;
@@ -475,7 +478,8 @@ static void probe_script(void) {
 #ifdef _WIN32
     extern s16 msr_luigi_circle_x, msr_luigi_circle_y;
     void msr_coop_set_revive_a(unsigned held);
-    unsigned revive_luigi = 0;
+    void msr_coop_set_second_pad_buttons(u32 buttons);
+    u32 second_buttons = 0;
     s16 lx = 0, ly = 0;
 #endif
     float rsx = 0, rsy = 0;
@@ -503,7 +507,10 @@ static void probe_script(void) {
             if (!strcmp(name, "LLEFT")) lx = -156;
             if (!strcmp(name, "LUP")) ly = 156;
             if (!strcmp(name, "LDOWN")) ly = -156;
-            if (!strcmp(name, "LA")) revive_luigi = 2;
+            if (!strcmp(name, "LA")) second_buttons |= 1u;
+            if (!strcmp(name, "LB")) second_buttons |= 2u;
+            if (!strcmp(name, "LL")) second_buttons |= 0x200u;
+            if (!strcmp(name, "LR")) second_buttons |= 0x100u;
 #endif
             if (!strcmp(name, "RESERVEONE")) reserve |= 1u;
             if (!strcmp(name, "RESERVETWO")) reserve |= 2u;
@@ -522,7 +529,8 @@ static void probe_script(void) {
 #ifdef _WIN32
     msr_luigi_circle_x = lx && ly ? lx * 110 / 156 : lx;
     msr_luigi_circle_y = lx && ly ? ly * 110 / 156 : ly;
-    msr_coop_set_revive_a((b & 1u) | revive_luigi);
+    msr_coop_set_revive_a((b & 1u) | ((second_buttons & 1u) << 1));
+    msr_coop_set_second_pad_buttons(second_buttons);
 #endif
     msr_cam_stick = rsx;
     { extern volatile float msr_cam_stick_y; msr_cam_stick_y = rsy; }
@@ -939,6 +947,9 @@ static void gsp_latch_framebuffers(void) {
           if (sl && sched_now_ns() / 1000000000ull >= (u64)sl && nlog < 60) { nlog++;
               msr_log("swaplog: %.3f screen %d left %08X right %08X hdr %08X", sched_now_ns() / 1e9, screen, rd32(e + 4), rd32(e + 8), hdr); } }
         { static u32 last_left; if (screen == 0 && msr_fb[0].left != last_left) { last_left = msr_fb[0].left; msr_top_new++; } }
+#ifdef __SWITCH__
+        if (screen == 0) msr_coop_hud_publish();
+#endif
         if (msr_fb[screen].swaps++ < 4)
             msr_log("gsp: screen %d shows %08X (stride %u, format %X)", screen, msr_fb[screen].left,
                     msr_fb[screen].stride, msr_fb[screen].format);

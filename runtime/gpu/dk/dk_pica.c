@@ -443,7 +443,8 @@ void dkr_profile_report(void) {
 // The fragment shaders' uniform block (pica_fsh.glsl FragmentState): the registers 0x80..0x1DF, the
 // depth mapping, and the values the shaders would otherwise unpack from register words on every
 // pixel, unpacked here once per draw (the same rules as the GLSL's rgba8, col10, pfloat, fix13).
-typedef struct { u32 regs[352]; float depth[4]; float tevc[6][4]; float bufcol[4]; float amb[4]; float lt[56][4]; } FsUbo;
+typedef struct { u32 regs[352]; float depth[4]; float tevc[6][4]; float bufcol[4]; float amb[4]; float lt[56][4]; float spotlight[4]; } FsUbo;
+_Static_assert(sizeof(FsUbo) <= FS_UBO_SIZE, "fragment uniforms must fit");
 static void fs_rgba8(float* o, u32 v) { for (int c = 0; c < 4; c++) o[c] = ((v >> (8 * c)) & 0xFF) / 255.f; }
 static void fs_col10(float* o, u32 v) { o[0] = ((v >> 20) & 0x3FF) / 255.f; o[1] = ((v >> 10) & 0x3FF) / 255.f; o[2] = (v & 0x3FF) / 255.f; o[3] = 0; }
 static float fs_pfloat(u32 bits, u32 man, u32 ex) {
@@ -458,6 +459,7 @@ static float fs_fix13(u32 v) { return (float)((int32_t)((v & 0x1FFFu) << 19) >> 
 static int g_dbgsw;
 static void fs_fill(FsUbo* fs, const u32* r) {
     memcpy(fs->regs, r + 0x80, sizeof fs->regs);
+    memset(fs->spotlight, 0, sizeof fs->spotlight);
     if (g_dbgsw & 524288) fs->regs[0xE0 - 0x80] &= ~7u;   // test: no fog
     fs->depth[0] = pica_f24(r[0x4D]); fs->depth[1] = pica_f24(r[0x4E]); fs->depth[2] = (r[0x6D] & 1) ? 0.f : 1.f; fs->depth[3] = 0;
     for (int st = 0; st < 6; st++) fs_rgba8(fs->tevc[st], r[(st < 4 ? 0xC0 + 8 * st : 0xF0 + 8 * (st - 4)) + 3]);
@@ -1754,6 +1756,9 @@ phase_c:
     dkCmdBufPushConstants(g_cmd, ubo, VS_UBO_SIZE, 0, sizeof vs, &vs);
     static FsUbo fs;
     fs_fill(&fs, r);
+    int pica_spotlight_uv_offset(int indexed, float uv[2]);
+    int spotlight = pica_spotlight_uv_offset(indexed, fs.spotlight);
+    fs.spotlight[2] = (float)spotlight;
     dkCmdBufPushConstants(g_cmd, ubo + VS_UBO_SIZE, FS_UBO_SIZE, 0, sizeof fs, &fs);
     DkBufExtents ub0 = {ubo, VS_UBO_SIZE}, ub1 = {ubo + VS_UBO_SIZE, FS_UBO_SIZE};
     dkCmdBufBindUniformBuffers(g_cmd, DkStage_Vertex, 0, &ub0, 1);
@@ -1815,9 +1820,12 @@ phase_c:
     DkShader const* sh[2];
     if (reuse && rec->sh[1]) { sh[0] = rec->sh[0]; sh[1] = rec->sh[1]; ez = rec->ez; }
     else {
-        sh[0] = vs_select(); sh[1] = fs_select(&ez);
+        sh[0] = vs_select(); sh[1] = spotlight ? &g_fsh : fs_select(&ez);
         if (rec && !interp_replaying && rec->ok) { rec->sh[0] = sh[0]; rec->sh[1] = sh[1]; rec->ez = ez; }
     }
+    // A replay may reuse the draw's shaders. Select the current mask shader
+    // even if the cached draw was made with a single spotlight.
+    if (spotlight) { sh[1] = &g_fsh; ez = 0; }
     PROF(3, pt);
     if (!sh[1]) return 1;   // its fragment shader is still compiling: this draw sits out
     DkViewport vp = {(float)vx, (float)vy, 2 * vw, 2 * vh, 0.0f, 1.0f};
