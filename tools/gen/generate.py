@@ -425,8 +425,18 @@ PRE_PATCHES = {
     **{address: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_portal_probe(u32, u32, u32);',
                           '  if (msr_coop_portal_probe(r4, r5, r6)) r0 = 1; }', '#endif'])
        for address in (0x2F583C, 0x14A90C)},
-    0x14A8F4: ('cmp', ['#ifdef __SWITCH__', '{ extern u32 msr_coop_world_pipe_crouch(u32, u32);',
-                       '  r0 = msr_coop_world_pipe_crouch(r6, r0); }', '#endif']),
+    **{site: ('cmp', ['#ifdef __SWITCH__', '{ extern u32 msr_coop_pipe_crouch(u32, u32);',
+                      '  r0 = msr_coop_pipe_crouch(r6, r0); }', '#endif'])
+       for site in (0x14A8F4, 0x2F5824)},
+    0x1DA06C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                        '{ extern void msr_coop_pipe_exits(Cpu*); SYNC_OUT; msr_coop_pipe_exits(c); }', '#endif']),
+    0x1C2B4C: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                       'if (!r0) { extern u32 msr_coop_view_area(Cpu*, u32); SYNC_OUT;',
+                       '  r0 = msr_coop_view_area(c, r6); }', '#endif']),
+    **{site: ('cmp', ['#if defined(_WIN32) || defined(__SWITCH__)',
+                      '{ extern int msr_coop_keep_actor_active(u32);',
+                      f'  if (r0 && msr_coop_keep_actor_active({clipping})) r0 = 0; }}', '#endif'])
+       for site, clipping in ((0x1D4064, 'r4'), (0x1DC3A8, 'rd32(rd32(r4 + 8u) + 4u * r5)'))},
     **{address: ('bl', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_portal_touch(Cpu*, u32, u32, u32, int); SYNC_OUT;',
                          f'  if (msr_coop_portal_touch(c, r4, r6, r7, {kind})) goto L_{accept:08X}; }}', '#endif'])
        for address, kind, accept in ((0x2F5864, 0, 0x2F5914), (0x318CF4, 1, 0x318D34),
@@ -689,10 +699,10 @@ PRE_PATCHES = {
                      f'  SYNC_OUT; msr_coop_wipe_voice(c, 0x{other:X}u); }}', '#endif'])
        for site, other in ((0x1830DC, 0x183200), (0x1830FC, 0x1831D8),
                            (0x183134, 0x183270), (0x183258, 0x183228))},
-    # The demo stages cast their own player models. Run the same calls on Luigi's model
-    # and have him wait on the ground during the world-unlock letter grab.
-    0x36FD88: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_world_letter_frame(Cpu*, u32);',
-                       '  SYNC_OUT; msr_coop_world_letter_frame(c, r4); }', '#endif']),
+    # Hold Luigi's pose during Mario's letter jump in the opening and world-unlock scenes.
+    **{site: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_letter_frame(Cpu*, u32);',
+                      '  SYNC_OUT; msr_coop_letter_frame(c, r4); }', '#endif'])
+       for site in (0x361F2C, 0x36FD88)},
     0x15A9D0: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern int msr_coop_demo_init(Cpu*, u32); SYNC_OUT; if (msr_coop_demo_init(c, r0)) { c->pc = r14; return; } }', '#endif']),
     0x15AD34: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15AD34u); }', '#endif']),
     0x15A86C: ('push', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern void msr_coop_demo_call(Cpu*, u32, u32); SYNC_OUT; msr_coop_demo_call(c, r0, 0x15A86Cu); }', '#endif']),
@@ -763,7 +773,7 @@ PRE_PATCHES = {
        for address in (0x341124, 0x341238, 0x341258, 0x341268, 0x341278, 0x341288)},
     # 2P: the scene resource heap (0x24F33C) takes its size from the scene's settings, 8 MB by
     # default. Some scenes (world maps) ask for less and have no room left for Luigi's models.
-    0x24F438: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_scene_heap(u32); r1 = msr_coop_scene_heap(r1); }', '#endif',
+    0x24F438: ('mov', ['#if defined(_WIN32) || defined(__SWITCH__)', '{ extern u32 msr_coop_scene_heap(u32, u32); r1 = msr_coop_scene_heap(r1, r5); }', '#endif',
                         '#ifdef _WIN32', '{ extern int msr_coop_defer_map_preload(Cpu*, u32, u32);',
                         '  if (rd32(r13 + 0x3Cu) == 0x1E3198u) { SYNC_OUT;',
                         '    if (msr_coop_defer_map_preload(c, r1, r5)) { r0 = 0; goto L_0024F454; } } }',

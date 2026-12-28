@@ -823,6 +823,11 @@ static int normalize3(float v[3]) {
 }
 
 typedef struct { float eye[3], forward[3], right[3], up[3]; } HudCamera;
+static struct {
+    HudCamera camera;
+    unsigned course;
+    float far_depth;
+} enemy_view;
 
 static int hud_camera(u32 cam, HudCamera* view) {
     if (cam < 0x08000000u || cam >= 0x18000000u - 0x60u || demo_playing()) return 0;
@@ -852,6 +857,30 @@ static int hud_project(const HudCamera* view, const float world[3], float screen
     screen[0] = 200.0f * (1.0f + projection[0] * dot3(pos, view->right) / depth - projection[2]);
     screen[1] = 120.0f * (1.0f - projection[5] * dot3(pos, view->up) / depth + projection[6]);
     return isfinite(screen[0]) && isfinite(screen[1]);
+}
+
+static int enemy_in_camera(u32 clipping) {
+    if (enemy_view.course != COURSE_ID || enemy_view.far_depth <= 0.0f) return 0;
+    u32 center = rd32(clipping + 4);
+    if (!in_heap(center)) return 0;
+    extern float msr_main_proj[2][16];
+    const float* projection = msr_main_proj[0];
+    if (!(projection[0] > 0.0f && projection[5] > 0.0f)) return 0;
+
+    float pos[3], radius;
+    memcpy(pos, g_mem + center, sizeof pos);
+    memcpy(&radius, g_mem + clipping + 8, sizeof radius);
+    radius = fmaxf(radius, 0.0f);
+    const HudCamera* view = &enemy_view.camera;
+    for (int i = 0; i < 3; i++) pos[i] -= view->eye[i];
+    float depth = dot3(pos, view->forward);
+    if (!(depth > 0.0f && depth <= enemy_view.far_depth + radius)) return 0;
+
+    // Test the enemy's bounds against the main viewport's side planes.
+    float x = projection[0] * dot3(pos, view->right) - projection[2] * depth;
+    float y = projection[5] * dot3(pos, view->up) - projection[6] * depth;
+    return fabsf(x) <= depth + radius * (projection[0] + 1.0f) &&
+           fabsf(y) <= depth + radius * (projection[5] + 1.0f);
 }
 
 static float player_head_height(u32 actor) {
@@ -912,8 +941,28 @@ void msr_coop_hud_camera(u32 cam) {
     check_offscreen_rejoin(cam, now);
     int player = revive_ready(now), show_portal = portal_cue_active(now);
     revive_prompt.player = -1;
+    enemy_view.far_depth = 0.0f;
+    int shared_view = msr_coop_has_players() && camera_mode() == 2 && !course_entrance &&
+                      !pipe_rider && !goal_rider() && !telescope_has_camera(now);
     HudCamera view;
-    if ((player < 0 && !show_portal) || !hud_camera(cam, &view)) return;
+    if ((player < 0 && !show_portal && !shared_view) || !hud_camera(cam, &view)) return;
+    if (shared_view) {
+        float farthest = 0.0f;
+        const u32 players[] = {mario, luigi};
+        for (int i = 0; i < 2; i++) {
+            float pos[3];
+            if (!player_alive(NULL, players[i]) || !player_position(players[i], pos)) continue;
+            for (int j = 0; j < 3; j++) pos[j] -= view.eye[j];
+            farthest = fmaxf(farthest, dot3(pos, view.forward));
+        }
+        if (farthest > 0.0f) {
+            // The stock actor frustum stops 2,000 units from the camera. Give the
+            // shared view that reach ahead of the players as the camera pulls back.
+            enemy_view.far_depth = farthest + 2000.0f;
+            enemy_view.camera = view;
+            enemy_view.course = COURSE_ID;
+        }
+    }
     if (show_portal && !portal_cue.projected && hud_project(&view, portal_cue.from, portal_cue.screen[0], 1) &&
         hud_project(&view, portal_cue.to, portal_cue.screen[1], 1))
         portal_cue.projected = now;
@@ -3325,6 +3374,27 @@ static int portal_active(void) {
     return pipe_rider && portal.course == COURSE_ID && msr_coop_has_players();
 }
 
+int msr_coop_keep_actor_active(u32 clipping) {
+    if (!msr_coop_has_players()) return 0;
+    u32 actor = rd32(clipping);
+    // Keep the entrance's model and sensors active until the pipe takes both players.
+    if (actor == portal.entrance && portal.kind == PORTAL_PIPE && !portal.departed && portal_active())
+        return 1;
+    if (!in_heap(actor) || !actor_targets_player(rd32(actor)) ||
+        g_mem[actor + 0x54] || g_mem[actor + 0x59]) return 0;
+
+    if (enemy_in_camera(clipping)) return 1;
+
+    // Keep nearby enemies active at the viewport edge for either player.
+    const float activation_radius = 550.0f;
+    float enemy[3], player[3];
+    if (!player_position(actor, enemy)) return 0;
+    return (player_alive(NULL, mario) && player_position(mario, player) &&
+            distance_sq(enemy, player) < activation_radius * activation_radius) ||
+           (player_alive(NULL, luigi) && player_position(luigi, player) &&
+            distance_sq(enemy, player) < activation_radius * activation_radius);
+}
+
 static const char* portal_name(void) {
     switch (portal.kind) {
     case PORTAL_WARP_DOOR: return "warp door";
@@ -3373,6 +3443,20 @@ static void portal_begin(Cpu* cpu, u32 entrance, u32 receiver, u32 controller, u
     pipe_rider = camera_leader = actor;
     leader_scene = COURSE_ID;
     lost_since = 0;
+}
+
+// ViewCtrlArea normally checks only player one's position before setting its ViewId.
+u32 msr_coop_view_area(Cpu* cpu, u32 area) {
+    if (!msr_coop_has_players() || !player_alive(NULL, luigi)) return 0;
+    u32 pose = rd32(luigi + 0x14);
+    if (!in_heap(pose)) return 0;
+    Cpu guest = *cpu;
+    guest.r[0] = area;
+    guest.r[1] = pose + 4;
+    guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+    guest.r[14] = 0;
+    msr_call_indirect(&guest, rd32(rd32(area) + 0xCu));
+    return guest.r[0];
 }
 
 // The house checks its outside exit areas independently from its door actors.
@@ -3453,7 +3537,7 @@ int msr_coop_door_begin(Cpu* cpu, u32 door, u32 sender, u32 receiver, int goal_d
 }
 
 #ifdef __SWITCH__
-u32 msr_coop_world_pipe_crouch(u32 sender, u32 native_crouch) {
+u32 msr_coop_pipe_crouch(u32 sender, u32 native_crouch) {
     if (msr_coop_has_players() && tree_contact_player(sender) == luigi)
         return (second_pad_held & 0x6000u) != 0;
     return native_crouch;
@@ -3892,6 +3976,14 @@ static u32 portal_entry_state(void) {
     }
 }
 
+// The scene keeps updating during the boss intro, when player input is disabled.
+void msr_coop_pipe_exits(Cpu* cpu) {
+    if (portal.played >= portal.queued || !portal_active()) return;
+    u64 now = sched_now_ns();
+    while (portal.played < portal.queued && portal.exit_calls[portal.played].due <= now)
+        portal_play_exit(cpu, &portal.exit_calls[portal.played++]);
+}
+
 static void portal_frame(Cpu* cpu) {
     if (!portal_active()) return;
     if (portal.kind == PORTAL_HOUSE_GOAL || portal.kind == PORTAL_WARP_DOOR || portal.kind == PORTAL_CANNON) return;
@@ -3901,9 +3993,6 @@ static void portal_frame(Cpu* cpu) {
     }
     if (portal.started) {
         portal_look_for_warp_partner(cpu);
-        u64 now = sched_now_ns();
-        while (portal.played < portal.queued && portal.exit_calls[portal.played].due <= now)
-            portal_play_exit(cpu, &portal.exit_calls[portal.played++]);
         return;
     }
     portal.started = 1;
@@ -4860,14 +4949,15 @@ enum { DEMO_PLAYER_VT = 0x3CA050, DEMO_PLAYER_SIZE = 0x94, DEMO_INIT = 0x15A9D0,
 int msr_coop_brother_override = -1;
 enum DemoKind {
     DEMO_OTHER, DEMO_CASTLE, DEMO_AIRSHIP, DEMO_CREDITS, DEMO_OPENING,
-    DEMO_WORLD_LETTER, DEMO_SPECIAL_UNLOCK
+    DEMO_WORLD_LETTER, DEMO_SPECIAL_UNLOCK, DEMO_KOOPA_LAST
 };
 static enum DemoKind demo_kind;
 static int demo_busy;
+enum { OPENING_LETTER_HOLD = 515, OPENING_LETTER_LAND = 534 };
 static struct {
     unsigned frame;
     int holding;
-} world_letter;
+} letter_wait;
 enum { CREDITS_TAKEOFF, CREDITS_STEER, CREDITS_DEPART, CREDITS_OFFSCREEN };
 static struct {
     u32 player;
@@ -4876,12 +4966,20 @@ static struct {
     float offset[2], speed[2];
 } credits_flight;
 #define INTRO_MAX_NS 30000000000ull
+#define KOOPA_LAST_INTRO_MAX_NS 40000000000ull
 static u32 demo_active;
 static unsigned demo_active_scene;
 static u64 demo_active_since;
 
+static void demo_hold_camera(u32 player) {
+    demo_active = player;
+    demo_active_scene = msr_scene_changes;
+    demo_active_since = sched_now_ns();
+}
+
 static int demo_playing(void) {
-    return demo_active && demo_active_scene == msr_scene_changes && sched_now_ns() - demo_active_since < INTRO_MAX_NS;
+    u64 max_time = demo_kind == DEMO_KOOPA_LAST ? KOOPA_LAST_INTRO_MAX_NS : INTRO_MAX_NS;
+    return demo_active && demo_active_scene == msr_scene_changes && sched_now_ns() - demo_active_since < max_time;
 }
 
 static int airship_course(void) {
@@ -4955,18 +5053,16 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
     demo_guest_call(cpu, DEMO_INIT, dp, 0, 0);
     demo_loading = 0;
     msr_coop_brother_override = previous_brother;
-    if (demo_first_action(dp, "DemoCourseStart")) {
-        demo_active = dp;
-        demo_active_scene = msr_scene_changes;
-        demo_active_since = sched_now_ns();
-    }
+    int final_boss = !final_castle_loading && demo_first_action(dp, "DemoKoopaLast");
+    if (demo_first_action(dp, "DemoCourseStart")) demo_hold_camera(dp);
     if (trace_positions) {
         u32 list = rd32(dp + 4), text = in_heap(list) ? rd32(list) : 0;
         msr_receipt("2P test: demo player %08X (%.40s) at %.2fs", dp, text >= 0x100000u && text < 0x17fffe00u ? (const char*)(g_mem + text) : "-", sched_now_ns() / 1e9);
     }
     enum DemoKind kind = demo_story_kind(dp);
     if (kind == DEMO_OTHER) {
-        kind = demo_first_action(dp, "DemoEndRollA") ? DEMO_CREDITS :
+        kind = final_boss ? DEMO_KOOPA_LAST :
+               demo_first_action(dp, "DemoEndRollA") ? DEMO_CREDITS :
                demo_first_action(dp, "DemoCourseStartShip") ? DEMO_AIRSHIP :
                demo_first_action(dp, "DemoCourseStartFortress") || demo_first_action(dp, "DemoCourseStartCastleBig")
                    ? DEMO_CASTLE : DEMO_OTHER;
@@ -4979,7 +5075,7 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
     int story = demo_is_story(kind);
     int form = game_over || kind == DEMO_CREDITS || story ? -1 : p2_start_form(cpu);
     if (form >= 0) wr32(two + 0x80, (u32)form);   // the constructor's r1 (0x15ADEC), from 0x25B784
-    demo_loading = story || kind == DEMO_CREDITS;
+    demo_loading = story || kind == DEMO_CREDITS || final_boss;
     msr_coop_brother_override = story || kind == DEMO_CREDITS || !guest_call0(cpu, SELECTED_BROTHER_GET);
     demo_guest_call(cpu, DEMO_INIT, two, 0, 0);
     msr_coop_brother_override = -1;
@@ -4993,8 +5089,9 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
         demo_one = dp;
         demo_two = two;
         demo_story_cast = story;
-        world_letter.frame = kind == DEMO_WORLD_LETTER ? world_letter_wait_frame(dp) : 0;
-        world_letter.holding = 0;
+        letter_wait.frame = kind == DEMO_WORLD_LETTER ? world_letter_wait_frame(dp) :
+                            kind == DEMO_OPENING ? OPENING_LETTER_HOLD : 0;
+        letter_wait.holding = 0;
         if (kind != DEMO_CREDITS) voice_frame(cpu);
     }
     if (kind == DEMO_CREDITS) {
@@ -5016,7 +5113,7 @@ int msr_coop_demo_init(Cpu* cpu, u32 dp) {   // 1: done here
                 game_over ? "Game Over demo" : kind == DEMO_CREDITS ? "credits" :
                 kind == DEMO_AIRSHIP ? "airship intro" : kind == DEMO_CASTLE ? "castle intro" :
                 kind == DEMO_OPENING ? "new-save opening" : kind == DEMO_WORLD_LETTER ? "world unlock" :
-                "Special Worlds unlock",
+                final_boss ? "final Bowser intro" : "Special Worlds unlock",
                 dp, two, rd32(dp + 0x3C), rd32(two + 0x3C));
     return 1;
 }
@@ -5175,9 +5272,10 @@ static void demo_animation_rate(Cpu* cpu, u32 model, float rate) {
     F_00243934(&guest);
 }
 
-void msr_coop_world_letter_frame(Cpu* cpu, u32 stage) {
-    if (demo_kind != DEMO_WORLD_LETTER || demo_scene != msr_scene_changes ||
-        !world_letter.frame || world_letter.holding) return;
+void msr_coop_letter_frame(Cpu* cpu, u32 stage) {
+    int opening = demo_kind == DEMO_OPENING;
+    if ((!opening && demo_kind != DEMO_WORLD_LETTER) || demo_scene != msr_scene_changes ||
+        !letter_wait.frame || (!opening && letter_wait.holding)) return;
     u32 cast = rd32(stage + 8);
     if (!in_heap(cast) || rd32(cast + 0x34) != demo_one) return;
     u32 lead = demo_model(demo_one), follower = demo_model(demo_two);
@@ -5191,10 +5289,30 @@ void msr_coop_world_letter_frame(Cpu* cpu, u32 stage) {
     F_0024BA40(&guest);
     float frame;
     memcpy(&frame, &guest.vfp.s[0], sizeof frame);
-    if (!(frame >= world_letter.frame)) return;
+    if (opening && frame >= OPENING_LETTER_LAND) {
+        if (letter_wait.holding) {
+            // Skip the airborne frames and rejoin Mario at the landing pose.
+            void F_0024AC64(Cpu*);
+            guest = *cpu;
+            guest.r[13] = (guest.r[13] - 0x200u) & ~7u;
+            guest.r[0] = follower;
+            guest.r[1] = 0;
+            guest.r[14] = 0;
+            memcpy(&guest.vfp.s[0], &frame, sizeof frame);
+            F_0024AC64(&guest);
+            demo_animation_rate(cpu, follower, 1.0f);
+            letter_wait.holding = 0;
+            if (trace_positions)
+                msr_receipt("2P test: Luigi resumes the opening after the letter jump at frame %.0f, %.2fs",
+                            frame, sched_now_ns() / 1e9);
+        }
+        letter_wait.frame = 0;
+        return;
+    }
+    if (letter_wait.holding || !(frame >= letter_wait.frame)) return;
 
     demo_animation_rate(cpu, follower, 0.0f);
-    world_letter.holding = 1;
+    letter_wait.holding = 1;
     if (trace_positions) msr_receipt("2P test: Luigi waits for Mario's letter at frame %.0f, %.2fs",
                                      frame, sched_now_ns() / 1e9);
 }
@@ -5209,6 +5327,8 @@ void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
     u32 two = game_over ? game_over_two : demo_two;
     if ((!game_over && (dp != demo_one || demo_scene != msr_scene_changes)) ||
         !two || rd32(two) != DEMO_PLAYER_VT) return;
+    if (!game_over && demo_kind == DEMO_KOOPA_LAST && fn == 0x15A86Cu && cpu->r[1] == 0)
+        demo_hold_camera(dp);
     int credits = !game_over && demo_kind == DEMO_CREDITS;
     if (credits && fn == 0x15A86Cu && credits_follower_action(cpu, cpu->r[1])) return;
     if (fn == 0x15AD34u) {
@@ -5217,7 +5337,8 @@ void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
         memcpy(m, g_mem + dp + 0xC, sizeof m);
         if (credits) {
             credits_follower_offset(m);
-        } else if (game_over || demo_kind == DEMO_CASTLE) {   // beside: along the first player's own x axis
+        } else if (game_over || demo_kind == DEMO_CASTLE || demo_kind == DEMO_KOOPA_LAST) {
+            // Stand beside the first player, along the placement's x axis.
             float beside = game_over ? GAME_OVER_BESIDE : DEMO_BESIDE;
             m[3] += m[0] * beside; m[7] += m[4] * beside; m[11] += m[8] * beside;
         } else if (demo_is_story(demo_kind)) {
@@ -5230,12 +5351,13 @@ void msr_coop_demo_call(Cpu* cpu, u32 dp, u32 fn) {
         memcpy(g_mem + two + 0xC, m, sizeof m);
     }
     demo_guest_call(cpu, fn, two, 0, 0);
-    // The native world scene starts action 1 only after the letter has been dismissed.
-    if (!game_over && demo_kind == DEMO_WORLD_LETTER && world_letter.holding && fn == 0x15A86Cu &&
-        cpu->r[1] == 1) {
+    // Dismissing a world letter, or skipping the opening's jump, starts a new action.
+    if (!game_over && letter_wait.holding && fn == 0x15A86Cu &&
+        ((demo_kind == DEMO_WORLD_LETTER && cpu->r[1] == 1) ||
+         (demo_kind == DEMO_OPENING && cpu->r[1] != 1))) {
         u32 model = demo_model(two);
         if (in_heap(model)) demo_animation_rate(cpu, model, 1.0f);
-        world_letter.holding = 0;
+        letter_wait.holding = 0;
         if (trace_positions) msr_receipt("2P test: Luigi follows Mario after the letter at %.2fs", sched_now_ns() / 1e9);
     }
 }
@@ -5716,11 +5838,11 @@ void msr_coop_final_start_info(u32 sp) {
 }
 
 // Two players need a second set of character models in the scene resource heap.
-u32 msr_coop_scene_heap(u32 size) {
+u32 msr_coop_scene_heap(u32 size, u32 stage) {
     if (!test_enabled()) return size;
-    // The last Bowser area needs more of the remaining scene heap for its models.
-    // Its resource heap still has room for both brothers with a smaller reserve.
-    if (final_castle_loading && !entered_course) {
+    // Leave more room for the actor subheaps in the final arena, including
+    // when the arena is entered through the castle door.
+    if (stage && !strcmp((const char*)(g_mem + stage), "KoopaLastStage")) {
         if (trace_positions) msr_receipt("2P test: final castle scene resource heap %u bytes before co-op reserve", size);
         return size + 0x180000u;
     }
@@ -5794,9 +5916,10 @@ void msr_coop_final_castle_postfight(void) {
 }
 
 u32 msr_coop_scene_subheap(Cpu* cpu, u32 size, u32 owner, u32 index) {
-    // This test loads the entire finale and both players at once. Leave space for
-    // every scene component by using 192 KiB subheaps in the test arena.
-    if (msr_coop_final_castle_active()) return 0x30000u;
+    // The final arena loads both gameplay characters and both cutscene models.
+    if (msr_coop_final_castle_active() ||
+        (demo_kind == DEMO_KOOPA_LAST && demo_scene == msr_scene_changes))
+        return 0x2A000u;
 #ifdef _WIN32
     if (test_enabled()) {
         // Leave room in the frame heap for the remaining groups and their bookkeeping.
